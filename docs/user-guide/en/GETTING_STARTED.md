@@ -7,7 +7,7 @@ status: current
 last-verified: 2026-11-24
 verification-baseline: docs-baseline-2026-09-06-d14
 verification-scope: current anonymous Event, Activity, Packing and Drivers entry; existing account and recovery guidance retained
-source-anchors: tests/unit/email-rendering.spec.ts; src/backend/controller/userController.ts; src/backend/modules/identity/; contracts/api/v1/auth.yaml; src/backend/middleware/identityAdmission.ts; src/backend/middleware/permissionMiddleware.ts; src/backend/modules/database/services/UserService.ts; src/backend/modules/database/entities/user/; src/backend/modules/oidc.ts; src/backend/modules/settings.ts; src/backend/modules/email.ts; tests/integration/authentication-workflows.spec.ts; src/backend/controller/helpController.ts; tests/unit/help-documentation.spec.ts; src/frontend/features/identity/; src/frontend/components/feedback/CommandFeedback.vue; src/common/locales/; src/frontend/
+source-anchors: tests/unit/email-rendering.spec.ts; src/backend/controller/userController.ts; src/backend/modules/identity/; contracts/api/v1/auth.yaml; src/backend/middleware/identityAdmission.ts; src/backend/modules/database/services/UserService.ts; src/backend/modules/database/entities/user/; src/backend/modules/oidc.ts; src/backend/modules/settings.ts; src/backend/modules/email.ts; tests/integration/authentication-workflows.spec.ts; src/backend/controller/helpController.ts; tests/unit/help-documentation.spec.ts; src/frontend/features/identity/; src/frontend/components/feedback/CommandFeedback.vue; src/common/locales/; src/frontend/
 next-review: identity-or-authentication-visible-behavior-change
 -->
 
@@ -247,7 +247,8 @@ These actions are permanent. Existing participation can remain visible in shared
 2. Open **Profile settings**.
 3. Select **Deactivate Profile**.
 4. Enter the exact **Profile name** requested by the confirmation form.
-5. Select **Permanently deactivate profile**.
+5. Select **Review access changes** and check the consequences shown for this profile.
+6. Select **Permanently deactivate profile** to confirm.
 
 The profile is detached from the account, and you can no longer use it to access its items. Other profiles on the full account remain available. Deactivating the final profile also closes the full account. Use profile migration instead when another account should retain the profile and its access.
 
@@ -258,7 +259,8 @@ A guest account contains only one profile and does not use the multi-profile dea
 1. Open the user menu.
 2. Select **Delete account**.
 3. Enter the Surveyor **Username** required by the confirmation form. For a local account, this is the login username. For a guest account, it is the display name originally used to create the guest, not a later profile name.
-4. Select **Permanently delete account**.
+4. Select **Review access changes** and check the consequences shown for this account.
+5. Select **Permanently delete account** to confirm.
 
 Deleting a full account closes the account and deactivates every profile attached to it. Deleting a guest account closes that guest identity and deactivates its one profile. The action cannot be undone through Surveyor. Existing participation can remain visible where it is needed for shared group records.
 

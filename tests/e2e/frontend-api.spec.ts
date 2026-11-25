@@ -506,7 +506,12 @@ test('runs the expiry/logout document journey before invalid stored identity bec
         // sessions retain the old serialized profile. No session fixture or DB mutation
         // bypasses middleware, persistence or the application's identity ownership check.
         await selectProfileForE2E(request, profile.id);
-        expect((await request.post('/api/v1/profiles/current/deactivate', {headers: await commandHeadersForE2E(request), data: {name: profileName}})).status()).toBe(200);
+        const headers = await commandHeadersForE2E(request);
+        const reviewed = await request.post('/api/v1/profiles/current/deactivation-review', {headers, data: {name: profileName}});
+        expect(reviewed.status()).toBe(200);
+        const {reviewToken, prospectiveGroupIds} = await reviewed.json();
+        expect((await request.post('/api/v1/profiles/current/deactivate', {headers,
+            data: {name: profileName, acknowledgement: {reviewToken, prospectiveGroupIds}}})).status()).toBe(200);
         const expiredDocument = await documentContext.request.get('/help', {maxRedirects: 0});
         expect(expiredDocument.status()).toBe(302);
         expect(expiredDocument.headers()['content-type']).not.toContain('application/json');

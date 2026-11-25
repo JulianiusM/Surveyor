@@ -195,8 +195,8 @@ export function hasLegacyPackingParticipantView(rawMask: string): boolean {
     return (BigInt(rawMask) & BigInt(LEGACY_PERMISSION_BITS.view)) !== 0n;
 }
 
-/** Apply E1–E3 only to this exact source; it supplies neither delegation nor optional inheritance. */
-function mapEventSourceUses(mask: bigint, use: Set<PermissionCapabilityId>): string[] {
+/** Apply the approved Event mapping to one original row, before merging any audiences. */
+function mapEventSourceUses(mask: bigint, use: Set<PermissionCapabilityId>): Omit<PermissionConversionCells, 'cells'> {
     const unresolved: string[] = [];
 
     // Require all settings families on this one physical row. Later audience merging cannot supply a missing bit.
@@ -211,7 +211,11 @@ function mapEventSourceUses(mask: bigint, use: Set<PermissionCapabilityId>): str
     // Connections retain their independent finite map. The old Finance command scope needs comparison with the chosen gate.
     if ((mask & BigInt(LEGACY_PERMISSION_BITS.manageAssignments)) !== 0n) unresolved.push('Event Finance commands');
     if ((mask & BigInt(LEGACY_PERMISSION_BITS.adminAccess)) !== 0n) unresolved.push('Event administration sources');
-    return unresolved;
+
+    // An incomplete row containing Edit Meta loses its own location and paired-date grant.
+    // Other independent sources can still supply Configure Event for the same recipient.
+    const eventLocationAndDatesOmitted = missing.length !== 0 && (mask & BigInt(LEGACY_PERMISSION_BITS.editMetadata)) !== 0n;
+    return {unresolved, eventLocationAndDatesOmitted};
 }
 
 /**
@@ -221,11 +225,11 @@ function mapEventSourceUses(mask: bigint, use: Set<PermissionCapabilityId>): str
  */
 export function mapPermissionConversionMask(host: PermissionConversionHost, rawMask: string): PermissionConversionCells {
     if (!/^(0|[1-9][0-9]{0,9})$/u.test(rawMask)) {
-        return {cells: [], unresolved: ['invalid unsigned legacy mask']};
+        return {cells: [], unresolved: ['invalid unsigned legacy mask'], eventLocationAndDatesOmitted: false};
     }
     const mask = BigInt(rawMask);
     if (mask > 0xffff_ffffn || (mask & ~recognizedMask) !== 0n) {
-        return {cells: [], unresolved: ['unsupported unsigned legacy mask bits']};
+        return {cells: [], unresolved: ['unsupported unsigned legacy mask bits'], eventLocationAndDatesOmitted: false};
     }
 
     // Occupied bit positions, rather than preset labels, supply positive Use for this host.
@@ -233,7 +237,7 @@ export function mapPermissionConversionMask(host: PermissionConversionHost, rawM
     for (const [bit, capabilities] of Object.entries(legacyUse[host])) {
         if ((mask & BigInt(bit)) !== 0n) capabilities.forEach(capability => use.add(capability));
     }
-    const unresolved = host === 'event' ? mapEventSourceUses(mask, use) : [];
+    const eventMapping = host === 'event' ? mapEventSourceUses(mask, use) : {unresolved: [], eventLocationAndDatesOmitted: false};
     const cells: PermissionConversionCell[] = Array.from(use, capability => ({capability, responsibility: 'use', value: 'allow'}));
     if ((mask & BigInt(LEGACY_PERMISSION_BITS.managePermissions)) !== 0n) {
 
@@ -245,7 +249,7 @@ export function mapPermissionConversionMask(host: PermissionConversionHost, rawM
         }
     }
 
-    return {cells, unresolved};
+    return {cells, ...eventMapping};
 }
 
 /**

@@ -18,6 +18,67 @@ This is the single consolidated evidence record for the permission rework. Curre
 scope in [authorization](../AUTHORIZATION.md). Historical execution and review do not grant implementation authority.
 The current repair request rejects earlier blanket compliance claims; nothing here restores them.
 
+## 24 November permission reconciliation baseline and focused repairs
+
+The one full isolated baseline on `01a3e9d` took 47m58s. The native report recorded three Vitest timeouts
+and one built Chromium timeout. After source changes, the exact item-owner migration, Overview Duplicate,
+Finance recalculation and expired browser Session cases each passed individually. No second broad run occurred.
+
+After the R1–R4 decisions, focused checks covered the Activity cutoff and the qualified Recommendations writer,
+confirmed link application and Guest entry, R4 original-row evidence, Profile and account control removal,
+fresh cache reads and selective positive page reuse, permission review remedies, Group comparison and deletion,
+and Drivers and Permission Link page selection. The exact Permission Link selection case passed on MariaDB and
+MySQL. The application build passed. These checks leave predecessor retirement and integrated acceptance open.
+
+The standalone Survey Settings read stopped using the old mask projector after its current owner check. A native
+case compared the account owner's settings and the registered Guest owner's settings after ownership transfer and
+refused the former owner. The four unmounted browser mask components and their private declarations were removed.
+The caller inventory retains the P0 source location.
+
+## 24 November R5 migration verification and unused middleware removal
+
+The maintainer clarified that production migrates its configured installed database. Automatic migration
+tests use prepared disposable databases. The existing Session confirmation case now interrupts the real
+TypeORM executor after the committed column addition, observes a pending migration and unchanged Session
+data, and reopens the connection pool. Retry records one completion without another column addition.
+That case passed on MariaDB 10.11 and MySQL 8.0. The permission conversion remains unenrolled.
+
+Two independent reviews traced the existing Activity and Event export guards after a server import-graph
+check found no caller of the old middleware. The isolated removal included its three private declarations.
+The mounted participant PDF case passed with the current prepared authority. The shared Guest and Survey
+routes stayed in place.
+
+## 24 November R6 TypeORM conversion candidate
+
+The candidate reuses the prepared writer and checks the physical TypeORM tracking table before writes. It uses
+TypeORM's per-migration transaction for conversion and its own completion row. It remains outside the generated
+release registry. Regenerating that registry produced the same 27 migrations with identical contents.
+
+The same case passed on MariaDB 10.11 and MySQL 8.0. Default transaction mode, nontransactional history and an
+incomplete Session prerequisite refused. An error after the real history insert rolled back changed permissions,
+verified orphan deletion and history. A fresh connection applied the conversion once, preserved the exact source
+and business state outside O1, and recorded one migration. Later replay produced no writes. TypeORM refused the
+lossy down path without changing the completed state.
+
+The separate, unchanged history-free writer case exceeded its five-second budget in two focused MariaDB
+attempts and passed in a serial MySQL attempt. The executor case passed on each engine in its own trial.
+
+## 24 November R7 permission conversion operator command
+
+The explicit command uses the configured datasource and same TypeORM history, with one selected conversion
+migration and one connection held through history admission and execution. Two prerequisite history records
+and the physical receiving schema are checked. Concurrent conversion commands on that database refuse.
+The normal migration registry regenerated with identical contents.
+
+The complete operator case passed on MySQL 8.0 after two MariaDB fixture failures. The first stopped at the
+ordinary inventory assertion before the command. The second proved command refusal and successful conversion,
+then hit a source snapshot taken before fixture inserts advanced the allocator. The corrected assertion preserves
+both the exact original rows and the post-seeding physical schema. The final MariaDB case remains unverified
+within the three-attempt limit. The earlier executor case passed on both engines. No installed execution occurred.
+
+The native Survey owner archival and Event attachment archival cases passed after standalone Survey archival
+stopped entering the predecessor evaluator. Event archival continues through its existing owner.
+
 ## 19 November verified legacy orphan cleanup
 
 The maintainer approved O1 as the narrow exception to original policy row preservation. Read-only

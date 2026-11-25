@@ -3,7 +3,7 @@
 /** Mounted generic-link controls use the real command and metadata draft; only the external delivery seam is controlled. */
 import type {NormalizedPermissionLinkPageContract, NormalizedPermissionLinkViewContract,
     NormalizedPermissionLinkCreateContract, NormalizedPermissionLinkPatchContract,
-    NormalizedPermissionLinkClaimConfirmationContract, NormalizedPermissionReviewPairContract} from '../../src/types/shared/ApiSchemas';
+    NormalizedPermissionLinkClaimConfirmationContract, NormalizedPermissionReviewPairContract, SessionViewContract} from '../../src/types/shared/ApiSchemas';
 import type {PermissionLinkClaimProps, PermissionLinkClaimSource, PermissionLinksLabels,
     PermissionLinksSource} from '../../src/types/browser/FrontendPermissionLinkTypes';
 import type {TestValueConsumer} from '../../src/types/tests/TestTypes';
@@ -18,7 +18,8 @@ import {UnconfirmedResponseError} from '../../src/frontend/app/transport/errors'
 import {usePermissionLinks} from '../../src/frontend/composables/entity/permissionLinks';
 import PermissionLinksEditor from '../../src/frontend/components/entity/PermissionLinksEditor.vue';
 import PermissionLinkClaim from '../../src/frontend/components/permissions/PermissionLinkClaim.vue';
-import {permissionPairKey} from '../../src/common/lib/permissionIdentifiers';
+import PermissionLinkClaimPage from '../../src/frontend/components/permissions/PermissionLinkClaimPage.vue';
+import {permissionLinkClaimPath, permissionPairKey} from '../../src/common/lib/permissionIdentifiers';
 import {createFrontendEventSession} from '../factories/frontendEventFactory';
 import {frontendEventButton, mountFrontendEvent} from '../keywords/frontendUiKeywords';
 import {flushFrontendPromises} from '../support/frontendAsync';
@@ -75,6 +76,94 @@ async function fixture() {
 }
 
 describe('prepared generic permission-link presentation', () => {
+    /** Retain a private claim visit through confirmed guest creation and a later authority change. */
+    it('keeps signed-out identity continuations on the original permission link without applying it', async () => {
+        const account = createFrontendEventSession();
+        const anonymous: SessionViewContract = {...account, kind: 'anonymous', activeProfile: null, profiles: [], logoutUrl: null,
+            context: null, csrfToken: null};
+        const profile = {id: '33333333-3333-4333-8333-333333333333', name: 'New guest'};
+        const guest: SessionViewContract = {...account, kind: 'guest', activeProfile: profile, profiles: [profile],
+            context: 'new-permission-guest-context', csrfToken: 'new-permission-guest-csrf'};
+        const token = 'a'.repeat(64);
+        const route = `${permissionLinkClaimPath}#${token}`;
+        let current: SessionViewContract = anonymous;
+        const requests: string[] = [];
+
+        /** Simulate only external delivery. The real page still performs request validation, adoption and review. */
+        async function request(input: RequestInfo | URL) {
+            const incoming = input as Request;
+            const url = new URL(incoming.url);
+            expect(url.href).not.toContain(token);
+            requests.push(`${incoming.method} ${url.pathname}`);
+            let value: unknown;
+            if (url.pathname === '/api/v1/permission-links/guest') {
+                expect(await incoming.json()).toEqual({token, identity: {username: profile.name, email: null}});
+                current = guest;
+                value = {session: guest, personalLink: null, redirect: null, emailDelivery: 'not-requested'};
+            } else if (url.pathname === '/api/v1/session') {
+                value = current;
+            } else if (url.pathname === '/api/v1/permission-links/claim') {
+                expect(incoming.method).toBe('POST');
+                expect(await incoming.json()).toEqual({token});
+                value = {receivingProfile: current.activeProfile, reviewToken: `"edit-${'1'.repeat(43)}"`,
+                    selectedSettings: [{capability: 'resource.read', responsibility: 'use', value: 'inherit'}],
+                    consequences: {status: 'no-affected-contributions', disclosure: 'complete', accessChanges: [], contributions: [], warnings: []}};
+            } else throw new Error(`Unexpected request ${incoming.method} ${url.pathname}`);
+            return new Response(JSON.stringify(value), {headers: {'Content-Type': 'application/json',
+                ...(current.context ? {'X-Surveyor-Context': current.context} : {})}});
+        }
+
+        const context = createFrontendContext({session: anonymous}, true, request);
+        context.hydrated.value = true;
+        context.visible.value = true;
+        const identityDestination = defineComponent({template: '<div />'});
+        const router = createRouter({history: createMemoryHistory(), routes: [
+            {path: permissionLinkClaimPath, component: PermissionLinkClaimPage},
+            {path: '/users/login', component: identityDestination}, {path: '/users/register', component: identityDestination},
+        ]});
+        await router.push(route);
+        const wrapper = mount(PermissionLinkClaimPage, {global: {plugins: [router, [VueQueryPlugin, {queryClient: context.queryClient}],
+            [I18NextVue, {i18next: context.i18next}]], provide: {[frontendContextKey as symbol]: context}}});
+        try {
+            await flushFrontendPromises();
+            const login = wrapper.get('a[href*="/users/login"]');
+            expect(login.attributes()).toMatchObject({target: '_blank', rel: 'noopener noreferrer'});
+            expect(new URL(login.attributes('href')!, 'http://localhost').searchParams.get('next')).toBe('/users/dashboard');
+            expect(wrapper.html()).not.toContain(token);
+            expect(requests).toEqual([]);
+
+            // Creating a guest does not dispatch a claim, and the result must refresh actor state in this tab.
+            await wrapper.get('input[name="username"]').setValue(profile.name);
+            await wrapper.get('form').trigger('submit');
+            await flushFrontendPromises();
+            expect(router.currentRoute.value.fullPath).toBe(route);
+            expect(context.session.value?.activeProfile).toEqual(profile);
+            expect(requests).toEqual(['POST /api/v1/permission-links/guest', 'GET /api/v1/session']);
+            await frontendEventButton(wrapper, context.messages.value.t('permissions.linkClaim.review')).trigger('click');
+            await flushFrontendPromises();
+            expect(wrapper.get('form').text()).toContain(profile.name);
+
+            // A Session refreshed after an identity transition in another tab retires the old review.
+            current = account;
+            await context.refreshSession(true);
+            await flushFrontendPromises();
+            expect(wrapper.find('form').exists()).toBe(false);
+            expect(router.currentRoute.value.fullPath).toBe(route);
+            await frontendEventButton(wrapper, context.messages.value.t('permissions.linkClaim.review')).trigger('click');
+            await flushFrontendPromises();
+            expect(wrapper.get('form').text()).toContain(account.activeProfile!.name);
+            expect(requests.filter(path => path.startsWith('POST'))).toEqual([
+                'POST /api/v1/permission-links/guest', 'POST /api/v1/permission-links/claim', 'POST /api/v1/permission-links/claim',
+            ]);
+        } finally {
+            wrapper.unmount();
+            await context.queryClient.cancelQueries();
+            context.queryClient.clear();
+            context.updates.dispose();
+            router.options.history.destroy();
+        }
+    });
+
     it('requires a fresh receiver review after unknown claim delivery without replaying confirmation', async () => {
         const receiver = createFrontendEventSession().activeProfile!;
         const granted = {capability: 'resource.read', responsibility: 'use'} as const;

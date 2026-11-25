@@ -95,7 +95,7 @@ remains its existing feature-specific contract under DEC-001/DEC-005.
 | `EDIT_TITLE` / 1 / `0x1` | Shared root title property; Activity slot title has this item bit or parent `ITEM_EDIT`. Packing/Drivers item titles instead use item `EDIT_META`. | Equivalent supported root title edit; root `ITEM_EDIT` mappings cover child titles. Actual item rows remain subject to PC01, never promoted to roots. |
 | `EDIT_DESC` / 2 / `0x2` | Shared root description property and dedicated Packing/Drivers root description; all three item descriptions accept item `EDIT_DESC` or parent `ITEM_EDIT`/`ITEM_EDIT_DESC`. | Root general-description edit at that source; child-description authority comes from approved root mappings or finite ownership. Information Read is independent. Item-only source treatment remains PC01 residual. |
 | `EDIT_CAPACITY` / 4 / `0x4` | Event `maxParticipants`; Activity slot `maxAssignees` through item bit or parent `ITEM_EDIT`. Packing/Drivers capacity uses item `EDIT_META`. | Preserve Event capacity validation/authority within its existing owner; finite root `ITEM_EDIT` splits module item capacities. No cross-module capacity alias. Item row residual remains explicit. |
-| `EDIT_META` / 8 / `0x8` | Header upload/removal; child Event association; archival/restore and applicable scheduling; Activity whole-plan dates; Event dates/location/deadline/timezone and date/cancellation settings; Packing/Drivers item title/capacity/attributes and Packing flag; Activity slot times and inline metadata admission. Activity UI also uses this for role-creation admission in addition to server `MANAGE_ASSIGNMENTS`. | Split header, archival, Activity plan dates; GC01 covers attributed Event location/paired-date scope. Connection rights replace association authority. Preserve current Event/deadline settings until their exact supported operation maps are reconciled; they are not discarded or redesigned by analogy. Item sources cannot become generic ACL or root grants. |
+| `EDIT_META` / 8 / `0x8` | Header upload/removal; child Event association; archival/restore and applicable scheduling; Activity whole-plan dates; Event dates/location/deadline/timezone and date/cancellation settings; Packing/Drivers item title/capacity/attributes and Packing flag; Activity slot times and inline metadata admission. Activity UI also uses this for role-creation admission in addition to server `MANAGE_ASSIGNMENTS`. | Split header, archival and Activity plan dates. Connection rights replace association authority. A complete original Event Configure bundle includes this bit; an incomplete row has no separate location or paired-date grant under the later R4 approval. Item sources cannot become generic ACL or root grants. |
 | `ITEM_ADD` / 16 / `0x10` | Packing item, Drivers offer and Activity slot creation; output capabilities/controls. Ordinary valid initial payload does not require every later edit bit. | Common Add items only on the supported containing roots. Packing flag retains its separately required ordinary authority. |
 | `ITEM_EDIT` / 32 / `0x20` | Three collection reorder operations; broad parent alternative for child fields. Activity slot reorder/day-order and field mutations retain actual chronology/containment rules. | Packing: title/description/capacity/order/flag; Drivers: title/description/capacity/order; Activity: title/description/capacity/order/times/offered-role configuration, at the original root/source. No global ordering/capacity capability. |
 | `ITEM_DELETE` / 64 / `0x40` | Whole child deletion on Packing/Drivers/Activity through item or parent; controls. Dependency cascades are source-owned. | Common whole-entry removal at supported roots, preserving exact cascades and finite own-item alternative. Item-only grants require PC01 classification. |
@@ -218,8 +218,8 @@ The 21-bit table supplies each finite action split. Separately, OI02 initializes
 own-item actions and formerly always-readable root-description/shared-text information. These are targeted approved
 initializers, not creation-default copying or general Read manufacture. AM01 maps actual permission-management
 selections to independent finite Share/Appoint/Pass decisions without automatic underlying Use. No future capability
-wildcard follows. Existing Event description/location/date and connection mappings retain GC01/GC02/CN02's attributed
-scope, while every existing supported association receives CN01's mandatory floor.
+wildcard follows. Existing Event description and connection mappings retain GC02/CN02's attributed scope, while
+every existing supported association receives CN01's mandatory floor.
 
 M7 settles the PC01 conversion gap. Retain the verified original item source without granting rights from it.
 Keep the item and actual ownership. Preflight must not broaden a grant, create an owner or introduce an item policy.
@@ -234,7 +234,11 @@ does not send Personal-change mail. The approved mail follows an actual committe
 
 M2–M5 replace the earlier individual Event confirmations. Partial Configure stays unset, old Admin creates no
 organizer grant, and existing Event Read and Configure govern both organizer Finance views and commands.
-Preserve independent mapped grants. M6 retains the local child policy and mandatory connection authority while
+The later [R4 approval](AUTHORIZATION.md#operative-amendment-reconciliation-decisions-r1r4--2026-11-24)
+supersedes GC01 for an original Edit Meta row lacking capacity or requirements authority
+on that same row. Preflight records the exact source omission without asserting a recipient has lost effective
+authority from other sources. Preserve header, archive and all other independent mapped grants and the original
+source evidence. M6 retains the local child policy and mandatory connection authority while
 omitting an optional pair if its full current and future scope cannot be preserved without expansion. Preserve
 existing optional selections on an exactly admitted populated target, including empty selections. The approved
 Public-to-Profile mapping still governs requests without a selected Profile.
@@ -290,11 +294,17 @@ or a successful activation claim.
 
 ## Future fixture matrix and reconciliation evidence
 
-All rows below are planned executable verification after their phase is authorized. None was run during P0. Use real
-current-baseline ORM/schema fixtures and explicit migration `up`/guarded `down`, not only target schema synchronization.
-Dedicated disposable credentials/schema, the [testing guide](../TESTING_GUIDE.md) and effective-target verification
-apply. Historical-schema fixtures mean the current source-side schema of this new migration, not support for an
-unrequested set of older releases.
+Reuse tests already exercising the conditions below. The [permission storage tests](../../tests/integration/permission-storage-migration.spec.ts)
+cover the registered additive schema and partial application. The [conversion tests](../../tests/integration/permission-conversion-preflight.spec.ts)
+cover original and normalized rows, unchanged business and Session sentinels, exact replay, and rollback after real
+data writes. The [UUID migration tests](../../tests/integration/uuid-canonicalization-migration.spec.ts) exercise
+TypeORM history and DDL interruption in their own migration. Each assertion stays with its actual operation.
+The final permission retirement still needs proof of its own executor-level refusal and continuation and of creation
+after the predecessor dependency is removed.
+
+Use the [testing guide](../TESTING_GUIDE.md), guarded disposable credentials and verified effective targets.
+Historical-schema fixtures represent the supported source state of the new migration. The production upgrade
+uses the configured installed database under the [R5 clarification](AUTHORIZATION.md#operative-clarification-r5-migration-target-and-verification--2026-11-24).
 
 Reuse the established [full schema/row/trigger snapshot helper](../../tests/support/migrationSnapshot.ts) and
 the preservation/refusal patterns in [owner preservation tests](../../tests/integration/migration-owner-preservation.spec.ts)

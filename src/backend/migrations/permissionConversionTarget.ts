@@ -1,14 +1,15 @@
 /**
  * Compares the prepared legacy conversion plan against the real normalized predecessor schema.
  * Exact existing target contents can be recognized without replacing them. Incompatible storage,
- * unmapped target writes and unsafe side effects refuse. Complete writes reconcile their plan within
- * a fresh transaction owned by this module.
+ * unmapped target writes and unsafe side effects refuse. Complete writes reconcile their plan on
+ * the supplied transaction. The TypeORM candidate separately admits the native tracking table.
  */
 
 import type {DataSource, QueryResult, QueryRunner} from 'typeorm';
 import type {PermissionConversionAcceptance, PermissionConversionPolicy, PermissionConversionPreflight,
     PermissionConversionRoot, PermissionConversionSource, PermissionConversionStoredAcceptance, PermissionConversionStoredPolicy
 } from '../../types/server/MigrationTypes';
+import type {DeferredDatabaseAction} from '../../types/server/UtilTypes';
 import {migrationIdentifier} from '../modules/database/utils/migrations/columns';
 import {getMigrationChecks, getMigrationTableEngines, migrationIndexMatches} from '../modules/database/utils/migrations/metadata';
 import {
@@ -30,6 +31,45 @@ const unconvertedTargets = ['permission_groups', 'permission_group_members', 'pe
 /** Refuse a target discrepancy without exposing private policy values, identifiers or credentials. */
 function refuseTarget(reason: string): never {
     throw new Error('Legacy permission target preflight refused: ' + reason);
+}
+
+/** Serialize this operator step on the caller's connection, from history admission through completion. */
+export async function withPermissionConversionLock<Result>(runner: QueryRunner, convert: DeferredDatabaseAction<Result>): Promise<Result> {
+    const key = `SHA2(CONCAT('surveyor:permission-conversion:', DATABASE()), 256)`;
+    const [lock] = await runner.query(`SELECT GET_LOCK(${key}, 0) AS acquired`);
+    if (Number(lock?.acquired) !== 1) {
+        throw new Error('Permission conversion could not acquire the operator lock for the configured database');
+    }
+
+    // Keep a conversion refusal even when a broken connection can no longer release its lock explicitly.
+    let failed = false;
+    try {
+        return await convert();
+    } catch (error) {
+        failed = true;
+        throw error;
+    } finally {
+        try {
+            const [lock] = await runner.query(`SELECT RELEASE_LOCK(${key}) AS released`);
+            if (Number(lock?.released) !== 1) throw new Error('Permission conversion could not release the operator lock');
+        } catch (error) {
+            if (!failed) throw error;
+        }
+    }
+}
+
+/** Require transactional TypeORM history with no unreviewed write side effects on the selected database. */
+export async function assertPermissionConversionHistory(runner: QueryRunner): Promise<void> {
+    const table = runner.connection.options.migrationsTableName ?? 'migrations';
+    const [history, extra] = await getMigrationTableEngines(runner, [table]);
+    if (extra || history?.tableName !== table || history.engine?.toLowerCase() !== 'innodb') {
+        throw new Error('Legacy permission conversion requires an existing InnoDB TypeORM migration history table');
+    }
+
+    // TypeORM will insert the completion row after conversion writes. Unknown triggers could escape that rollback boundary.
+    const triggers: unknown[] = await runner.query(`SELECT 1 FROM information_schema.TRIGGERS
+        WHERE TRIGGER_SCHEMA = DATABASE() AND BINARY EVENT_OBJECT_TABLE = BINARY ? LIMIT 1`, [table]);
+    if (triggers.length) throw new Error('Legacy permission conversion refused a trigger on the TypeORM migration history table');
 }
 
 /** Check actual predecessor storage at the named target tables without synchronizing or changing schema. */
@@ -76,6 +116,17 @@ async function admitTargetSchema(runner: QueryRunner): Promise<void> {
             }
         }
     }
+}
+
+/** Require the exact receiving Session field without inspecting Session values. */
+async function assertPermissionConversionSession(runner: QueryRunner): Promise<void> {
+    if (!await hasExactConfirmationColumn(runner)) refuseTarget('missing Session Permission Link confirmation column');
+}
+
+/** Recheck the receiving schema on a recorded conversion without reinterpreting later normalized policy. */
+export async function assertPermissionConversionSchema(runner: QueryRunner): Promise<void> {
+    await assertPermissionConversionSession(runner);
+    await admitTargetSchema(runner);
 }
 
 /** Read complete target headers with original SQL timestamp precision, separately by physical policy family. */
@@ -149,7 +200,7 @@ async function matchedAcceptances(runner: QueryRunner,
  * cannot establish whether missing selections were deliberate and must survive unchanged.
  */
 export async function preflightLegacyPermissionConversion(runner: QueryRunner): Promise<PermissionConversionPreflight> {
-    if (!await hasExactConfirmationColumn(runner)) refuseTarget('missing Session Permission Link confirmation column');
+    await assertPermissionConversionSession(runner);
     const plan = await prepareLegacyPermissionConversion(runner);
     await admitTargetSchema(runner);
 

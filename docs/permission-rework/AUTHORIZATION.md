@@ -17,6 +17,52 @@ original conversation, not another answer with the same identifier. An agent's i
 check supplies no approval. Superseded instructions, implementation findings and execution evidence are consolidated
 in [HISTORY](history/HISTORY.md); the [plan](IMPLEMENTATION_PLAN.md) owns present status.
 
+## Operative amendment: R7 operator permission conversion — 2026-11-24
+
+The maintainer approved the explicit operator upgrade step for the tested conversion. Use the configured
+installed database and its TypeORM history. Check that the prerequisite migrations are recorded and physically
+complete. Run only the permission conversion in its own TypeORM transaction and verify the command on disposable
+MariaDB and MySQL databases. Ordinary migrations and fresh installation keep their existing paths. Installed
+execution, automatic startup, normalized-only activation and final evidence disposition retain separate scope.
+Complete the approved implementation and verification without seeking further approval for routine steps.
+
+## Operative amendment: R6 in-place TypeORM conversion candidate — 2026-11-24
+
+The maintainer directed implementation of the R6 candidate for the configured installed database. Reuse the
+prepared conversion writer and additive predecessors. Exercise the candidate through TypeORM on guarded
+disposable MariaDB and MySQL databases. Preserve consistent refusal, exact continuation, and original evidence
+under the existing rules, including O1. This decision covers the candidate and its automatic tests. Release
+enrollment, startup automation, installed execution, activation and final evidence disposition retain their
+separate authority.
+
+## Operative clarification: R5 migration target and verification — 2026-11-24
+
+The maintainer requires production migrations to run against the existing configured production database. No
+disposable schema is part of the production upgrade. Migrations must be idempotent and automatically verified
+on specially prepared disposable test databases. Reuse existing migration tests and identify the evidence they
+provide before adding coverage. This clarification does not reopen MC3 startup work, enroll the permission
+conversion or authorize installed execution, activation or disposition of retained source evidence.
+
+## Operative amendment: reconciliation decisions R1–R4 — 2026-11-24
+
+The maintainer directed implementation of the reviewed permission reconciliation and decided its four requests.
+
+- R1 rejected a normalized coordination exception to ordinary Activity Take and Leave. At the existing cutoff
+  those ordinary actions close. A coordinator uses the separately qualified management workflow. The cutoff,
+  capacity, eligibility and the separate deadline redesign retain their scope.
+- R2 approved the on-screen result as the sole notification for a recipient's own confirmed generic Permission
+  Link application. Reviewed Access edits retain the existing Personal-change mail rule.
+- R3 limits Event v054 to preparing permission definitions and bindings necessary for replacing the old permission
+  system. The permission rework vision and concept govern the work. Event attendance modes, Event business
+  workflows and their creation defaults stay with the separate Event redesign.
+- R4 approved the loss of old Event location and paired-date editing from a legacy Edit Meta row that lacks
+  the old capacity or requirements grant. Keep M2's complete same-row Configure test, independent header and
+  archive mappings and required source evidence. This supersedes only the corresponding GC01 conversion promise.
+
+Use the shared evaluator and cache boundary for permission reads. The approved fresh modes continue to load through
+that boundary on their held snapshots. The direction to remove the old runtime authority does not settle retirement
+of the predecessor evidence and frozen migration definitions required by the current conversion and MC3 boundaries.
+
 ## Operative amendment: deadline-link parity and CV1 repairs — 2026-11-24
 
 The maintainer rejected DLR1. Restore the original inactive deadline-link token text and organizer response

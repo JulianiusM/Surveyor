@@ -2027,6 +2027,7 @@
         "updated": "Permissions updated",
         "linkClaim": {
           "review": "Review permission link",
+          "returnAfterSignIn": "After signing in, return to this tab to review the permission link.",
           "receiving": "Permissions offered to {{name}}",
           "confirm": "Apply to {{name}}",
           "willAllow": "Will be allowed for this profile",

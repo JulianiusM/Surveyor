@@ -30,6 +30,7 @@ import {
 } from '../../src/backend/modules/database/services/EntityAdminService';
 import {PERMISSION_MAX_COMPILED_BYTES} from '../../src/backend/modules/permissions/evaluation/compilation';
 import {createPermissionGroup, writePermissionDecisions} from '../../src/backend/modules/permissions/management/policies';
+import {replacePermissionGroupMembers} from '../../src/backend/modules/database/services/PermissionStorageService';
 import {readPermissionGroupEdit, readPermissionPolicyEdit} from '../../src/backend/modules/permissions/delivery/access';
 import {savePermissionAdministration} from '../../src/backend/modules/permissions/management/commands';
 import {
@@ -43,6 +44,7 @@ import {
     editManagedPermissionLink, listManagedPermissionLinks,
 } from '../../src/backend/modules/permissions/management/links';
 import {persistIntegrationProfile} from '../keywords/coreDomainKeywords';
+import {isProfileReferenceDiscoveryQuery, pauseAfterQuery, requireQueryAttempt} from '../support/queryScheduling';
 import {
     closeIntegrationDatabase, drainIntegrationDatabaseFixtures, initializeIntegrationDatabase,
     withIntegrationDatabaseFixture,
@@ -422,6 +424,83 @@ describe('guarded normalized permission administration', () => {
         expect(current.name).toBe('Mixed responsibility');
         expect(current.memberProfileIds).toEqual([subject.id]);
         expect(current.decisions).toContainEqual({...description, value: 'deny'});
+    }));
+
+    /** Keep combined Group updates responsibility-scoped while deletion compares the complete current Group. */
+    it('compares only touched policy responsibilities in a combined Group update', withIntegrationDatabaseFixture(async () => {
+        const {owner, manager, subject, resource} = await fixture();
+        const session = actor(owner);
+        const created = await savePermissionAdministration({resource, session, policies: [], groups: [
+            {operation: 'create', name: 'Original group', members: [subject.id], changes: [reading]},
+        ]});
+        const groupId = created.createdGroupIds[0]!;
+        const target = {kind: 'group' as const, groupId};
+        const original = await readPermissionGroupEdit(resource, groupId, session);
+        const originalPolicy = await readPermissionPolicyEdit(resource, target, session);
+
+        // An intervening Share edit still invalidates whole deletion, but preserves an update restricted to Use.
+        await save(resource, owner, [{target, editToken: originalPolicy.editToken, changes: [sharing]}]);
+        await expect(savePermissionAdministration({resource, session, policies: [], groups: [
+            {operation: 'delete', groupId, editToken: original.editToken},
+        ]})).rejects.toMatchObject({status: 412});
+        const denyRead = {...reading, value: 'deny'} as const;
+        await savePermissionAdministration({resource, session, policies: [], groups: [
+            {operation: 'update', groupId, name: 'Renamed group', members: [manager.id], editToken: original.editToken, changes: [denyRead]},
+        ]});
+        const afterUpdate = await readPermissionGroupEdit(resource, groupId, session);
+        expect(afterUpdate).toMatchObject({name: 'Renamed group', memberProfileIds: [manager.id]});
+        expect(afterUpdate.decisions).toEqual(expect.arrayContaining([denyRead, sharing]));
+
+        // A different capability in the same Use block invalidates the next combined update atomically.
+        const policy = await readPermissionPolicyEdit(resource, target, session);
+        await save(resource, owner, [{target, editToken: policy.editToken, changes: [description]}]);
+        await expect(savePermissionAdministration({resource, session, policies: [], groups: [
+            {operation: 'update', groupId, name: 'Must not update', members: [], editToken: afterUpdate.editToken, changes: [reading]},
+        ]})).rejects.toMatchObject({status: 412});
+        const current = await readPermissionGroupEdit(resource, groupId, session);
+        expect(current).toMatchObject({name: 'Renamed group', memberProfileIds: [manager.id]});
+        expect(current.decisions).toEqual(expect.arrayContaining([denyRead, sharing, description]));
+    }));
+
+    /** Reject deletion if a restored roster matches the comparison but the held scope omitted its Profile. */
+    it('refuses Group deletion when its matching roster contains an unplanned restored member', withIntegrationDatabaseFixture(async () => {
+        const {owner, subject, resource} = await fixture();
+        const session = actor(owner);
+        const created = await savePermissionAdministration({resource, session, policies: [], groups: [
+            {operation: 'create', name: 'Retained members', members: [subject.id], changes: []},
+        ]});
+        const groupId = created.createdGroupIds[0]!;
+        const original = await readPermissionGroupEdit(resource, groupId, session);
+        await savePermissionAdministration({resource, session, policies: [], groups: [
+            {operation: 'update', groupId, members: [], editToken: original.editToken},
+        ]});
+        const target = {kind: 'audience' as const, audience: 'profile' as const};
+        const policy = await readPermissionPolicyEdit(resource, target, session);
+
+        // The command can read its Profile lock plan only after discovering the then-empty Group roster.
+        const discovery = pauseAfterQuery((query, parameters) => isProfileReferenceDiscoveryQuery(query)
+            && parameters?.includes(owner.id) === true);
+        const pending = savePermissionAdministration({resource, session,
+            policies: [{target, changes: [reading], editToken: policy.editToken}],
+            groups: [{operation: 'delete', groupId, editToken: original.editToken}]});
+        try {
+            await requireQueryAttempt(discovery.reached, pending);
+            await withLockedPermissionWrite(resource, [subject.id], manager => replacePermissionGroupMembers(manager, resource, groupId, [subject.id]));
+            discovery.release();
+            await expect(pending).rejects.toMatchObject({code: 'PRECONDITION_FAILED'});
+        } finally {
+            discovery.release();
+            await Promise.allSettled([pending]);
+            discovery.stop();
+        }
+
+        // Restoring the input kept the original comparison valid. Neither component of the rejected Save persisted.
+        expect(await readPermissionGroupEdit(resource, groupId, session)).toEqual(original);
+        expect((await readPermissionPolicyEdit(resource, target, session)).cells).toEqual([]);
+        await savePermissionAdministration({resource, session, policies: [], groups: [
+            {operation: 'delete', groupId, editToken: original.editToken},
+        ]});
+        await expect(readPermissionGroupEdit(resource, groupId, session)).rejects.toMatchObject({status: 404});
     }));
 
     /**

@@ -3,7 +3,7 @@
 # Feature files retain their actual request/response ownership; this root supplies one version, session security
 # declaration and exported contract inventory without importing private implementation types or defining business authority.
 openapi: 3.1.1
-x-surveyor-api-compatibility: v1-2026-11-24-event-deadline-link-tokens
+x-surveyor-api-compatibility: v1-2026-11-24-reviewed-profile-removal
 jsonSchemaDialect: https://json-schema.org/draft/2020-12/schema
 info:
   title: Surveyor API
@@ -37,6 +37,8 @@ paths:
     $ref: ./permission-links.yaml#/paths/copy
   /permission-links/claim:
     $ref: ./permission-links.yaml#/paths/claim
+  /permission-links/guest:
+    $ref: ./permission-links.yaml#/paths/guestRegistration
   /events/{eventId}/finance/pools/{poolId}/preview:
     $ref: ./finance.yaml#/paths/~1events~1{eventId}~1finance~1pools~1{poolId}~1preview
   /events/{eventId}/finance/pools/{poolId}/close:
@@ -235,8 +237,12 @@ paths:
     $ref: ./auth.yaml#/paths/~1profiles~1migration~1token
   /profiles/migration/execute:
     $ref: ./auth.yaml#/paths/~1profiles~1migration~1execute
+  /profiles/current/deactivation-review:
+    $ref: ./auth.yaml#/paths/~1profiles~1current~1deactivation-review
   /profiles/current/deactivate:
     $ref: ./auth.yaml#/paths/~1profiles~1current~1deactivate
+  /account/deletion-review:
+    $ref: ./auth.yaml#/paths/~1account~1deletion-review
   /account:
     $ref: ./auth.yaml#/paths/~1account
   /packing-lists/create-entry:
@@ -728,6 +734,10 @@ components:
       $ref: ./auth.yaml#/schemas/ProfileDeactivationInput
     AccountDeletionInput:
       $ref: ./auth.yaml#/schemas/AccountDeletionInput
+    ReviewedProfileDeactivationInput:
+      $ref: ./auth.yaml#/schemas/ReviewedProfileDeactivationInput
+    ReviewedAccountDeletionInput:
+      $ref: ./auth.yaml#/schemas/ReviewedAccountDeletionInput
     EventCreateInput:
       $ref: ./events.yaml#/schemas/EventCreateInput
     EventDuplicate:
@@ -1150,6 +1160,8 @@ components:
       $ref: ./permission-links.yaml#/schemas/NormalizedPermissionLinkClaimResult
     PermissionLinkCredential:
       $ref: ./permission-links.yaml#/schemas/PermissionLinkCredential
+    PermissionLinkGuestRegistrationInput:
+      $ref: ./permission-links.yaml#/schemas/PermissionLinkGuestRegistrationInput
     PermissionLinkToken:
       $ref: ./permission-links.yaml#/schemas/PermissionLinkToken
     PermissionLinkClaimInput:

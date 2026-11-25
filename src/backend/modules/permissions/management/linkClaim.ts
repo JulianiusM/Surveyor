@@ -5,12 +5,14 @@
  */
 import type {ApiSessionAdmissionEvidence} from '../../../../types/server/ApiServerTypes';
 import type {ApiCommandPreparation} from '../../../../types/shared/ApiTypes';
-import type {PermissionCell} from '../../../../types/server/PermissionTypes';
+import type {EntityManager} from 'typeorm';
+import type {PermissionCell, PermissionResourceReference} from '../../../../types/server/PermissionTypes';
 import type {PermissionLinkClaimAction} from '../../../../types/server/PermissionReviewTypes';
 import type {NormalizedPermissionLinkClaimPreviewContract, NormalizedPermissionLinkClaimResultContract} from '../../../../types/shared/ApiSchemas';
 import {getProfilesByIds, readLockedPermissionLinkConfirmation, replaceLockedPermissionLinkConfirmation} from '../../database/services/UserService';
 import {discoverPermissionLinkResource, readCurrentPermissionLinkOffer, decrementPermissionLink} from '../../database/services/PermissionStorageService';
 import {readPermissionPolicyForWrite} from '../../database/services/EntityAdminService';
+import {withLockedRootReference} from '../../database/services/EntityLifecycleService';
 import {requireLockedApiSessionGeneration} from '../../api/session';
 import {requireFieldComparison} from '../../api/transport';
 import {captureFrontendSessionIdentity} from '../../lib/identity/frontendSession';
@@ -30,24 +32,50 @@ function unavailable(): APIError {
     return new APIError('Permission link unavailable', {}, 404);
 }
 
+/** Resolve an exact private offer to its current resource before entering its root and offer locks. */
+async function resolveOfferResource(token: string): Promise<PermissionResourceReference> {
+    if (typeof token !== 'string' || !/^[0-9a-f]{64}$/.test(token)) throw unavailable();
+    const resource = await discoverPermissionLinkResource(token);
+    if (!resource) throw unavailable();
+    return resource;
+}
+
+/** Require the current fixed offer and usable pair selection independently of any recipient or issuer. */
+async function readUsableOffer(manager: EntityManager, resource: PermissionResourceReference, token: string) {
+    const offer = await readCurrentPermissionLinkOffer(manager, resource, token);
+    if (!offer) throw unavailable();
+
+    // Interpret the stored selection and all expiry/budget states through the shared active-link owner.
+    const pairs = activePermissionLinkSelection(resource.resourceType, offer);
+    const expiresAt = offer.expiresAt?.getTime() ?? Infinity;
+    if (!pairs.length || offer.revoked || offer.remainingUses === 0 || expiresAt <= Date.now()) throw unavailable();
+    return {offer, pairs, expiresAt};
+}
+
+/** Admit the offer's Guest entry without exposing source facts or claiming any pair or use. */
+export async function requirePermissionLinkGuestEntry(token: string): Promise<void> {
+    const resource = await resolveOfferResource(token);
+
+    // Complete this short source check before the independent Guest identity transaction starts.
+    // The later preview and claim recheck availability under the receiving Profile's own admission.
+    await withLockedRootReference({type: resource.resourceType, id: resource.resourceId}, async function checkOffer(manager, root) {
+        if (!root) throw unavailable();
+        await readUsableOffer(manager, resource, token);
+    });
+}
+
 /** Prepare the same current Profile, fixed selection and review evidence before preview or persistence. */
 async function withClaim<Result>(token: string, input: ApiSessionAdmissionEvidence, locale: string | undefined,
     action: PermissionLinkClaimAction<Result>): Promise<Result> {
     const evidence = Object.freeze({...input, identity: captureFrontendSessionIdentity(input.identity)});
     const session = capturePermissionAdministrationSession(evidence.identity);
-    if (typeof token !== 'string' || !/^[0-9a-f]{64}$/.test(token)) throw unavailable();
-    const resource = await discoverPermissionLinkResource(token);
-    if (!resource) throw unavailable();
+    const resource = await resolveOfferResource(token);
     let confirmation: string | null = null;
 
     return withPermissionAuthority(resource, session, [], async (manager, context) => {
 
         // Re-read the exact secret after identity and root locks. Check only current offer validity and applicable pairs.
-        const offer = await readCurrentPermissionLinkOffer(manager, context.resource, token);
-        if (!offer) throw unavailable();
-        const pairs = activePermissionLinkSelection(context.resource.resourceType, offer);
-        const expiresAt = offer.expiresAt?.getTime() ?? Infinity;
-        if (!pairs.length || offer.revoked || offer.remainingUses === 0 || expiresAt <= Date.now()) throw unavailable();
+        const {offer, pairs, expiresAt} = await readUsableOffer(manager, context.resource, token);
 
         // The offer authorizes only the controlled receiver's exact Inherit-to-Allow changes.
         const profileId = context.recipient.profileId!;

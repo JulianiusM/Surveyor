@@ -86,16 +86,6 @@ export interface LegacyPermissionRow extends LegacyPermissionTarget {
 /** Optional audience defaults from the sole shared API contract; omission remains distinct from an explicit zero mask. */
 export type LegacyPermissionDefaults = Partial<PermissionDefaultsContract>;
 
-/** Caller-owned forbidden-error presentation for shared legacy admission; the adapter must terminate by throwing its transport error. */
-export type ErrorAdapter = {
-
-    /** Throw the caller's existing forbidden response; this callback never returns an authority value. */
-    forbidden: () => never;
-};
-
-/** Resolve an existing entity/item subject from admitted request context, synchronously or asynchronously; loading alone grants no permission. */
-export type PermissionSubjectGetter = (req: Request) => Promise<Subject> | Subject;
-
 /** The exact keys of the active legacy bit registry, referenced rather than redeclared by each feature. */
 export type PermType = keyof typeof PERM;
 
@@ -124,9 +114,6 @@ export type GetResource = (req: Request) => any;
 
 /** Retained callback shape for obtaining caller-owned additional objects; no current runtime consumer is implied by this declaration. */
 export type GetAdditional = (req: Request) => any[];
-
-/** Resolve one legacy root descriptor from the request; the permission owner subsequently evaluates its source and actor. */
-export type EntityGetter = (req: Request) => Promise<EntityDescriptor> | EntityDescriptor;
 
 /** Resolve the relevant legacy item descriptors without substituting a parent grant for their own permission evidence. */
 export type ItemGetter = (req: Request) => Promise<ItemDescriptor[]> | ItemDescriptor[];
@@ -1953,6 +1940,15 @@ export type PermissionRowSelection<T extends ObjectLiteral & PermissionResourceR
 
 /** Read private token-free link definitions on the caller's manager; applicability and disclosure stay with their feature owners. */
 export type PermissionLinkReader = (manager: EntityManager) => Promise<PermissionStoredLink[]>;
+
+/** Supplies exact stored tuple sets selected by the permission feature for one bounded link view. */
+export interface PermissionLinkPageSelection {
+    applicable: readonly PermissionStoredPair[];
+    permitted: readonly PermissionStoredPair[];
+    retired: readonly PermissionStoredPair[];
+    offset: number;
+    limit: number;
+}
 
 /** The finite policy/accepted-pair source families in physical compiled reads, independent of actor or grant meaning. */
 export type PermissionCompiledSourceKind = PermissionPolicyTarget['kind'] | 'accepted';

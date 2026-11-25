@@ -10,22 +10,20 @@ import type {ActivityContentPresentation, ActivitySlotActionContext, ActivitySlo
 import type {PermissionReadContext, SessionLike} from '../../../../types/server/PermissionTypes';
 import type {ActivitySlot} from '../../database/entities/activity/ActivitySlot';
 import type {ActivityPlan} from '../../database/entities/activity/ActivityPlan';
-import type {EntityManager} from 'typeorm';
 
 import {groupByUuid, isUuidIdentity, sameUuid, uuidKey} from '../../../../common/lib/uuid';
 import {comparisonToken} from '../../api/transport';
 import {APIError} from '../../lib/errors';
 import {permissionOperationAllowed, permissionOperationBlockedReason, permissionOperationGranted} from '../../permissions/reading/reading';
-import {activityPermissions, activitySelfAssignmentDeadlineClosed} from '../participation/slots';
+import {activitySelfAssignmentDeadlineClosed} from '../participation/slots';
 
 /**
- * Use the same current own-action and native timing conditions for the prepared schedule, warning and write.
- * The normalized permission is required even when the native deadline owner allows a late action.
+ * Qualify ordinary Take and Leave for the schedule, warning, contribution remedy and held command.
+ * The current own-assignment operation supplies ordinary Read and Profile prerequisites. The native
+ * binding deadline closes both directions. Coordinators use their separately guarded operations.
  */
-export async function maySetPermissionActivitySelfAssignment(manager: EntityManager, plan: ActivityPlan, context: PermissionReadContext,
-    session: SessionLike): Promise<boolean> {
-    if (!context.recipient.profileId || !permissionOperationAllowed(context, 'activity.assignments.own.manage')) return false;
-    return !activitySelfAssignmentDeadlineClosed(plan) || (await activityPermissions(plan, session, manager)).has('MANAGE_ASSIGNMENTS');
+export function maySetPermissionActivitySelfAssignment(plan: ActivityPlan, context: PermissionReadContext): boolean {
+    return !activitySelfAssignmentDeadlineClosed(plan) && permissionOperationAllowed(context, 'activity.assignments.own.manage');
 }
 
 /**

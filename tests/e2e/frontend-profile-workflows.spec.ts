@@ -169,14 +169,16 @@ test('transfers only after preview, then deactivates through JSON while retainin
         await expect(page.locator('#name')).toBeVisible();
         await page.locator('#name').fill('Incorrect confirmation');
         const rejected = page.waitForResponse(result => result.request().method() === 'POST'
-            && new URL(result.url()).pathname === '/api/v1/profiles/current/deactivate');
-        await page.getByRole('button', {name: 'Permanently deactivate profile', exact: true}).click();
+            && new URL(result.url()).pathname === '/api/v1/profiles/current/deactivation-review');
+        await page.getByRole('button', {name: 'Review access changes', exact: true}).click();
         expect((await rejected).status()).toBe(400);
         await expect(page.locator('#name')).toHaveValue('Incorrect confirmation');
         expect((await readProfileWorkflowFixtureForE2E(fixture)).profiles.find(profile => profile.id === fixture.account.profileId))
             .toMatchObject({userId: fixture.account.id});
 
         await page.locator('#name').fill(session.activeProfile.name);
+        await page.getByRole('button', {name: 'Review access changes', exact: true}).click();
+        await expect(page.locator('[data-permission-consequence-review]')).toBeVisible();
         const deactivated = page.waitForResponse(result => result.request().method() === 'POST'
             && new URL(result.url()).pathname === '/api/v1/profiles/current/deactivate');
         await page.getByRole('button', {name: 'Permanently deactivate profile', exact: true}).click();
@@ -252,9 +254,9 @@ for (const kind of ['account', 'guest'] as const) {
             await page.locator('#username').fill('Incorrect confirmation');
             const originalDocument = await page.evaluate(() => performance.timeOrigin);
             const documentNavigations = observeDocumentNavigations(page);
-            const rejected = page.waitForResponse(response => response.request().method() === 'DELETE'
-                && new URL(response.url()).pathname === '/api/v1/account');
-            await page.getByRole('button', {name: 'Permanently delete account', exact: true}).click();
+            const rejected = page.waitForResponse(response => response.request().method() === 'POST'
+                && new URL(response.url()).pathname === '/api/v1/account/deletion-review');
+            await page.getByRole('button', {name: 'Review access changes', exact: true}).click();
             expect((await rejected).status()).toBe(400);
             expect(await page.evaluate(() => performance.timeOrigin)).toBe(originalDocument);
             expect(documentNavigations).toEqual([]);
@@ -266,6 +268,8 @@ for (const kind of ['account', 'guest'] as const) {
             // The existing empty/absent-contact branch reaches ordinary logout
             // without SMTP. This does not claim provider or delivery finality.
             await page.locator('#username').fill(kind === 'account' ? fixture.account.username : fixture.guest.username);
+            await page.getByRole('button', {name: 'Review access changes', exact: true}).click();
+            await expect(page.locator('[data-permission-consequence-review]')).toBeVisible();
             const completed = page.waitForResponse(response => response.request().method() === 'DELETE'
                 && new URL(response.url()).pathname === '/api/v1/account');
             await page.getByRole('button', {name: 'Permanently delete account', exact: true}).click();
@@ -314,7 +318,7 @@ test('enters profile workflows through Router and issues a token once without hi
         await page.goBack();
         await page.getByRole('link', {name: 'Deactivate Profile', exact: true}).click();
         await expect(page.locator('#name')).toBeVisible();
-        await expect(page.getByRole('button', {name: 'Permanently deactivate profile', exact: true})).toBeEnabled();
+        await expect(page.getByRole('button', {name: 'Review access changes', exact: true})).toBeEnabled();
         expect(await page.evaluate(() => performance.timeOrigin)).toBe(originalDocument);
         expect(documentNavigations).toEqual([]);
     }, 'absent');

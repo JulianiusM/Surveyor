@@ -23,6 +23,7 @@ import {rotateFrontendSessionContext} from '../../src/backend/modules/lib/identi
 import {persistSession} from '../../src/backend/modules/lib/identity/session';
 import {deactivateProfile} from '../../src/backend/modules/identity/profiles/lifecycle';
 import {writePermissionDecisions} from '../../src/backend/modules/permissions/management/policies';
+import {requirePermissionLinkGuestEntry} from '../../src/backend/modules/permissions/management/linkClaim';
 import {
     copyManagedPermissionLink, createManagedPermissionLink, discontinueManagedPermissionLink,
     editManagedPermissionLink, listManagedPermissionLinks,
@@ -75,6 +76,26 @@ describe('prepared generic permission-link management', () => {
         await drainIntegrationDatabaseFixtures();
         await closeIntegrationDatabase();
     });
+
+    /** Prove visitor admission checks real fixed-offer validity without a Profile, policy or use write. */
+    it('checks current Guest entry without applying or consuming the fixed offer', withIntegrationDatabaseFixture(async () => {
+        const {owner, resource} = await fixture();
+        const session = actor(owner);
+        const created = await createManagedPermissionLink({resource, session, pairs: [read]});
+        const token = await copyManagedPermissionLink({resource, session, linkId: created.id});
+        const links = AppDataSource.getRepository(PermissionLink);
+        const before = await links.findOneByOrFail({id: created.id});
+
+        // Repeated identity entry is only a read. A later claim must use the receiving Profile's separate path.
+        await requirePermissionLinkGuestEntry(token);
+        await requirePermissionLinkGuestEntry(token);
+        expect(await links.findOneByOrFail({id: created.id})).toEqual(before);
+        expect(await AppDataSource.getRepository(PermissionPersonalPolicy).countBy(resource)).toBe(0);
+
+        await discontinueManagedPermissionLink({resource, session, linkId: created.id, editToken: created.editToken});
+        await expect(requirePermissionLinkGuestEntry(token)).rejects.toMatchObject({status: 404});
+        await expect(requirePermissionLinkGuestEntry('0'.repeat(64))).rejects.toMatchObject({status: 404});
+    }));
 
     it('adapts closed management contracts to the same guarded writers and prepares results before commit', withIntegrationDatabaseFixture(async () => {
         const {owner, resource} = await fixture();
@@ -136,7 +157,7 @@ describe('prepared generic permission-link management', () => {
         // The issuer cannot expand its own offer into a grant it currently lacks.
         await expect(createManagedPermissionLink({...input, pairs: [read, description]})).rejects.toMatchObject({status: 403});
         await grant(resource, manager, [{...read, responsibility: 'share', value: 'deny'}]);
-        await expect(copyManagedPermissionLink({...input, linkId: created.id})).rejects.toMatchObject({status: 403});
+        await expect(copyManagedPermissionLink({...input, linkId: created.id})).rejects.toMatchObject({status: 404});
         expect(await copyManagedPermissionLink({resource, session: actor(owner), linkId: created.id})).toMatch(/^[0-9a-f]{64}$/);
     }));
 
@@ -151,7 +172,7 @@ describe('prepared generic permission-link management', () => {
         expect(JSON.stringify(page)).not.toContain(broad.id);
         expect(await listManagedPermissionLinks({resource, session: actor(manager), offset: 1, limit: 1}))
             .toMatchObject({manageableCount: 1, insufficientAccessCount: 1, links: []});
-        await expect(copyManagedPermissionLink({resource, session: actor(manager), linkId: broad.id})).rejects.toMatchObject({status: 403});
+        await expect(copyManagedPermissionLink({resource, session: actor(manager), linkId: broad.id})).rejects.toMatchObject({status: 404});
     }));
 
     /** Exercise the prepared claim through stored Session, real issuer detachment and atomic personal/budget writes. */

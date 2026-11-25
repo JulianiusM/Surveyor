@@ -981,7 +981,7 @@ describe('canonical permission persistence', () => {
                 await locked(resource, async function finishSelectedRecords(manager) {
                     await storage.revokePermissionLink(manager, resource, linkId.toLowerCase());
                     await storage.deletePermissionGroup(manager, resource, groupId.toLowerCase());
-                });
+                }, [owner.id]);
                 expect(await AppDataSource.getRepository(PermissionGroupMember).countBy({groupId})).toBe(0);
                 expect(await AppDataSource.getRepository(PermissionLink).findOneByOrFail({id: linkId})).toMatchObject({id: linkId, revoked: true});
             } finally {
@@ -1421,6 +1421,8 @@ describe('canonical permission persistence', () => {
         }, [proposed.id])).rejects.toThrow();
         await expect(locked(resource, manager => storage.replacePermissionGroupMembers(manager, resource, group.id, [owner.id, proposed.id]), [owner.id]))
             .rejects.toThrow();
+        await expect(locked(resource, manager => storage.deletePermissionGroup(manager, resource, group.id), [proposed.id]))
+            .rejects.toMatchObject({name: 'ProfileReferenceScopeError', reason: 'unplanned-profile'});
         await expect(AppDataSource.transaction(async manager => {
 
             // This real INSERT has already acquired its Profile FK lock. Supplying

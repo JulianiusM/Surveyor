@@ -107,11 +107,11 @@ export interface FrontendProfileWorkflowsAgent {
     putJson(target: string, fields: Record<string, string>, headers: Record<string, string>): Promise<FrontendProfileWorkflowsDocumentResponse>;
 
     /**
-     * Send a JSON DELETE with the supplied fields and headers through this actor's real application listener.
+     * Send a JSON DELETE with the supplied body and headers through this actor's real application listener.
      * Return the captured response without following its redirect or deciding that deletion committed.
      * Current authority, atomicity and persistence remain production responsibilities exercised by the scenario.
      */
-    deleteJson(target: string, fields: Record<string, string>, headers: Record<string, string>): Promise<FrontendProfileWorkflowsDocumentResponse>;
+    deleteJson(target: string, body: unknown, headers: Record<string, string>): Promise<FrontendProfileWorkflowsDocumentResponse>;
 
     /**
      * Send target a bodyless POST with the supplied headers and this actor's retained cookie.

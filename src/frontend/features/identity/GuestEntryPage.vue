@@ -35,13 +35,15 @@ import CommandFeedback from '../../components/feedback/CommandFeedback.vue';
 import LoadingSkeleton from '../../components/feedback/LoadingSkeleton.vue';
 import {isReadDenial} from '../../app/transport/transport';
 
-const props = withDefaults(defineProps<FrontendGuestEntryProps>(), {presentation: 'generic'});
+const props = defineProps<FrontendGuestEntryProps>();
 const context = useFrontend();
 const {messages} = context;
 
 // Only the Event caller selects its linked-registration guidance and confirmation.
 // Titles and routes never infer this context; admission and commands stay injected.
 const eventPresentation = computed(() => props.presentation === 'event');
+const permissionLinkPresentation = computed(() => props.presentation === 'permission-link');
+const identityLinkAttributes = computed(() => permissionLinkPresentation.value ? {target: '_blank', rel: 'noopener noreferrer'} : {});
 const route = useRoute();
 const router = useRouter();
 const completion = useConfirmedNavigation();
@@ -55,9 +57,9 @@ const checkingEmail = ref(false);
 // initiating presentation tag here; admission, drafts and request lifetime stay
 // with the existing lookup and command fences.
 const registeringGuest = ref(false);
-const entryKey = computed(() => props.queryKey);
+const entryKey = computed(() => props.queryKey ?? ['permission-link-guest-entry']);
 const readAdmission = useQueryAdmission(context, entryKey,
-    computed(() => context.hydrated.value && !props.entry));
+    computed(() => context.hydrated.value && !props.entry && !permissionLinkPresentation.value));
 const entry = useQuery({
     queryKey: entryKey,
     ...readAdmission,
@@ -68,10 +70,13 @@ const entry = useQuery({
      * current delivery and failure state. This public entry read neither creates a Guest nor
      * sends recovery mail, and it cannot resolve an earlier unknown identity command.
      */
-    queryFn: ({signal}) => props.readEntry(context.capture(), signal),
+    queryFn: ({signal}) => {
+        if (!props.readEntry) throw new Error('Guest resource entry is unavailable');
+        return props.readEntry(context.capture(), signal);
+    },
     initialData: initialGuestEntry,
 });
-const guestEntryDenied = computed(() => !props.entry && isReadDenial(entry.error.value));
+const guestEntryDenied = computed(() => !permissionLinkPresentation.value && !props.entry && isReadDenial(entry.error.value));
 const guestEntry = computed(() => props.entry ?? (guestEntryDenied.value ? undefined : entry.data.value));
 const titleRetryAvailable = useReadRetry(() => entry.error.value);
 const titleRetryAt = useReadRetryAt(() => entry.error.value, titleRetryAvailable);
@@ -125,13 +130,15 @@ watch(() => [resourceId.value, next.value], () => {
 
 // The guest document uses its Join wording without an application suffix.
 // Its admitted title remains text even when the resource name contains markup.
-usePageTitle(() => messages.value.t('auth.join', {title: guestEntry.value?.title ?? messages.value.t(props.titleKey)}), true);
+const entryTitle = computed(() => permissionLinkPresentation.value ? messages.value.t(props.titleKey)
+    : messages.value.t('auth.join', {title: guestEntry.value?.title ?? messages.value.t(props.titleKey)}));
+usePageTitle(() => entryTitle.value, true);
 const blocked = computed(() => checkingEmail.value || command.action.disabled.value
     || completion.pending.value || completion.target.value !== null);
 const registrationOffered = computed(() => eventPresentation.value || !guestEntryDenied.value);
 
 // Generic registration requires the current admitted entry at both the form and the advisory-read handoff.
-const mayRegister = computed(() => !blocked.value && (eventPresentation.value || !!guestEntry.value));
+const mayRegister = computed(() => !blocked.value && (permissionLinkPresentation.value || eventPresentation.value || !!guestEntry.value));
 const submittingGuest = computed(() => checkingEmail.value || command.pending.value && registeringGuest.value);
 const titleRetryAction = useActionState({eligible: mayRetryTitle, pending: () => entry.isFetching.value});
 
@@ -142,7 +149,7 @@ const titleRetryAction = useActionState({eligible: mayRetryTitle, pending: () =>
  * and does not authorize another identity command.
  */
 function mayRetryTitle(): boolean {
-    return !props.entry && context.mayRead() && titleRetryAvailable.value;
+    return !permissionLinkPresentation.value && !props.entry && context.mayRead() && titleRetryAvailable.value;
 }
 
 /**
@@ -174,7 +181,7 @@ async function retryGuestTitle(): Promise<void> {
  */
 async function readGuestAuthority(_scope: FrontendRequestScope, isCurrent: FrontendValueGetter<boolean>): Promise<void> {
     await context.refreshSession();
-    if (isCurrent()) await entry.refetch({throwOnError: true});
+    if (!permissionLinkPresentation.value && isCurrent()) await entry.refetch({throwOnError: true});
 
     // An unchanged session and title cannot identify the lost registration's outcome.
     // The command remains unknown until an actor transition or acknowledged departure.
@@ -204,8 +211,9 @@ async function register(): Promise<void> {
 
             // The shared owner retains confirmed identity/navigation across a failed bootstrap;
             // Retry must complete this journey without replaying guest registration.
-            await completeIdentityEntry(context, router, result,
-                {kind: 'redirect', url: destination, notice: null}, origin, completion);
+            const outcome = permissionLinkPresentation.value ? {kind: 'render' as const}
+                : {kind: 'redirect' as const, url: destination, notice: null};
+            await completeIdentityEntry(context, router, result, outcome, origin, completion);
         }
     } finally { registeringGuest.value = false; }
 }
@@ -265,8 +273,14 @@ async function recover(): Promise<void> {
     const origin = route.fullPath;
     if (await command.run(requestRecovery, false)) {
         Object.assign(fields, {name: '', email: ''});
-        await completePageEntry(context, router, '/guest/recovery',
-            'auth.recoverySent', 'success', scope, origin, completion);
+
+        // A permission link remains in this document. Recovery mail points to the neutral identity destination.
+        if (permissionLinkPresentation.value) {
+            if (context.isCurrent(scope)) context.pageNotice.value = {kind: 'success', messageKey: 'auth.recoverySent'};
+        } else {
+            await completePageEntry(context, router, '/guest/recovery',
+                'auth.recoverySent', 'success', scope, origin, completion);
+        }
     }
 }
 
@@ -285,13 +299,13 @@ function requestRecovery(scope: FrontendRequestScope): Promise<MutationResultCon
     <section class="card bg-dark text-white mb-3">
         <h1 class="card-header text-center py-3 mb-0">
             <i class="bi bi-door-open-fill me-2" aria-hidden="true"></i
-            >{{ messages.t('auth.join', {title: guestEntry?.title ?? messages.t(props.titleKey)}) }}
+            >{{ entryTitle }}
         </h1>
         <div class="card-body">
 
             <!-- The entry title loads independently of the generic identity choices and
                  editable draft. Never replace those mounted fields during a title refresh. -->
-            <LoadingSkeleton v-if="!guestEntry && !entry.error.value" :rows="1" />
+            <LoadingSkeleton v-if="!permissionLinkPresentation && !guestEntry && !entry.error.value" :rows="1" />
             <CommandFeedback :feedback="command.feedback" part="error" error-kind="danger" />
             <StatusNotice v-if="entry.error.value && !props.entry" kind="danger"
                 :read-error="entry.error.value" :retry-at="titleRetryAt"
@@ -332,20 +346,24 @@ function requestRecovery(scope: FrontendRequestScope): Promise<MutationResultCon
             </div>
             <div class="frontend-action-row justify-content-center mb-4">
                 <RouterLink class="btn btn-primary d-inline-flex align-items-center gap-2" :to="{path: '/users/login', query: {next}}"
+                    v-bind="identityLinkAttributes"
                     ><i class="bi bi-box-arrow-in-right" aria-hidden="true"></i
                     >{{ messages.t('auth.logIn') }}</RouterLink
                 ><RouterLink
                     class="btn btn-outline-warning d-inline-flex align-items-center gap-2"
                     :to="{path: '/users/login', query: {next}}"
+                    v-bind="identityLinkAttributes"
                     ><i class="bi bi-envelope" aria-hidden="true"></i
                     >{{ messages.t('auth.recoverGuest') }}</RouterLink
                 ><RouterLink
                     class="btn btn-outline-primary d-inline-flex align-items-center gap-2"
                     :to="{path: '/users/register', query: {next}}"
+                    v-bind="identityLinkAttributes"
                     ><i class="bi bi-person-plus" aria-hidden="true"></i
                     >{{ messages.t('auth.createAccount') }}</RouterLink
                 >
             </div>
+            <p v-if="permissionLinkPresentation" class="text-center">{{ messages.t('permissions.linkClaim.returnAfterSignIn') }}</p>
             <div class="position-relative text-center my-4">
                 <hr />
                 <span
@@ -410,7 +428,7 @@ function requestRecovery(scope: FrontendRequestScope): Promise<MutationResultCon
                             type="submit"
                             variant="success"
                             class="btn-lg d-inline-flex align-items-center justify-content-center gap-2"
-                            :disabled="!mayRegister || !guestEntry"
+                            :disabled="!mayRegister || (!permissionLinkPresentation && !guestEntry)"
                             :pending="submittingGuest"
                             ><i class="bi bi-check-lg" aria-hidden="true"></i
                             >{{ messages.t('auth.continueGuest') }}</ActionButton
@@ -422,10 +440,12 @@ function requestRecovery(scope: FrontendRequestScope): Promise<MutationResultCon
                 <RouterLink
                     class="text-decoration-none me-3"
                     :to="{path: '/users/login', query: {next}}"
+                    v-bind="identityLinkAttributes"
                     ><i class="bi bi-arrow-left-circle me-1" aria-hidden="true"></i>{{ messages.t('auth.backLogin') }}</RouterLink
                 ><RouterLink
                     class="text-decoration-none"
                     :to="{path: '/users/register', query: {next}}"
+                    v-bind="identityLinkAttributes"
                     ><i class="bi bi-person-plus me-1" aria-hidden="true"></i>{{ messages.t('auth.fullAccount') }}</RouterLink
                 >
             </div>

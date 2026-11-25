@@ -15,7 +15,7 @@ import {useCommand, useCommandReview} from '../../composables/commands/command';
 import {MetadataDraft} from '../../composables/entity/metadataDraft';
 import ActionButton from '../feedback/ActionButton.vue';
 import CommandFeedback from '../feedback/CommandFeedback.vue';
-import PermissionChangeReview from '../permissions/PermissionChangeReview.vue';
+import PermissionAssociationReview from '../permissions/PermissionAssociationReview.vue';
 import PermissionCapabilityText from '../permissions/PermissionCapabilityText.vue';
 import {usePreparedAccessApi} from './preparedAccessApi';
 
@@ -36,10 +36,11 @@ const acceptedReadOnly = computed(() => presentedChoices.value.filter(pair => dr
     && !editableChoices.value.includes(pair)));
 const observedChoices = computed(() => choices.value.filter(pair => draft.value?.remote?.data.values[keyOf(pair)]));
 const reviewed = shallowRef<NormalizedPermissionChangeReviewContract>();
+const remedies = ref<InstanceType<typeof PermissionAssociationReview> | null>(null);
 const dirty = computed(() => draft.value?.dirty === true);
 const awaiting = computed(() => draft.value?.awaitingAuthority === true);
 const command = useCommand(refreshAfterSave, true, {dirty: () => dirty.value, unknownMessage: 'draft.leaveUnknown'});
-const busy = computed(() => command.pending.value || command.recovering.value || command.uncertain.value || awaiting.value);
+const busy = computed(() => command.pending.value || command.recovering.value || command.uncertain.value || awaiting.value || !!remedies.value?.busy);
 const blocked = computed(() => !current.value || props.blocked || busy.value);
 const canReview = computed(() => dirty.value && !blocked.value && !draft.value?.overlappingChanges
     && Object.keys(draft.value?.patch ?? {}).every(key => editableChoices.value.some(pair => keyOf(pair) === key)));
@@ -79,7 +80,7 @@ async function readCurrent(scope: FrontendRequestScope): Promise<void> {
 
 /** Read current authority on demand without dispatching a mutation or resetting a dirty draft. */
 async function refresh(): Promise<void> {
-    if (!current.value || command.pending.value || command.recovering.value || command.uncertain.value) return;
+    if (!current.value || command.pending.value || command.recovering.value || command.uncertain.value || remedies.value?.busy) return;
     try { await command.recover(readCurrent, false); }
     catch (failure) { if (current.value && !(failure instanceof ObsoleteRequestError)) command.setReadError('state.loadFailed', failure); }
 }
@@ -129,7 +130,7 @@ defineExpose({dirty, awaiting, busy});
     <section v-if="current" class="mt-3" data-permission-inheritance>
         <h3>{{ context.messages.value.t('permissions.creation.inheritance') }}</h3>
         <CommandFeedback :feedback="command.feedback" />
-        <ActionButton :disabled="!!(props.blocked || command.pending.value || command.recovering.value || command.uncertain.value)" @click="refresh">
+        <ActionButton :disabled="!!(props.blocked || command.pending.value || command.recovering.value || command.uncertain.value || remedies?.busy)" @click="refresh">
             {{ draft ? labels.refresh : labels.review }}
         </ActionButton>
         <template v-if="command.uncertain.value">
@@ -163,9 +164,10 @@ defineExpose({dirty, awaiting, busy});
         <ActionButton v-if="draft?.overlappingChanges && !command.uncertain.value" :disabled="blocked" @click="draft.review()">
             {{ labels.review }}
         </ActionButton>
-        <PermissionChangeReview v-if="reviewed" :report="reviewed" :presentation="presentation"
-            :effective-labels="labels.effective" :responsibility-labels="labels.responsibilities" />
-        <ActionButton v-if="reviewed" :disabled="!canReview" @click="save">{{ labels.save }}</ActionButton>
+        <PermissionAssociationReview v-if="reviewed || remedies?.busy" ref="remedies" :report="reviewed" :presentation="presentation"
+            :effective-labels="labels.effective" :responsibility-labels="labels.responsibilities" :blocked="blocked" :refresh="review">
+            <ActionButton :disabled="!canReview" @click="save">{{ labels.save }}</ActionButton>
+        </PermissionAssociationReview>
         <ActionButton v-else-if="editableChoices.length && !command.uncertain.value" :disabled="!canReview" @click="review">{{ labels.review }}</ActionButton>
     </section>
 </template>

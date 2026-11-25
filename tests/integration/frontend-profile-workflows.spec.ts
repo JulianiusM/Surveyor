@@ -8,6 +8,7 @@
  */
 
 import type {
+    NormalizedPermissionChangeReviewContract,
     ProfileMigrationTokenContract,
     ProfileWorkflowCompletionContract,
     SessionViewContract,
@@ -81,8 +82,8 @@ function createHttpActor() {
     }
 
     /** Submit the account-deletion body's explicit confirmation using its real DELETE operation and captured evidence. */
-    function deleteJson(target: string, fields: Record<string, string>, headers: Record<string, string>): Promise<DocumentResponse> {
-        return dispatch('DELETE', target, {json: fields, headers});
+    function deleteJson(target: string, body: unknown, headers: Record<string, string>): Promise<DocumentResponse> {
+        return dispatch('DELETE', target, {json: body, headers});
     }
 
     /** Select a Profile through the actual PUT identity operation, retaining the same server-issued cookie actor. */
@@ -229,13 +230,30 @@ function apiReceipt(state: Pick<FrontendBootstrap, 'session'>): Record<string, s
         'X-Surveyor-Api-Compatibility': state.session.deployment.apiCompatibility, 'X-Surveyor-Locale': state.session.locale};
 }
 
-/** Select the declared JSON mutation for the workflow with current document/Session evidence and assert its expected transport status.
- * Return consumed response text for semantic completion checks; the helper performs no retry or postcommit actor substitution. */
-async function postWorkflow(actor: Actor, suffix: string, state: Pick<FrontendBootstrap, 'session'>, fields: Record<string, string>, expectedStatus = 200) {
+/** Submit exact confirmation text to the appropriate read-only removal preview. */
+function previewRemoval(actor: Actor, suffix: string, state: Pick<FrontendBootstrap, 'session'>, fields: Record<string, string>) {
+    const path = suffix === 'account/delete' ? '/api/v1/account/deletion-review' : '/api/v1/profiles/current/deactivation-review';
+    return actor.agent.postJson(path, fields, apiReceipt(state));
+}
+
+/** Read the held report in the original HTTP Session and select its exact generated acknowledgement. */
+async function removalAcknowledgement(actor: Actor, suffix: string, state: Pick<FrontendBootstrap, 'session'>, fields: Record<string, string>) {
+    const response = await previewRemoval(actor, suffix, state, fields);
+    expect(response.status).toBe(200);
+    expect(response.headers.get('cache-control')).toBe('private, no-store');
+    const report = JSON.parse(response.text) as NormalizedPermissionChangeReviewContract;
+    expect(contractValidator('NormalizedPermissionChangeReview')(report)).toBe(true);
+    return {reviewToken: report.reviewToken, prospectiveGroupIds: report.prospectiveGroupIds};
+}
+
+/** Complete the current reviewed workflow once and deliver its semantic receipt. */
+async function postWorkflow(actor: Actor, suffix: string, state: Pick<FrontendBootstrap, 'session'>, fields: Record<string, string>) {
+    const acknowledgement = await removalAcknowledgement(actor, suffix, state, fields);
+    const body = {...fields, acknowledgement};
     const response = suffix === 'account/delete'
-        ? await actor.agent.deleteJson('/api/v1/account', fields, apiReceipt(state))
-        : await actor.agent.postJson('/api/v1/profiles/current/deactivate', fields, apiReceipt(state));
-    expect(response.status).toBe(expectedStatus);
+        ? await actor.agent.deleteJson('/api/v1/account', body, apiReceipt(state))
+        : await actor.agent.postJson('/api/v1/profiles/current/deactivate', body, apiReceipt(state));
+    expect(response.status).toBe(200);
     return response;
 }
 
@@ -486,6 +504,8 @@ describe('shared profile workflows through versioned SPA commands and initial do
         const actor = await accountActor('transport-rejections');
         const state = {session: await sessionOf(actor)};
         const before = (await userService.getProfileById(actor.profileId))!;
+        const fields = {name: before.name};
+        const acknowledgement = await removalAcknowledgement(actor, 'profile/delete', state, fields);
         for (const boundary of ['context', 'csrf', 'compatibility', 'origin'] as const) {
             const headers = apiReceipt(state);
             let requestOrigin = origin;
@@ -493,7 +513,7 @@ describe('shared profile workflows through versioned SPA commands and initial do
             if (boundary === 'csrf') headers['X-CSRF-Token'] = 'different-csrf';
             if (boundary === 'compatibility') headers['X-Surveyor-Api-Compatibility'] = 'unsupported-compatibility';
             if (boundary === 'origin') requestOrigin = 'https://foreign.example.invalid';
-            const response = await actor.agent.postJson('/api/v1/profiles/current/deactivate', {name: before.name}, headers, requestOrigin);
+            const response = await actor.agent.postJson('/api/v1/profiles/current/deactivate', {...fields, acknowledgement}, headers, requestOrigin);
             expect(response.status, boundary).toBe(boundary === 'csrf' || boundary === 'origin' ? 403 : 409);
             expect(await userService.getProfileById(actor.profileId), boundary).toMatchObject({userId: actor.userId, name: before.name});
             expect(await AppDataSource.getRepository(User).findOneBy({id: actor.userId!}), boundary).not.toBeNull();
@@ -507,15 +527,17 @@ describe('shared profile workflows through versioned SPA commands and initial do
         const actor = await accountActor();
         const state = {session: await sessionOf(actor)};
         const before = (await userService.getProfileById(actor.profileId))!;
+        const fields = {name: before.name};
+        const acknowledgement = await removalAcknowledgement(actor, 'profile/delete', state, fields);
         const sibling = await userService.createProfile(actor.userId!, 'A newly selected profile');
         expect((await actor.agent.putJson('/api/v1/auth/profile', {profileId: sibling.id}, apiReceipt(state))).status).toBe(200);
-        expect((await actor.agent.postJson('/api/v1/profiles/current/deactivate', {name: before.name}, apiReceipt(state))).status).toBe(409);
+        expect((await actor.agent.postJson('/api/v1/profiles/current/deactivate', {...fields, acknowledgement}, apiReceipt(state))).status).toBe(409);
         expect(await userService.getProfileById(actor.profileId)).toMatchObject({userId: actor.userId, name: before.name});
         expect(await AppDataSource.getRepository(User).findOneBy({id: actor.userId!})).not.toBeNull();
         expect(mailer.sendDeletionEmail).not.toHaveBeenCalled();
     }));
 
-    /** Submit wrong Profile-name/account-username confirmation through each generated destructive command.
+    /** Submit wrong Profile-name/account-username confirmation through each generated preview.
      * Require the specific private-safe400 problem and unchanged saved ownership rather than relying on response status alone. */
     it.each(['profile/delete', 'account/delete'] as const)('rejects wrong confirmation before shared mutation for %s',
         withIntegrationDatabaseFixture(async function retainsConfirmationFailure(suffix) {
@@ -523,7 +545,8 @@ describe('shared profile workflows through versioned SPA commands and initial do
             const document = await workflowDocument(actor, suffix);
             const field = suffix === 'profile/delete' ? 'name' : 'username';
             const value = 'Incorrect confirmation';
-            const response = await postWorkflow(actor, suffix, document.state, {[field]: value}, 400);
+            const response = await previewRemoval(actor, suffix, document.state, {[field]: value});
+            expect(response.status).toBe(400);
             expect(JSON.parse(response.text)).toMatchObject({
                 code: suffix === 'profile/delete' ? 'PROFILE_DEACTIVATION_CONFIRMATION_INVALID' : 'ACCOUNT_DELETION_CONFIRMATION_INVALID',
                 status: 400, params: {},
@@ -543,7 +566,11 @@ describe('shared profile workflows through versioned SPA commands and initial do
         const sibling = await userService.createProfile(actor.userId!, 'Remaining default');
         await userService.updateProfileDefault(sibling.id, true);
         const document = await workflowDocument(actor, 'profile/delete');
-        const response = await postWorkflow(actor, 'profile/delete', document.state, {name: document.state.session.activeProfile!.name});
+        const fields = {name: document.state.session.activeProfile!.name};
+        const missing = await actor.agent.postJson('/api/v1/profiles/current/deactivate', fields, apiReceipt(document.state));
+        expect(missing.status).toBe(400);
+        expect(await userService.getProfileById(actor.profileId)).toMatchObject({userId: actor.userId});
+        const response = await postWorkflow(actor, 'profile/delete', document.state, fields);
 
         // Profile records remain as shared participation history. Only ownership,
         // personal default status and the active selection follow shared deletion.
@@ -581,7 +608,21 @@ describe('shared profile workflows through versioned SPA commands and initial do
         withIntegrationDatabaseFixture(async function deletesNativeAccount(kind) {
             const actor = kind === 'account' ? await accountActor() : await guestActor();
             const document = await workflowDocument(actor, 'account/delete');
-            const response = await postWorkflow(actor, 'account/delete', document.state, {username: actor.username});
+            const fields = {username: actor.username};
+            const missing = await actor.agent.deleteJson('/api/v1/account', fields, apiReceipt(document.state));
+            expect(missing.status).toBe(400);
+            expect((await sessionOf(actor)).activeProfile?.id).toBe(actor.profileId);
+
+            // A newly controlled Profile changes the reviewed account scope even without a Session switch.
+            if (actor.userId !== undefined) {
+                const acknowledgement = await removalAcknowledgement(actor, 'account/delete', document.state, fields);
+                const added = await userService.createProfile(actor.userId, 'Added after reviewing account deletion');
+                const stale = await actor.agent.deleteJson('/api/v1/account', {...fields, acknowledgement}, apiReceipt(document.state));
+                expect(stale.status).toBe(412);
+                expect(await userService.getProfileById(added.id)).toMatchObject({userId: actor.userId});
+            }
+
+            const response = await postWorkflow(actor, 'account/delete', document.state, fields);
 
             // The original logout owner selects this destination. No provider or
             // mail-delivery guarantee is inferred from its local fixture result.

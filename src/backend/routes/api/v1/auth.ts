@@ -62,14 +62,28 @@ router.post('/profiles/migration/execute', asyncHandler(async function executeId
     sendPreparedJson(req, res, result);
 }));
 
-/** A late existing selection failure remains uncertain after an entered deactivation. */
+/** Return the selected Profile's qualified deactivation consequences without changing control. */
+router.post('/profiles/current/deactivation-review', asyncHandler(async function reviewIdentityProfileDeactivation(req, res) {
+    await admit(req, res, 'reviewIdentityProfileDeactivation');
+    const result = await userController.reviewPreparedIdentityProfileDeactivation(req, req.body, requestLocale(req));
+    sendValidatedJson(req, res, 'reviewIdentityProfileDeactivation', 200, result);
+}));
+
+/** Confirm current deactivation consequences before using the native detach and Session completion order. */
 router.post('/profiles/current/deactivate', asyncHandler(async function deactivateIdentityProfile(req, res) {
     await admit(req, res, 'deactivateIdentityProfile');
-    const result = await userController.deactivateIdentityProfile(req, req.body);
+    const result = await userController.deactivatePreparedIdentityProfile(req, req.body, req.body.acknowledgement, requestLocale(req));
     sendPreparedJson(req, res, prepareValidatedJson(req, 'deactivateIdentityProfile', 200, result, result.resultingContext));
 }));
 
-/** Account deletion keeps provider handoff distinct from ordinary in-application navigation. */
+/** Return the actual account's qualified consequences before deactivating any of its Profiles. */
+router.post('/account/deletion-review', asyncHandler(async function reviewIdentityAccountDeletion(req, res) {
+    await admit(req, res, 'reviewIdentityAccountDeletion');
+    const result = await userController.reviewPreparedIdentityAccountDeletion(req, req.body, requestLocale(req));
+    sendValidatedJson(req, res, 'reviewIdentityAccountDeletion', 200, result);
+}));
+
+/** Confirm current deletion consequences and preserve the provider-aware completion owner. */
 router.delete('/account', asyncHandler(async function deleteIdentityAccount(req, res) {
     await admit(req, res, 'deleteIdentityAccount');
 
@@ -77,7 +91,7 @@ router.delete('/account', asyncHandler(async function deleteIdentityAccount(req,
     function prepareDeletion(result: ProfileWorkflowCompletionContract) {
         return prepareValidatedJson(req, 'deleteIdentityAccount', 200, result, result.resultingContext);
     }
-    const result = await userController.deleteIdentityAccount(req, req.body, prepareDeletion);
+    const result = await userController.deletePreparedIdentityAccount(req, req.body, req.body.acknowledgement, prepareDeletion, requestLocale(req));
     sendPreparedJson(req, res, result);
 }));
 

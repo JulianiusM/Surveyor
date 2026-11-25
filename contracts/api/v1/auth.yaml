@@ -55,6 +55,20 @@ schemas:
     required: [username]
     properties:
       username: {type: string, minLength: 1}
+  ReviewedProfileDeactivationInput:
+    type: object
+    additionalProperties: false
+    required: [name, acknowledgement]
+    properties:
+      name: {$ref: '#/schemas/ProfileDeactivationInput/properties/name'}
+      acknowledgement: {$ref: './permission-review.yaml#/schemas/NormalizedPermissionReviewAcknowledgement'}
+  ReviewedAccountDeletionInput:
+    type: object
+    additionalProperties: false
+    required: [username, acknowledgement]
+    properties:
+      username: {$ref: '#/schemas/AccountDeletionInput/properties/username'}
+      acknowledgement: {$ref: './permission-review.yaml#/schemas/NormalizedPermissionReviewAcknowledgement'}
   FrontendReturn:
     type: string
     maxLength: 2048
@@ -307,29 +321,59 @@ paths:
             application/json:
               schema: {$ref: '#/schemas/ProfileWorkflowCompletion'}
         default: {$ref: "./common.yaml#/responses/Problem"}
-  /profiles/current/deactivate:
+  /profiles/current/deactivation-review:
     post:
-      operationId: deactivateIdentityProfile
-      x-surveyor-command: {retryPolicy: reconcile-only, precondition: none}
-      summary: Deactivate the active profile through its existing completion order
+      operationId: reviewIdentityProfileDeactivation
+      x-surveyor-command: {retryPolicy: natural-idempotent, precondition: none}
+      summary: Review the effects of detaching the active Profile without changing control
       parameters: *workflowHeaders
       requestBody:
         required: true
         content:
           application/json:
             schema: {$ref: '#/schemas/ProfileDeactivationInput'}
-      responses: *workflowResponses
-  /account:
-    delete:
-      operationId: deleteIdentityAccount
+      responses: &controlRemovalReviewResponses
+        '200':
+          description: Qualified consequences and acknowledgement for the current identity and intent
+          content:
+            application/json:
+              schema: {$ref: './permission-review.yaml#/schemas/NormalizedPermissionChangeReview'}
+        default: {$ref: './common.yaml#/responses/Problem'}
+  /profiles/current/deactivate:
+    post:
+      operationId: deactivateIdentityProfile
       x-surveyor-command: {retryPolicy: reconcile-only, precondition: none}
-      summary: Delete the current account through its existing completion owner
+      summary: Deactivate the active Profile after confirming the current review
+      parameters: *workflowHeaders
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/schemas/ReviewedProfileDeactivationInput'}
+      responses: *workflowResponses
+  /account/deletion-review:
+    post:
+      operationId: reviewIdentityAccountDeletion
+      x-surveyor-command: {retryPolicy: natural-idempotent, precondition: none}
+      summary: Review deletion of the current account and detachment of its Profiles without changing control
       parameters: *workflowHeaders
       requestBody:
         required: true
         content:
           application/json:
             schema: {$ref: '#/schemas/AccountDeletionInput'}
+      responses: *controlRemovalReviewResponses
+  /account:
+    delete:
+      operationId: deleteIdentityAccount
+      x-surveyor-command: {retryPolicy: reconcile-only, precondition: none}
+      summary: Delete the current account after confirming the current review
+      parameters: *workflowHeaders
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/schemas/ReviewedAccountDeletionInput'}
       responses: *workflowResponses
   "/auth/login":
     post:

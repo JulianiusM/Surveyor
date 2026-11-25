@@ -60,8 +60,8 @@ export interface ProfileContributionSources {
 
 /** A seek position for one family of actual nonfinancial relationships on the current Profile. */
 export type ProfileContributionPosition =
-    {readonly kind: 'packing' | 'activity' | 'registrations'; readonly after?: number}
-    | {readonly kind: 'drivers'; readonly after?: string};
+    {readonly kind: 'packing' | 'drivers-passenger' | 'activity' | 'registrations'; readonly after?: number}
+    | {readonly kind: 'drivers-offer'; readonly after?: string};
 
 /** Exact admitted source selection on the same snapshot before graph hydration. */
 export type ProfileContributionSelection =

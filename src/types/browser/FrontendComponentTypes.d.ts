@@ -598,23 +598,9 @@ export type CreationAdmissionNoticesEmits = {
  * The common page owns repeated local name/contact/credential presentation, while the feature/server retains resource admission and
  * identity transaction completion. Query keys and contextual Event wording introduce no grant or token consumption by a read.
  */
-export interface FrontendGuestEntryProps {
-    entry?: GuestEntryContract;
-    resourceId: string;
+interface FrontendGuestIdentityProps {
     destination: string;
     titleKey: MessageKey;
-
-    /** Select contextual guidance and confirmation; features still own admission and commands. */
-    presentation?: 'generic' | 'event';
-    queryKey: readonly unknown[];
-
-    /**
-     * Read the feature's public guest-entry label for captured scope and optional cancellation.
-     * The feature owns the resource/query key; its transport validates the generated result and captured actor while honoring cancellation.
-     * Locale response checking remains the injected reader's policy rather than a guarantee of this shared callback.
-     * This read neither registers a guest nor consumes a credential or grants ordinary resource access.
-     */
-    readEntry: (scope: FrontendRequestScope, signal?: AbortSignal) => Promise<GuestEntryContract>;
 
     /**
      * Submit the generated guest-registration input through the feature's existing operation under captured scope.
@@ -623,6 +609,23 @@ export interface FrontendGuestEntryProps {
      */
     registerGuest: (input: GuestRegistrationInputContract, scope: FrontendRequestScope) => Promise<IdentityResultContract>;
 }
+
+/** Resource entries read their own public title. A private offer keeps identity admission in its current document. */
+export type FrontendGuestEntryProps = FrontendGuestIdentityProps & ({
+    presentation?: 'generic' | 'event';
+    entry?: GuestEntryContract;
+    resourceId: string;
+    queryKey: readonly unknown[];
+
+    /** Read the feature's public entry on the captured scope without changing identity. */
+    readEntry: (scope: FrontendRequestScope, signal?: AbortSignal) => Promise<GuestEntryContract>;
+} | {
+    presentation: 'permission-link';
+    entry?: never;
+    resourceId?: never;
+    queryKey?: never;
+    readEntry?: never;
+});
 
 /**
  * Report a shared editor's explicit close, confirmed Save or observed loss of current access to its parent workflow.

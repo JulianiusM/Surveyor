@@ -5,10 +5,10 @@ documentation-metadata
 audience: database administrators; operators; site reliability engineers; maintainers
 owner: application operators
 status: current
-last-verified: 2026-11-06
+last-verified: 2026-11-24
 verification-baseline: docs-baseline-2026-09-05-d00
-verification-scope: MySQL production support distinguished from the MariaDB test environment; existing safety guidance retained without full-bootstrap or deployment certification
-source-anchors: src/backend/migrations/1793232000000-AddActivityRecommendationPairing.ts; src/backend/modules/database/entities/activity/ActivityAssignmentRecommendation.ts; src/backend/modules/activity/recommendations/recommendations.ts; src/backend/migrations/1789862400000-AddEntityArchival.ts; src/backend/modules/database/entities/archive/EntityVisibilityPreference.ts; src/backend/modules/database/services/EntityLifecycleService.ts; src/backend/modules/database/dataSource.ts; migrationDataSource.ts; scripts/runMigration.ts; scripts/genTypeormIdx.ts; scripts/generate-api.mjs; scripts/generate-locales.mjs; src/backend/controller/packingController.ts; src/backend/modules/database/services/PackingService.ts; src/backend/modules/api/contracts.ts; src/backend/modules/database/entities/session/Session.ts; src/backend/migrations; package.json; .github/workflows/ci.yml; src/backend/migrations/1785163809347-AddItemOwners.ts; src/backend/migrations/1785610467095-AddProfiles.ts; src/backend/modules/database/utils/migrations/
+verification-scope: explicit R7 permission conversion step, configured target and schema prerequisite checks, ordinary migration path
+source-anchors: src/backend/migrations/1793232000000-AddActivityRecommendationPairing.ts; src/backend/modules/database/entities/activity/ActivityAssignmentRecommendation.ts; src/backend/modules/activity/recommendations/recommendations.ts; src/backend/migrations/1789862400000-AddEntityArchival.ts; src/backend/modules/database/entities/archive/EntityVisibilityPreference.ts; src/backend/modules/database/services/EntityLifecycleService.ts; src/backend/modules/database/dataSource.ts; migrationDataSource.ts; scripts/runMigration.ts; scripts/convertPermissions.ts; scripts/genTypeormIdx.ts; scripts/generate-api.mjs; scripts/generate-locales.mjs; src/backend/controller/packingController.ts; src/backend/modules/database/services/PackingService.ts; src/backend/modules/api/contracts.ts; src/backend/modules/database/entities/session/Session.ts; src/backend/migrations; package.json; .github/workflows/ci.yml; src/backend/migrations/1785163809347-AddItemOwners.ts; src/backend/migrations/1785610467095-AddProfiles.ts; src/backend/modules/database/utils/migrations/
 next-review: database-schema-or-targeting-change
 -->
 
@@ -177,7 +177,11 @@ For an existing production database:
    ```
 
 6. Inspect migration status again and retain the command output with the change record.
-7. Start only the matching new application release.
+7. For an approved permission cutover, run `npm run typeorm:migrate:permissions` before activation, with the
+   application stopped and the same verified target and backup. The command checks prerequisite history and
+   schema and runs the conversion in a separate TypeORM transaction. A refusal stops the cutover. See
+   [Upgrading Surveyor](UPGRADING.md#permission-conversion).
+8. Start only the matching new application release after all approved upgrade steps succeed.
 
 The complete maintenance-window and rollback sequence is in [Upgrading Surveyor](UPGRADING.md).
 
@@ -188,6 +192,7 @@ The complete maintenance-window and rollback sequence is in [Upgrading Surveyor]
 | `npm run generate` | Rebuild the generated TypeORM index in a source checkout. | Safe and required before schema commands. |
 | `npm run typeorm -- migration:show migrationDataSource.ts` | List applied and pending migrations. The command can create its tracking table. | Run before and after every upgrade. |
 | `npm run typeorm:migrate` | Apply pending migrations. | Supported existing-database upgrade command. Back up first. |
+| `npm run typeorm:migrate:permissions` | Apply the permission conversion after the ordinary schema migrations. | Run only during an approved permission cutover, with the application stopped. |
 | `npm run typeorm:sync` | Create the current schema from entities. | Empty-database bootstrap only. Never use as an upgrade. |
 | `npm run typeorm:drop` | Drop every table known to the datasource. | Destructive; never use on production. |
 | `npm run typeorm:reset-db` | Generate, drop, synchronize, and migrate a disposable database. | Test/development only; never use on production. |

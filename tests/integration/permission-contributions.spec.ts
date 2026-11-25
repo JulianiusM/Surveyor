@@ -89,6 +89,35 @@ describe('nonfinancial retained-own permission component', () => {
         await closeIntegrationDatabase();
     });
 
+    it('pages actual Drivers places independently of their containing offers', withIntegrationDatabaseFixture(async function driverPages() {
+        const [owner, viewer, peer] = profiles;
+        const event = await root('event', owner!);
+        const list = await root('drivers', owner!, event.resourceId);
+        const repository = AppDataSource.getRepository(DriversItem);
+        const rides = await repository.save([
+            {id: randomUUID(), entity: {id: list.resourceId}, profile: {id: owner!.id}, title: 'Repeated saved place'},
+            {id: randomUUID(), entity: {id: list.resourceId}, profile: {id: viewer!.id}, title: 'Own empty offer'},
+        ]);
+        await AppDataSource.getRepository(DriversAssignment).insert([
+            ...Array.from({length: 23}, () => ({entity: {id: list.resourceId}, item: {id: rides[0]!.id}, profile: {id: viewer!.id}})),
+            {entity: {id: list.resourceId}, item: {id: rides[0]!.id}, profile: {id: peer!.id}},
+        ]);
+
+        // An owned offer and each saved place get one record, while the passenger sees no peer name.
+        const admission = captureApiSessionAdmission(await persistIntegrationPermissionSession(viewer!));
+        const query = {eventId: event.resourceId};
+        const offers = await readPreparedPermissionOwnContributionPage(admission, query);
+        expect(offers.records).toMatchObject([{content: {kind: 'drivers-offer', item: {itemTitle: 'Own empty offer'}, passengers: []}}]);
+        const first = await readPreparedPermissionOwnContributionPage(admission, {...query, cursor: offers.nextCursor!});
+        expect(first.records).toHaveLength(20);
+        const second = await readPreparedPermissionOwnContributionPage(admission, {...query, cursor: first.nextCursor!});
+        expect(second.records).toHaveLength(3);
+        for (const {content} of [...first.records, ...second.records]) {
+            expect(content).toMatchObject({kind: 'drivers-passenger', driver: owner!.name, item: {itemTitle: 'Repeated saved place'}});
+            expect(JSON.stringify(content)).not.toContain(peer!.name);
+        }
+    }));
+
     /** Traverse the same large Event while bounding the selected base source keys and keeping cursor scope private. */
     it('pages live own assignments inside one Event before loading their source graphs', withIntegrationDatabaseFixture(async function pagedOwnSources() {
         const [owner, viewer, peer] = profiles;

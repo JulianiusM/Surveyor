@@ -16,11 +16,13 @@ import type {
     NormalizedPermissionParticipantContributionsContract,
     NormalizedPermissionPairContract, NormalizedPermissionReviewContextContract, NormalizedPermissionReviewContributionContentContract,
     NormalizedPermissionReviewItemRemedyContract, NormalizedPermissionReviewRegistrationRemedyContract, NormalizedPermissionReviewInvoiceRemedyContract,
+    NormalizedPermissionReviewRemedyContract,
     ApiOperationMap, MutationResultContract, ListAssignmentResultContract, ProfileMigrationPreviewOutcomeContract,
 } from '../shared/ApiSchemas';
-import type {FrontendMetadataSnapshot, FrontendRequestScope, FrontendValueGetter} from './FrontendUiTypes';
+import type {FrontendAsyncOperation, FrontendMetadataSnapshot, FrontendRequestScope, FrontendValueGetter} from './FrontendUiTypes';
 import type {MetadataDraft} from '../../frontend/composables/entity/metadataDraft';
 import type {useCommand} from '../../frontend/composables/commands/command';
+import type {usePermissionRemedyReview} from '../../frontend/composables/entity/permissionRemedyReview';
 import type {FrontendCreationCollector, FrontendCreationOptions} from './FrontendComponentTypes';
 import type {PermissionCreationDrafts} from '../../frontend/composables/entity/permissionCreationDraft';
 import type {Ref, UnwrapNestedRefs} from 'vue';
@@ -168,6 +170,13 @@ export interface ProfileTransferPreviewVisit {
     outcome: ProfileMigrationPreviewOutcomeContract;
 }
 
+/** Bind one qualified review to the captured identity and exact removal confirmation text. */
+export interface ProfileControlRemovalReviewVisit {
+    input: string;
+    scope: FrontendRequestScope;
+    report: NormalizedPermissionChangeReviewContract;
+}
+
 /** Render admitted source evidence, optionally offering the current own proof action in a self-view. */
 export interface PermissionContributionDetailsProps {
     content: NormalizedPermissionReviewContributionContentContract;
@@ -227,6 +236,31 @@ export interface PermissionRegistrationRemedyOperations {
 
 /** An Access host can offer these prepared original source operations when it supplies their adapters. */
 export type PermissionAccessRemedy = NormalizedPermissionReviewItemRemedyContract | NormalizedPermissionReviewRegistrationRemedyContract;
+
+/** Binds one source remedy lifetime to the host's independently reviewed initiating action. */
+export interface PermissionRemedyReviewSource {
+    report(): PermissionChangeReviewProps['report'] | undefined;
+    operations(): PermissionItemRemedyOperations | undefined;
+    current(): boolean;
+    blocked(): boolean;
+    invalidate(): void;
+    refresh(): Promise<void>;
+    beforeWrite?(): void;
+}
+
+/** The standalone association hosts provide the review and its existing refresh action. */
+export interface PermissionAssociationReviewProps extends Omit<PermissionChangeReviewProps, 'report'> {
+    report?: PermissionChangeReviewProps['report'];
+    blocked: boolean;
+    refresh: FrontendAsyncOperation;
+}
+
+/** Reuses the same source-action choices and confirmation across review hosts. */
+export interface PermissionRemedyControlsProps extends Pick<PermissionChangeReviewProps, 'presentation' | 'effectiveLabels' | 'responsibilityLabels'> {
+    review: ReturnType<typeof usePermissionRemedyReview>;
+    options?: readonly NormalizedPermissionReviewRemedyContract[];
+    blocked: boolean;
+}
 
 /** Prepared host operations reuse actual qualified readers and one complete ordinary Save. No client recipient branch is accepted. */
 export interface PermissionAccessMaintenanceOperations {

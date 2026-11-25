@@ -6,6 +6,7 @@
  */
 import type {QueryRunner} from 'typeorm';
 import type {TestMigrationRollback} from '../../src/types/tests/TestMigrationTypes';
+import {DataSource} from 'typeorm';
 import {afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi} from 'vitest';
 import {AddCheckSlotRoleTrigger1752829591073} from '../../src/backend/migrations/1752829591073-AddCheckSlotRoleTrigger';
 import {AddHeaderImgs1783180919744} from '../../src/backend/migrations/1783180919744-AddHeaderImgs';
@@ -139,7 +140,7 @@ async function prepareOrganizerPredecessor(definition: string, value: (typeof pr
  * historical callers.
  */
 describe('uniform SQL migration writes retain their physical schema contracts', () => {
-    /** Prove the ordinary store works before upgrade and leaves private confirmation state intact afterwards. */
+    /** Recover the ordinary TypeORM upgrade after a committed ALTER, then preserve confirmation across Session saves. */
     it('[mysql] adds private confirmation storage without changing ordinary Session saves', withIntegrationDatabaseFixture(async () => {
         await runner.query('CREATE TABLE session (id varchar(255) PRIMARY KEY, expiredAt bigint NOT NULL, json text NOT NULL, destroyedAt datetime(6) NULL)');
         const store = createSessionStore(runner.manager);
@@ -155,11 +156,59 @@ describe('uniform SQL migration writes retain their physical schema contracts', 
         await save('before');
         expect((await readStoredSession(store, id))?.frontendContext).toBe('before');
         const migration = new AddPermissionLinkConfirmation1794960000000();
-        await migration.up(runner);
-        await migration.up(runner);
-        expect(await physicalColumn('session', 'permission_link_confirmation')).toMatchObject({
-            type: 'varchar(64)', charset: 'utf8mb4', collation: 'utf8mb4_bin', nullable: 'YES',
-        });
+        const sessionRow = 'SELECT id, expiredAt, json, destroyedAt FROM session WHERE id = ?';
+        const before = await runner.query(sessionRow, [id]);
+        const confirmationAlter = /^ALTER TABLE `session`\s+ADD `permission_link_confirmation`/u;
+        const selected = new DataSource({...AppDataSource.options, entities: [], subscribers: [], synchronize: false,
+            migrations: [AddPermissionLinkConfirmation1794960000000]});
+        try {
+            await selected.initialize();
+            const interruption = new Error('Fixture interrupted after the confirmation ALTER committed');
+            const createRunner = selected.createQueryRunner.bind(selected);
+            const observer = vi.spyOn(selected, 'createQueryRunner').mockImplementation(mode => {
+                const migrationRunner = createRunner(mode);
+                const execute: QueryRunner['query'] = migrationRunner.query.bind(migrationRunner);
+
+                // Let the engine apply the ALTER before interrupting the executor's pending migration.
+                vi.spyOn(migrationRunner, 'query').mockImplementation(async (sql, parameters, structured?: true) => {
+                    const result = structured ? await execute(sql, parameters, true) : await execute(sql, parameters);
+                    if (confirmationAlter.test(sql)) throw interruption;
+                    return result;
+                });
+                return migrationRunner;
+            });
+            try {
+                // Use the default transaction mode of the installed migration command.
+                await expect(selected.runMigrations()).rejects.toBe(interruption);
+            } finally {
+                observer.mockRestore();
+            }
+            await selected.destroy();
+
+            // Observe the durable prefix from the original fixture connection after the interrupted pool closes.
+            expect(await runner.query('SELECT id FROM migrations')).toEqual([]);
+            expect(await runner.query(sessionRow, [id])).toEqual(before);
+            const column = await physicalColumn('session', 'permission_link_confirmation');
+            expect(column).toMatchObject({type: 'varchar(64)', charset: 'utf8mb4', collation: 'utf8mb4_bin', nullable: 'YES'});
+
+            // Reopen the pool, verify the same migration is pending and record completion without another ALTER.
+            await selected.initialize();
+            expect(await selected.showMigrations()).toBe(true);
+            const statements = vi.spyOn(selected.logger, 'logQuery');
+            try {
+                const completed = await selected.runMigrations();
+                expect(completed.map(entry => entry.name)).toEqual([AddPermissionLinkConfirmation1794960000000.name]);
+                expect(statements.mock.calls.filter(([sql]) => confirmationAlter.test(sql))).toEqual([]);
+            } finally {
+                statements.mockRestore();
+            }
+            expect(await runner.query('SELECT name FROM migrations')).toEqual([{name: AddPermissionLinkConfirmation1794960000000.name}]);
+            expect(await selected.showMigrations()).toBe(false);
+            expect(await physicalColumn('session', 'permission_link_confirmation')).toEqual(column);
+            expect(await runner.query(sessionRow, [id])).toEqual(before);
+        } finally {
+            if (selected.isInitialized) await selected.destroy();
+        }
         const [original] = await runner.query('SELECT permission_link_confirmation AS value FROM session WHERE id = ?', [id]);
         expect(original.value).toBeNull();
 

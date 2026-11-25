@@ -20,12 +20,13 @@ import type {
 import type {ProfileWorkflowPresentation, ProfileWorkflowWorkflowKind as WorkflowKind} from '../../../types/shared/IdentityPresentationTypes';
 import type {FrontendCommonPage} from '../../../types/shared/FrontendTypes';
 import type {FrontendRequestScope} from '../../../types/browser/FrontendUiTypes';
-import type {PermissionConsequencePresentation, ProfileTransferPreviewVisit} from '../../../types/browser/FrontendPermissionTypes';
+import type {PermissionConsequencePresentation, ProfileControlRemovalReviewVisit,
+    ProfileTransferPreviewVisit} from '../../../types/browser/FrontendPermissionTypes';
 
 import {computed, onBeforeUnmount, ref, shallowRef, watch} from 'vue';
 import {RouterLink, useRoute, useRouter} from 'vue-router';
 import {useActionState, useFrontend} from '../../app/context';
-import {ObsoleteRequestError} from '../../app/transport/errors';
+import {ApiFailure, ObsoleteRequestError} from '../../app/transport/errors';
 import {identityAdministrationKeys} from '../../app/queries/queryKeys';
 import {useCommand} from '../../composables/commands/command';
 import {completeIdentityEntry, useConfirmedNavigation, usePageEntry} from '../../composables/navigation/pageEntry';
@@ -42,6 +43,7 @@ import LoadingSkeleton from '../../components/feedback/LoadingSkeleton.vue';
 import RefreshButton from '../../components/feedback/RefreshButton.vue';
 import PageHeading from '../../components/shell/PageHeading.vue';
 import PermissionChangeReview from '../../components/permissions/PermissionChangeReview.vue';
+import PermissionAssociationReview from '../../components/permissions/PermissionAssociationReview.vue';
 import CommonPage from '../common/CommonPage.vue';
 
 const context = useFrontend();
@@ -59,6 +61,8 @@ const baseline = ref(value.value);
 const issuedToken = ref(initialWorkflow?.kind === 'token' ? initialWorkflow.token : '');
 const previewHash = computed(() => route.meta.profilePreviewHash as string | undefined);
 const preview = shallowRef<ProfileTransferPreviewVisit>();
+const controlRemovalReview = shallowRef<ProfileControlRemovalReviewVisit>();
+const removalReviewOwner = ref<InstanceType<typeof PermissionAssociationReview> | null>(null);
 const reading = ref(false);
 const readError = shallowRef<Error | null>(null);
 const readRetryAvailable = useReadRetry(() => readError.value);
@@ -87,12 +91,15 @@ const command = useCommand(refreshAdmission, true, {dirty: isDirty, busy: () => 
 const refreshAction = useActionState({eligible: () => command.recoveryAction.isAvailable(),
     pending: () => command.recovering.value});
 const previewAction = useActionState({eligible: mayReadPreview, pending: () => reading.value});
+const readMessage = computed(() => readError.value instanceof ApiFailure && readError.value.problem
+    ? workflowProblemKey(readError.value.problem) : undefined);
 const workflowAction = useActionState({eligible: maySubmitWorkflow,
     pending: () => reading.value || command.pending.value,
 
     // Session verification can finish before the fresh workflow entry read.
     // Keep the command owner's recovery fence visible throughout that gap.
-    blocked: () => finished.value || command.recovering.value || command.uncertain.value || completion.target.value !== null});
+    blocked: () => finished.value || command.recovering.value || command.uncertain.value
+        || !!removalReviewOwner.value?.busy || completion.target.value !== null});
 const previewVisit = computed(() => routeKind.value === 'entry' && route.hash === previewHash.value
     && preview.value?.input === value.value
 
@@ -101,6 +108,11 @@ const previewVisit = computed(() => routeKind.value === 'entry' && route.hash ==
 const reviewPresentation: PermissionConsequencePresentation = {
     openUrl: resource => `/${resource.resourceType}/${encodeURIComponent(resource.resourceId)}`,
 };
+const reviewLabels = computed(() => ({
+    effective: {allow: messages.value.t('permissions.changeReview.allowed'), unavailable: messages.value.t('permissions.changeReview.unavailable')},
+    responsibilities: {use: messages.value.t('permissions.changeReview.use'), share: messages.value.t('permissions.changeReview.share'),
+        appoint: messages.value.t('permissions.changeReview.appoint'), pass: messages.value.t('permissions.changeReview.pass')},
+}));
 const denied = computed(() => previewVisit.value?.kind === 'denied' ? previewVisit.value : undefined);
 const workflow = computed(workflowPresentation);
 const kind = computed(() => workflow.value?.kind ?? routeKind.value);
@@ -114,6 +126,8 @@ const title = computed(() => denied.value ? undefined : messages.value.t(kind.va
     : kind.value === 'entry' || confirmingTransfer.value ? 'profile.transferTitle'
         : kind.value === 'deactivate' ? 'profile.deactivateTitle' : 'profile.deleteAccountTitle'));
 const destructive = computed(() => kind.value === 'deactivate' || kind.value === 'delete-account');
+const currentRemovalReview = computed(() => destructive.value && controlRemovalReview.value?.input === value.value
+    && context.isCurrent(controlRemovalReview.value.scope, true) ? controlRemovalReview.value : undefined);
 const field = computed(() => kind.value === 'entry'
     ? {name: 'token', label: 'profile.migrationToken', placeholder: 'profile.tokenPlaceholder', icon: 'bi-key'} as const
     : kind.value === 'deactivate'
@@ -121,11 +135,13 @@ const field = computed(() => kind.value === 'entry'
         : {name: 'username', label: 'auth.username', placeholder: 'profile.usernamePlaceholder', icon: 'bi-person-circle'} as const);
 const submitLabel = computed(() => messages.value.t(kind.value === 'entry' ? 'profile.showMigrationProfile'
     : confirmingTransfer.value ? 'profile.executeMigration'
-        : kind.value === 'deactivate' ? 'profile.executeDeactivation' : 'profile.executeAccountDeletion'));
+        : !currentRemovalReview.value ? 'permissions.changeReview.heading'
+            : kind.value === 'deactivate' ? 'profile.executeDeactivation' : 'profile.executeAccountDeletion'));
 const back = computed(() => kind.value === 'deactivate' ? '/users/profile'
     : kind.value === 'delete-account' ? '/' : '/users/profile/manage');
 usePageTitle(title);
 watch([documentUrl, context.epoch], retireVisit, {flush: 'sync'});
+watch(value, retireRemovalReviewOnEdit, {flush: 'sync'});
 watch([() => admission.outcome.value?.kind, context.readsReady, context.hydrated], issueRequestedToken, {immediate: true});
 onBeforeUnmount(retirePreviewRead);
 
@@ -208,7 +224,13 @@ function retireVisit(): void {
 function retirePreview(): void {
     previewController?.abort();
     preview.value = undefined;
+    controlRemovalReview.value = undefined;
     readError.value = null;
+}
+
+/** Release prior removal evidence when the user changes confirmation text, keeping their new draft. */
+function retireRemovalReviewOnEdit(): void {
+    if (destructive.value) retirePreview();
 }
 
 /**
@@ -231,14 +253,14 @@ function retirePreviewRead(): void {
 function isDirty(): boolean { return !acceptingInput && !finished.value && routeKind.value !== 'token' && value.value !== baseline.value; }
 
 /**
- * Permit token-holder preview reads only for this active unfinished admitted entry workflow with its preview marker.
- * Require current application read/cooldown admission; actual token nonemptiness is checked
- * by the request handler. This local predicate neither validates the bearer nor grants
- * Profile ownership/transfer authority, which remain server decisions.
+ * Permit a deliberate current workflow preview under read cooldown and identity admission.
+ * Transfer requires its public marker. Control removal retains its own form without adding a URL marker.
+ * Actual confirmation text, bearer validation and identity ownership remain server decisions.
  */
 function mayReadPreview(): boolean {
-    return active && !finished.value && readRetryAvailable.value && context.mayRead() && !!previewHash.value
-        && admission.outcome.value?.kind === 'render' && routeKind.value === 'entry'
+    const supportsPreview = routeKind.value === 'entry' ? !!previewHash.value : destructive.value;
+    return active && !finished.value && readRetryAvailable.value && context.mayRead() && supportsPreview
+        && admission.outcome.value?.kind === 'render'
         && !command.pending.value && !command.uncertain.value && !command.recovering.value;
 }
 
@@ -289,6 +311,8 @@ async function submitWorkflow(event: Event): Promise<void> {
     const element = event.currentTarget;
     if (!(element instanceof HTMLFormElement) || !element.checkValidity() || !workflowAction.isAvailable()) return;
     if (workflow.value?.kind === 'entry') return requestPreview();
+    if (destructive.value && !currentRemovalReview.value) return requestRemovalReview();
+    if (destructive.value && !removalReviewOwner.value?.canConfirm) return;
 
     // Obtain whole-page departure consent before irreversible work, including
     // sibling drafts. A rejected write releases consent; confirmed delivery keeps it.
@@ -305,6 +329,7 @@ async function submitWorkflow(event: Event): Promise<void> {
     const submittedKind = submitted?.kind;
     const submittedValue = value.value;
     const reviewed = preview.value;
+    const reviewedRemoval = currentRemovalReview.value;
 
     /**
      * Dispatch the enclosing submission's captured preview-transfer, deactivation or account-deletion input under scope.
@@ -320,8 +345,11 @@ async function submitWorkflow(event: Event): Promise<void> {
             const {reviewToken, prospectiveGroupIds} = submitted.consequences;
             return api.transfer(submitted.token, {reviewToken, prospectiveGroupIds}, scope);
         }
-        if (submittedKind === 'deactivate') return api.deactivate(submittedValue ?? '', scope);
-        return api.deleteAccount(submittedValue ?? '', scope);
+        if (!reviewedRemoval || currentRemovalReview.value !== reviewedRemoval) throw new ObsoleteRequestError();
+        const {reviewToken, prospectiveGroupIds} = reviewedRemoval.report;
+        const acknowledgement = {reviewToken, prospectiveGroupIds};
+        return submittedKind === 'deactivate' ? api.deactivate(submittedValue, acknowledgement, scope)
+            : api.deleteAccount(submittedValue, acknowledgement, scope);
     }
     try {
         const result = await command.run(performWorkflow, false);
@@ -329,6 +357,7 @@ async function submitWorkflow(event: Event): Promise<void> {
 
             // A rejected or uncertain confirmation never makes the old review reusable. Keep the submitted input for a deliberate reread.
             if (submittedKind === 'preview' && preview.value === reviewed) preview.value = undefined;
+            if (controlRemovalReview.value === reviewedRemoval) controlRemovalReview.value = undefined;
             return;
         }
 
@@ -337,6 +366,7 @@ async function submitWorkflow(event: Event): Promise<void> {
         finished.value = true;
         value.value = '';
         preview.value = undefined;
+        controlRemovalReview.value = undefined;
         issuedToken.value = '';
         command.acknowledge();
         if (result.redirect) {
@@ -425,15 +455,50 @@ async function requestPreview(): Promise<void> {
     }
 }
 
+/** Preview the current Profile/account removal under its exact input, visit and actor before enabling confirmation. */
+async function requestRemovalReview(): Promise<void> {
+    const kind = routeKind.value;
+    if ((kind !== 'deactivate' && kind !== 'delete-account') || !previewAction.isAvailable() || !value.value) return;
+    const scope = context.capture();
+    const origin = documentUrl.value;
+    const controller = new AbortController();
+    const input = value.value;
+    previewController = controller;
+    reading.value = true;
+    readError.value = null;
+    try {
+
+        // The preview grants no authority. Publish it only for the still-current intent and Session.
+        const report = await api.reviewControlRemoval(kind, input, scope, controller.signal);
+        if (ownsPreviewRead(scope, controller, origin, kind) && context.isCurrent(scope, true) && value.value === input) {
+            controlRemovalReview.value = {input, scope, report};
+        }
+    } catch (failure) {
+        if (ownsPreviewRead(scope, controller, origin, kind)) {
+            readError.value = failure instanceof Error ? failure : new Error('The control-removal review could not be read.');
+        }
+    } finally {
+        if (previewController === controller) {
+            previewController = undefined;
+            reading.value = false;
+        }
+    }
+}
+
+/** Retry only the presently admitted read; the original removal confirmation still needs an explicit submit. */
+function retryPreview(): Promise<void> {
+    return destructive.value ? requestRemovalReview() : requestPreview();
+}
+
 /**
- * Check that the supplied scope/controller/origin still identify this active mounted entry-workflow preview.
+ * Check that the supplied scope/controller/origin still identify this active mounted workflow preview.
  * Require no abort, the same owned controller, current actor and unchanged document URL.
  * This fences read adoption after asynchronous navigation; it validates no bearer itself
  * and supplies no authority to transfer, deactivate or delete an account.
  */
-function ownsPreviewRead(scope: FrontendRequestScope, controller: AbortController, origin: string): boolean {
+function ownsPreviewRead(scope: FrontendRequestScope, controller: AbortController, origin: string, kind: WorkflowKind = 'entry'): boolean {
     return active && !controller.signal.aborted && previewController === controller && context.isCurrent(scope)
-        && documentUrl.value === origin && routeKind.value === 'entry';
+        && documentUrl.value === origin && routeKind.value === kind;
 }
 </script>
 
@@ -457,8 +522,8 @@ function ownsPreviewRead(scope: FrontendRequestScope, controller: AbortControlle
             {{ messages.t('state.stale') }}
         </StatusNotice>
         <StatusNotice v-if="readError" kind="danger" :read-error="readError" :retry-at="readRetryAt"
-            :action="{state: previewAction, label: messages.t('common.retry'), class: 'ms-2'}" @action="requestPreview">
-            {{ messages.t('state.loadFailed') }}
+            :action="readMessage ? undefined : {state: previewAction, label: messages.t('common.retry'), class: 'ms-2'}" @action="retryPreview">
+            {{ messages.t(readMessage ?? 'state.loadFailed') }}
         </StatusNotice>
         <CommandFeedback :feedback="command.feedback" part="error" />
         <CommandFeedback :feedback="command.feedback" part="uncertain"
@@ -501,22 +566,33 @@ function ownsPreviewRead(scope: FrontendRequestScope, controller: AbortControlle
                             <div class="col-md-6"></div>
                         </div>
                         <PermissionChangeReview :report="workflow.consequences" :presentation="reviewPresentation"
-                            :effective-labels="{allow: messages.t('permissions.changeReview.allowed'), unavailable: messages.t('permissions.changeReview.unavailable')}"
-                            :responsibility-labels="{use: messages.t('permissions.changeReview.use'), share: messages.t('permissions.changeReview.share'),
-                                appoint: messages.t('permissions.changeReview.appoint'), pass: messages.t('permissions.changeReview.pass')}" informational />
+                            :effective-labels="reviewLabels.effective" :responsibility-labels="reviewLabels.responsibilities" informational />
                     </template>
                     <p v-else class="lead text-center mb-4"><i class="bi bi-exclamation-diamond-fill me-1" aria-hidden="true"></i>{{ messages.t(workflow.kind === 'deactivate' ? 'profile.deactivateIntro' : 'profile.deleteAccountIntro') }}</p>
-
                     <!-- Field names and layout stay mounted; JSON commands retain the same mounted document. -->
                     <form id="forgotForm" class="row gy-3 justify-content-center" @submit="submitWorkflow">
                         <div v-if="workflow.kind === 'preview'" class="col-md-6">
                             <input id="token" class="form-control text-bg-dark" type="text" name="token" :value="workflow.token" hidden />
                         </div>
                         <FormField v-else :id="field.name" v-model="value" class="col-md-6" :name="field.name" required
-                            :label="messages.t(field.label)" :label-icon="field.icon" :placeholder="messages.t(field.placeholder)" />
-                        <div class="col-12 d-grid mt-2">
-                            <ActionButton type="submit" :variant="destructive ? 'danger' : confirmingTransfer ? 'warning' : 'primary'" :state="workflowAction">
-                                <i class="bi me-1" :class="destructive ? 'bi-trash' : confirmingTransfer ? 'bi-exclamation-triangle' : 'bi-binoculars'" aria-hidden="true"></i>{{ submitLabel }}
+                            :label="messages.t(field.label)" :label-icon="field.icon" :placeholder="messages.t(field.placeholder)"
+                            :disabled="!!removalReviewOwner?.busy" />
+                        <div v-if="controlRemovalReview" class="col-12">
+                            <PermissionAssociationReview ref="removalReviewOwner" :report="currentRemovalReview?.report"
+                                :presentation="reviewPresentation" :effective-labels="reviewLabels.effective"
+                                :responsibility-labels="reviewLabels.responsibilities" :blocked="!workflowAction.isAvailable()"
+                                :refresh="requestRemovalReview">
+                                <div class="d-grid gap-2 mt-2">
+                                    <ActionButton type="submit" variant="danger" :state="workflowAction">
+                                        <i class="bi bi-trash me-1" aria-hidden="true"></i>{{ submitLabel }}
+                                    </ActionButton>
+                                    <ActionButton variant="outline-light" @click="retirePreview">{{ messages.t('common.cancel') }}</ActionButton>
+                                </div>
+                            </PermissionAssociationReview>
+                        </div>
+                        <div v-if="!currentRemovalReview" class="col-12 d-grid mt-2">
+                            <ActionButton type="submit" :variant="confirmingTransfer ? 'warning' : 'primary'" :state="workflowAction">
+                                <i class="bi me-1" :class="confirmingTransfer ? 'bi-exclamation-triangle' : 'bi-binoculars'" aria-hidden="true"></i>{{ submitLabel }}
                             </ActionButton>
                         </div>
                         <div class="col-12 text-center mt-3"><RouterLink class="text-decoration-none" :to="back"><i class="bi bi-arrow-left-circle me-1" aria-hidden="true"></i>{{ messages.t('profile.backHome') }}</RouterLink></div>

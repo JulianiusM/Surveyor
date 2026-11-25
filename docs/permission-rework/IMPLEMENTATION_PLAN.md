@@ -13,19 +13,16 @@ next-review: all-runner-review-outcomes-or-authorized-phase-change
 
 ## Current status
 
-Apply [CT1 source adoption](AUTHORIZATION.md#operative-amendment-ct1-canonical-release-source-adoption--2026-11-23)
-directly on the single cutover target.
-The release source uses canonical creation and Duplicate, common Access and normalized host routes. Settings
-admission follows current grants independently of Access. The old defaults, administrator and Profile-search
-HTTP paths have been retired. Direct fixtures still cover original mask behavior needed for conversion review.
-The permission conversion is prepared but unenrolled. Future startup migration is stopped under
-[MC3](AUTHORIZATION.md#operative-amendment-mc3-startup-migration-deferred--2026-11-24). Installed execution and
-activation retain their separate authority.
-The release source includes the [deadline-link parity decisions](AUTHORIZATION.md#operative-amendment-deadline-link-parity-and-cv1-repairs--2026-11-24).
-Integrated acceptance of the final revision remains pending. Further broad verification requires its own authority.
+[CT1](AUTHORIZATION.md#operative-amendment-ct1-canonical-release-source-adoption--2026-11-23) uses canonical
+creation, Duplicate, Access and host routes on the single cutover target. Settings admission stays independent.
+Direct fixtures retain original mask comparisons. Apply [R1–R4](AUTHORIZATION.md#operative-amendment-reconciliation-decisions-r1r4--2026-11-24)
+and [deadline-link parity](AUTHORIZATION.md#operative-amendment-deadline-link-parity-and-cv1-repairs--2026-11-24).
 Keep the six provisional Event allocations out of production.
-[Phase contracts](FUTURE_PHASE_CONTRACTS.md) own requirements. [History](history/HISTORY.md) preserves results
-and consumed opportunities.
+
+Conversion uses the [R7 operator step](AUTHORIZATION.md#operative-amendment-r7-operator-permission-conversion--2026-11-24).
+Predecessor retirement and integrated acceptance remain open. Broad verification, installed execution and activation
+require their own authority. [Phase contracts](FUTURE_PHASE_CONTRACTS.md) own requirements.
+[History](history/HISTORY.md) preserves results and consumed opportunities.
 
 ## Planned phases
 
@@ -282,15 +279,12 @@ caller-level behavior under the applicable integrated acceptance authority.
 
 ### P7 — [Access, drafts, creation and Duplicate](FUTURE_PHASE_CONTRACTS.md#p7--common-access-creation-and-duplicate)
 
-Status: canonical routes use common Access and atomic creation/Duplicate on all four hosts. The source includes
-qualified Personal/Group drafts and common Settings composition. Access read and command admission retain
-current stored-Session evidence. Both Access forms use explicit consequence review and existing causal recovery.
-Known comparison rejections reconcile through the existing command read and shared draft. Confirmed Access
-saves refresh current ordinary reads through the existing page owners.
-Localized permission names and descriptions follow the catalogue in the shared editors and linked reviews.
-Preserve submitted values and valid recovery, and save resources/settings atomically. Event creation and Duplicate
-use the Registration starter selected in v054. The explicit Casual policy draft is available to its future native
-mode owner. Existing-association conversion remains separate.
+Status: all four hosts use common Access and atomic creation and Duplicate. Access uses current stored-Session
+evidence, explicit consequence review and shared drafts. On a comparison rejection, refresh the draft through the
+existing command read. Confirmed saves refresh ordinary views. Editors and reviews use catalogue wording.
+Preserve submitted values and supported recovery. Event creation and Duplicate use the normalized permission starter
+for current native registration. Attendance modes, Event business defaults and existing-association conversion retain
+their separate owners.
 
 ### P8 — [Generic permission links](FUTURE_PHASE_CONTRACTS.md#p8--generic-permission-link-workflow)
 
@@ -314,18 +308,25 @@ Keep commitments and source actions independent of delivery. [Decision support](
 
 ### P10 — [Lossless conversion and coherent activation](FUTURE_PHASE_CONTRACTS.md#p10--lossless-conversion-and-coherent-activation)
 
-Status: unenrolled conversion preparation only. Startup migration is stopped until separately reopened. The
-shared preflight requires the receiving Session column before planning or writing. Public and Guest become
-Profile and Everyone stays Inherit.
-Event Finance uses the approved temporary gate. Preserve exact continuation, business data and files. The current
-preparation preserves original evidence outside O1. Any later authorized completed migration must reconcile
-authority, exclude incompatible writers through activation and leave no obsolete predecessor state in the productive
-dataset, as required by MC3.
+Status: the [R6 conversion candidate](AUTHORIZATION.md#operative-amendment-r6-in-place-typeorm-conversion-candidate--2026-11-24)
+uses the prepared writer on TypeORM's per-migration transaction after schema preparation. Preserve business data,
+files and original evidence outside O1. Public and Guest become Profile, Everyone stays Inherit, and Event Finance
+uses the approved gate.
+
+The R7 operator step uses the configured installed database after the recorded schema prerequisites. Integrated
+acceptance still needs the final MariaDB operator case. A later authorized upgrade must exclude incompatible writers
+through activation. Startup remains deferred. Reconcile authority and remove obsolete production state within the
+separately approved retirement transition.
 
 ### P11 — [Integrated acceptance, retirement and guidance](FUTURE_PHASE_CONTRACTS.md#p11--integrated-verification-legacy-retirement-and-guidance)
 
 Status: the release source uses shared Access for the adopted defaults, Personal and Profile-search workflows.
 Current guides and English and German Help have been reconciled under
 [HG1](AUTHORIZATION.md#operative-amendment-hg1-permission-documentation-reconciliation--2026-11-24).
+Trace the remaining guest-entry callbacks and direct predecessor Settings adapters against the mounted admission
+owners. Keep predecessor comparison behavior in the conversion and test boundaries. Creation, including from a
+Duplicate draft, still checks predecessor tables for UUID collisions. Retire that dependency only after authorized
+migration preparation proves consistency on refusal and interruption and safe creation from the normalized dataset
+on both engines.
 Integrated release acceptance, installed activation and disposition of retained evidence retain their separate
 prerequisites. Classify unique task material before separately authorized profile retirement.

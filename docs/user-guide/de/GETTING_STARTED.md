@@ -251,7 +251,8 @@ Diese Aktionen sind endgültig. Bisherige Teilnahmen können in gemeinsamen Eint
 2. Öffne **Profileinstellungen**.
 3. Wähle **Profil deaktivieren**.
 4. Gib den im Bestätigungsformular verlangten **Profilname** exakt ein.
-5. Wähle **Profil dauerhaft deaktivieren**.
+5. Wähle **Berechtigungsänderungen prüfen** und prüfe die angezeigten Folgen für dieses Profil.
+6. Wähle zur Bestätigung **Profil dauerhaft deaktivieren**.
 
 Das Profil wird vom Konto gelöst; du kannst es nicht mehr für den Zugriff auf seine Einträge verwenden. Andere Profile des vollständigen Kontos bleiben verfügbar. Die Deaktivierung des letzten Profils schließt auch das vollständige Konto. Verwende stattdessen die Übertragung, wenn ein anderes Konto das Profil und seinen Zugang behalten soll.
 
@@ -262,7 +263,8 @@ Ein Gastkonto enthält nur ein Profil und verwendet diesen Mehrprofil-Deaktivier
 1. Öffne das Benutzermenü.
 2. Wähle **Konto löschen**.
 3. Gib den im Bestätigungsformular geforderten Surveyor-**Benutzername** ein. Beim lokalen Konto ist dies der Anmeldebenutzername. Bei einem Gastkonto ist es der ursprüngliche Anzeigename bei der Gasterstellung, nicht ein später geänderter Profilname.
-4. Wähle **Konto dauerhaft löschen**.
+4. Wähle **Berechtigungsänderungen prüfen** und prüfe die angezeigten Folgen für dieses Konto.
+5. Wähle zur Bestätigung **Konto dauerhaft löschen**.
 
 Das Löschen eines vollständigen Kontos schließt es und deaktiviert alle zugehörigen Profile. Das Löschen eines Gastkontos schließt diese Gastidentität und deaktiviert ihr einziges Profil. Surveyor kann dies nicht rückgängig machen. Bisherige Teilnahmen können sichtbar bleiben, soweit gemeinsame Gruppendatensätze sie benötigen.
 

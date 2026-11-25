@@ -5,10 +5,10 @@ documentation-metadata
 audience: operators; site reliability engineers; database administrators; maintainers
 owner: application operators
 status: current
-last-verified: 2026-10-27
+last-verified: 2026-11-24
 verification-baseline: docs-baseline-2026-09-05-d00
-verification-scope: approved proof ownership migration and paired file/database rollback constraints reconciled; prior cutover guidance retained; no real-installation migration or deployment claim
-source-anchors: src/backend/modules/invoice/operations/invoiceOperations.ts; src/backend/modules/invoice/operations/requests.ts; src/backend/modules/database/entities/event/EventInvoice.ts; src/backend/migrations/1789862400000-AddEntityArchival.ts; src/backend/modules/entityArchival.ts; src/backend/modules/database/services/EntityLifecycleService.ts; src/backend/migrations/1789689600000-AddInvoiceRetraction.ts; src/backend/migrations/1789603200000-AddOrganizerInvoices.ts; src/backend/migrations/1789516800000-AddInvoiceShareRounding.ts; src/backend/modules/invoice/settlement/settlementEmail.ts; src/backend/migrations/1789430400000-AddInvoiceSettlementSnapshots.ts; src/backend/migrations/1789344000000-AddInvoicePoolFactors.ts; .github/workflows/release.yml; package.json; scripts/runMigration.ts; migrationDataSource.ts; src/backend/server.ts; src/backend/modules/settings.ts; src/backend/modules/invoice/proofs/retention.ts; docs/DATABASE.md; docs/OPERATIONS.md
+verification-scope: R7 permission conversion procedure and failure handling, with paired file and database rollback constraints
+source-anchors: src/backend/modules/invoice/operations/invoiceOperations.ts; src/backend/modules/invoice/operations/requests.ts; src/backend/modules/database/entities/event/EventInvoice.ts; src/backend/migrations/1789862400000-AddEntityArchival.ts; src/backend/modules/entityArchival.ts; src/backend/modules/database/services/EntityLifecycleService.ts; src/backend/migrations/1789689600000-AddInvoiceRetraction.ts; src/backend/migrations/1789603200000-AddOrganizerInvoices.ts; src/backend/migrations/1789516800000-AddInvoiceShareRounding.ts; src/backend/modules/invoice/settlement/settlementEmail.ts; src/backend/migrations/1789430400000-AddInvoiceSettlementSnapshots.ts; src/backend/migrations/1789344000000-AddInvoicePoolFactors.ts; .github/workflows/release.yml; package.json; scripts/runMigration.ts; scripts/convertPermissions.ts; migrationDataSource.ts; src/backend/server.ts; src/backend/modules/settings.ts; src/backend/modules/invoice/proofs/retention.ts; docs/DATABASE.md; docs/OPERATIONS.md
 next-review: release-or-rollback-compatibility-change
 -->
 
@@ -19,8 +19,10 @@ Surveyor does not run database migrations at startup and does not define a zero-
 Perform upgrades in a maintenance window with one application process stopped while the database and persistent files
 are captured and the schema is changed.
 
-Apply only the migrations registered by the matching release. The prepared permission conversion and deferred
-startup migration have separate scope in the [permission plan](permission-rework/IMPLEMENTATION_PLAN.md#p10--lossless-conversion-and-coherent-activation).
+Apply only the matching release's ordinary migrations. An approved permission cutover also uses the separate
+[permission conversion](#permission-conversion) step. The
+[permission plan](permission-rework/IMPLEMENTATION_PLAN.md#p10--lossless-conversion-and-coherent-activation)
+records its scope and the startup migration deferral.
 
 ## Release units
 
@@ -186,6 +188,21 @@ commands on an existing production database.
 If migration execution fails, do not start either application version until the schema state is understood. Follow
 [Migration failure](#migration-failure) below.
 
+#### Permission conversion
+
+For an approved permission cutover, keep the application stopped and use the same source checkout, settings,
+verified database target, and backup from the preceding steps. After the ordinary migrations complete, run
+
+```bash
+npm run typeorm:migrate:permissions
+```
+
+Retain its output with the change record. The command requires the schema prerequisites and their TypeORM
+records and runs the conversion in one transaction with its completion record. A second conversion command
+against the same database refuses while the first holds its lock. Keep ordinary schema changes and application
+writers stopped during this step. If it fails, follow [Migration failure](#migration-failure).
+Normal fresh installation continues through the existing bootstrap procedure.
+
 ### 4. Activate the new release
 
 ```bash
@@ -345,7 +362,7 @@ back may be sufficient. The operator must prove those conditions; otherwise use 
 
 ## Migration failure
 
-If `npm run typeorm:migrate` exits unsuccessfully:
+If either `npm run typeorm:migrate` or `npm run typeorm:migrate:permissions` exits unsuccessfully:
 
 1. Keep Surveyor stopped.
 2. Save command output, MariaDB logs, migration status, and the exact release/source revisions.

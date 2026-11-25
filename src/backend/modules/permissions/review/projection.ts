@@ -131,8 +131,8 @@ function mayDiscloseGroupEffects(context: PermissionAdministrationContext, plan:
  * Offer only this currently controlled subject's exact source action on this review's held facts.
  * The retained-read basis does not give mutation permission. Activity and Event consult their actual timing rules.
  */
-async function remedies(manager: EntityManager, context: PermissionReviewViewer, record: PermissionOwnContributions['records'][number],
-    sources: ProfileContributionSources, read: PermissionReadContext, own: boolean): Promise<NormalizedPermissionReviewRemedyContract[]> {
+function remedies(record: PermissionOwnContributions['records'][number], sources: ProfileContributionSources,
+    read: PermissionReadContext, own: boolean): NormalizedPermissionReviewRemedyContract[] {
     if (!own) return [];
     if (record.kind === 'packing-assignment' && permissionOperationAllowed(read, 'self.contribute')) {
         return [{operation: 'packing-unassign', resource: record.resource, itemId: record.itemId}];
@@ -150,7 +150,7 @@ async function remedies(manager: EntityManager, context: PermissionReviewViewer,
     if (record.kind === 'activity-assignment' && permissionOperationAllowed(read, 'activity.assignments.own.manage')) {
         const plan = sources.activity.find(row => row.id === record.sourceId)?.entity;
         if (!plan || !sameUuid(plan.id, record.resource.resourceId)) throw new APIError('Review Activity source unavailable', {}, 503);
-        if (await maySetPermissionActivitySelfAssignment(manager, plan, read, context.session)) {
+        if (maySetPermissionActivitySelfAssignment(plan, read)) {
             return [{operation: 'activity-leave', resource: record.resource, itemId: record.itemId}];
         }
     }
@@ -494,7 +494,7 @@ async function projectPermissionChange(manager: EntityManager, context: Permissi
                     pairs: groupsAdmitted ? changed : [],
                     warnings: subject.controllerChanged && !subject.recipient ? ['remaining-contributions', 'no-current-controller'] : ['remaining-contributions'],
                     remedies: own && record.kind === 'own-invoice' ? await ownInvoiceRemedies(record)
-                        : await remedies(manager, context, record, subject.sources, read, own)};
+                        : remedies(record, subject.sources, read, own)};
                 result.contributions.push(admitted);
 
                 // A directed change to ordinary access can make these retained instructions material for the selected Profile.

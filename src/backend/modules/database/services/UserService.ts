@@ -172,12 +172,21 @@ export async function getProfileContributionSources(manager: EntityManager, prof
     // For an organizer's selected row, sibling registrations for the same Profile are outside this source read.
     if (selection?.kind === 'participant') registrations.andWhereInIds([selection.registrationId]);
 
-    // Hydrate only the already selected base rows. Roles and passengers cannot multiply the page size.
+    // A selected offer keeps its authorized roster. Passenger paging loads only its selected real places.
+    if (selection?.kind === 'drivers-passenger') {
+        const items = await drivers.andWhere('passenger.id IN (:...contributionIds) AND passenger.profile_id = :contributionSubject',
+            {contributionIds: selection.ids}).getMany();
+        if (items.flatMap(item => item.assignments).length !== selection.ids.length) throw new PermissionStorageScopeError();
+        return {...empty, drivers: items};
+    }
+
+    // Hydrate the selected root rows without allowing joined roles or roster entries to shape the page.
     if (selection && selection.kind !== 'participant') {
-        const query = {packing, drivers, activity, registrations}[selection.kind];
+        const query = {packing, 'drivers-offer': drivers, activity, registrations}[selection.kind];
         const selected = await query.andWhereInIds([...selection.ids]).orderBy(query.alias + '.id', 'ASC').getMany();
         if (selected.length !== selection.ids.length) throw new PermissionStorageScopeError();
-        return {...empty, [selection.kind]: selected};
+        const family = selection.kind === 'drivers-offer' ? 'drivers' : selection.kind;
+        return {...empty, [family]: selected};
     }
     const packingRows = await packing.getMany();
     const driversRows = await drivers.getMany();
@@ -198,16 +207,15 @@ export async function getProfileContributionSourceIds(manager: EntityManager, pr
     const query = kind === 'packing' ? manager.getRepository(PackingAssignment).createQueryBuilder('source')
         : kind === 'activity' ? manager.getRepository(ActivityAssignment).createQueryBuilder('source')
         : kind === 'registrations' ? manager.getRepository(EventRegistration).createQueryBuilder('source')
+        : kind === 'drivers-passenger' ? manager.getRepository(DriversAssignment).createQueryBuilder('source')
         : manager.getRepository(DriversItem).createQueryBuilder('source');
-    if (kind === 'drivers') {
-        const passenger = manager.getRepository(DriversAssignment).createQueryBuilder('passenger').select('1')
-            .where('passenger.item_id = source.id AND passenger.profile_id = :contributionSubject');
-        query.where('(source.profile_id = :contributionSubject OR EXISTS (' + passenger.getQuery() + '))', parameters);
-    } else {
-        query.where('source.profile_id = :contributionSubject', parameters);
-    }
+    query.where('source.profile_id = :contributionSubject', parameters);
+
+    // Filter passenger records by their actual containing offer, retaining dangling facts for refusal.
     if (eventId !== undefined) {
-        query.leftJoin(kind === 'registrations' ? 'source.event' : 'source.entity', 'root')
+        if (kind === 'drivers-passenger') query.leftJoin('source.item', 'offer');
+        const association = kind === 'registrations' ? 'source.event' : kind === 'drivers-passenger' ? 'offer.entity' : 'source.entity';
+        query.leftJoin(association, 'root')
             .andWhere('(' + (kind === 'registrations' ? 'root.id' : 'root.event_id') + ' = :contributionEvent OR root.id IS NULL)',
                 {contributionEvent: canonicalUuid(eventId)});
     }
@@ -215,9 +223,9 @@ export async function getProfileContributionSourceIds(manager: EntityManager, pr
     const rows = await query.select('source.id', 'id').orderBy('source.id', 'ASC').limit(limit)
         .getRawMany<ProfileContributionSourceKey>();
     return rows.map(({id}) => {
-        if (kind === 'drivers' && isUuidIdentity(id)) return canonicalUuid(id);
+        if (kind === 'drivers-offer' && isUuidIdentity(id)) return canonicalUuid(id);
         const numeric = Number(id);
-        if (kind !== 'drivers' && Number.isSafeInteger(numeric) && numeric > 0) return numeric;
+        if (kind !== 'drivers-offer' && Number.isSafeInteger(numeric) && numeric > 0) return numeric;
         throw new PermissionStorageScopeError();
     });
 }

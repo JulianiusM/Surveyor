@@ -15,6 +15,7 @@ export type PermissionConversionHost = 'event' | 'packing' | 'drivers' | 'activi
 export interface PermissionConversionCells {
     cells: readonly PermissionConversionCell[];
     unresolved: readonly string[];
+    eventLocationAndDatesOmitted: boolean;
 }
 
 /** A legacy positive cell never carries a Deny or retired key. */
@@ -146,6 +147,10 @@ export interface PermissionConversionPlan {
     policies: readonly PermissionConversionPolicy[];
     acceptances: readonly PermissionConversionAcceptance[];
     originals: readonly PermissionConversionSource[];
+
+    /** Original Event Edit Meta grants that do not independently supply Configure Event. */
+    eventLocationAndDateOmissionSources: readonly PermissionConversionSource[];
+
     /** Exact predecessor rows proposed for system-only O1 deletion. */
     orphanedSources: readonly PermissionConversionSource[];
 }

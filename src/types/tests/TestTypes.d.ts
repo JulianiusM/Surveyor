@@ -32,6 +32,13 @@ export interface TestNamedIdentifierRow extends TestIdentifierRow {
  */
 export type TestNamedRow = Pick<TestNamedIdentifierRow, 'name'>;
 
+/** Record a child command's actual closure status and captured output for test assertions. */
+export interface TestChildProcessResult {
+    code: number | null;
+    signal: NodeJS.Signals | null;
+    output: string;
+}
+
 /**
  * Describe a zero-argument synchronous fixture signal whose result is intentionally unused.
  * The implementer performs the selected release/cleanup notification; this type schedules no work or exception handling.

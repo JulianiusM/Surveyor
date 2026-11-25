@@ -14,6 +14,11 @@ activation-scope: shared permission rework, permission conversion and migration 
 
 ## Current authorized work
 
+Apply the [R1–R4 reconciliation decisions](AUTHORIZATION.md#operative-amendment-reconciliation-decisions-r1r4--2026-11-24).
+Preserve the native Activity cutoff and separately guarded coordinator workflow. Event v054 supplies permission
+inputs only. Use the shared cache boundary with the freshness modes selected in the permission concept. Keep
+predecessor evidence and frozen migration definitions within their approved cutover scope.
+
 The [CT1 release-source approval](AUTHORIZATION.md#operative-amendment-ct1-canonical-release-source-adoption--2026-11-23)
 governs adoption on the single release target. Complete approved workflow conformance without an interim
 application or parallel build and contract infrastructure. Preserve native Event and Finance workflows and the
@@ -34,6 +39,14 @@ The [MC3 startup deferral](AUTHORIZATION.md#operative-amendment-mc3-startup-migr
 stops startup migration design and implementation until the maintainer expressly reopens it. TypeORM owns
 migration application and tracking. MC1's abort-consistency requirement remains applicable when migration work is
 reopened. Continue CT1 release-source work under its own authority.
+Apply the [R5 clarification](AUTHORIZATION.md#operative-clarification-r5-migration-target-and-verification--2026-11-24).
+The production target is the configured installed database. Migrations must be idempotent and automatically
+verified on prepared disposable test databases. Reuse existing tests where they already prove the requirement.
+The [R6 amendment](AUTHORIZATION.md#operative-amendment-r6-in-place-typeorm-conversion-candidate--2026-11-24)
+authorizes the in-place TypeORM candidate and its automated verification. Keep the candidate outside the
+generated release registry. The [R7 amendment](AUTHORIZATION.md#operative-amendment-r7-operator-permission-conversion--2026-11-24)
+enrolls it through an explicit operator command after its schema prerequisites. The ordinary migration inventory
+and startup retain their existing scope. Installed execution and final retirement require separate authority.
 
 The [GC1 anonymous resource entry amendment](AUTHORIZATION.md#operative-amendment-gc1-anonymous-resource-entry--2026-11-23)
 routes an unauthenticated visitor to the shared identity flow after a conclusive public Read denial. Apply it to

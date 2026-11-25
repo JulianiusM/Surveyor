@@ -107,7 +107,7 @@ qualified Duplicate and Delete actions alongside the existing linked-tool and un
 
 [Creation defaults](../src/backend/modules/permissions/catalogue/defaults.ts) supply a bounded, host-specific starting policy. Mounted Event creation and duplication use the registration starter. The catalogue also defines the casual starter for the separate Event mode. Creation and duplication validate and commit the submitted initial policy with the new resource. The host keeps its own identity, fields, file handling, association admission and duplicate exclusions.
 
-The [permission link API](../contracts/api/v1/permission-links.yaml) maintains exact grantable pairs and budget/expiry decisions. Generic link confirmation is held by the original Session and current actor. A successful eligible claim changes applicable Personal Inherit cells to Allow and leaves explicit Deny untouched. A claim with no policy change does not consume a use. Registration deadline links remain a separate Event operation.
+The [permission link API](../contracts/api/v1/permission-links.yaml) maintains exact grantable pairs and budget and expiry decisions. A signed-out recipient can sign in separately or create a Guest and continue in the original claim tab. Generic link confirmation is held by the original Session and current actor. A successful eligible claim changes applicable Personal Inherit cells to Allow, leaves explicit Deny untouched and shows the result on screen. A claim with no policy change does not consume a use. Registration deadline links remain a separate Event operation.
 
 ## Legacy mask conversion reference
 

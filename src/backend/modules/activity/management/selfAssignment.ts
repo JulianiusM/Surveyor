@@ -1,8 +1,8 @@
 /**
  * Prepares Activity's own Take and Leave commands through the established Session, Profile and graph entry.
  * The single own-action permission and ordinary Read admit both directions without a registration gate.
- * The native deadline retains its separate authority until its own rework. Preview and persistence share
- * the original warning and membership sources without activating an HTTP consumer.
+ * The native binding deadline closes both directions. Preview and persistence share the original warning
+ * and membership sources, while targeted coordinator previews use their own authority.
  */
 
 import type {ApiSessionAdmissionEvidence} from '../../../../types/server/ApiServerTypes';
@@ -33,7 +33,7 @@ function withPermissionActivitySelfAssignment<Result>(planId: string, slotId: st
     return withPermissionActivityAction(planId, evidence, async function admitSelfAssignment(manager, context) {
 
         // The current stored actor and locked plan must qualify before selecting any slot content.
-        if (!await maySetPermissionActivitySelfAssignment(manager, context.plan, context.read, context.session)) {
+        if (!maySetPermissionActivitySelfAssignment(context.plan, context.read)) {
             throw new ApiProblem('FORBIDDEN');
         }
         const slot = await getActivityPlanSlot(manager, context.plan.id, id);

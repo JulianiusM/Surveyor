@@ -32,6 +32,7 @@ import {
 import {evaluateSubject, isOwner} from '../../modules/permissions/legacy/evaluation';
 import type {SessionLike} from '../../../types/server/PermissionTypes';
 import type {EntityType} from '../../../types/shared/UtilityTypes';
+import {sameUuid} from '../../../common/lib/uuid';
 
 /** Preserve the current Duplicate grant while explaining its independent full-account creation prerequisite. */
 export function entityDuplicateAvailability(granted: boolean, session: SessionLike) {
@@ -94,19 +95,24 @@ export function normalizeBasicProperties(body: unknown): BasicEntityPropertyPatc
 /**
  * Require the current Profile and each supplied basic-property grant before a direct feature update. Build the
  * legacy entity subject from type and the persisted entity's owner/current Event, never a proposed relationship.
- * Evaluate that subject with the captured session and let the canonical field policy enforce supplied body keys,
- * including Survey's ownership rule. The caller already supplied the resource; this adapter neither validates
- * values nor performs a write.
+ * Enforce the canonical field policy for the supplied resource before value validation or persistence.
+ * Survey checks the actual owner. Other existing callers use the subject's legacy field grants.
  */
 export async function requireEntityPropertyUpdate(type: EntityType, entity: EntityBase, body: unknown, session: SessionLike) {
 
-    // Require the current Profile before evaluating the saved resource/parent subject and supplied keys.
-    requireSessionProfileId(session);
+    // Survey's field rule uses only its admitted Profile and the supplied saved owner.
+    const profileId = requireSessionProfileId(session);
+    if (type === 'survey') {
+        assertEditableEntityFields(type, body, null, sameUuid(profileId, entity.ownerId));
+        return;
+    }
+
+    // Existing mask-based field rules still evaluate the resource for their original callers.
     const permissions = await evaluateSubject({kind: 'entity', entity: {
             entityType: type, entityId: entity.id, ownerId: entity.ownerId,
             eventId: type === 'event' ? entity.id : entity.eventId,
         }}, session);
-    assertEditableEntityFields(type, body, permissions, isOwner(session, entity.ownerId));
+    assertEditableEntityFields(type, body, permissions);
 }
 
 /**

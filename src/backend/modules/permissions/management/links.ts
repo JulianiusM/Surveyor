@@ -17,10 +17,11 @@ import {contractValidator} from '../../api/contracts';
 import {APIError} from '../../lib/errors';
 import {canonicalUuid, uuidKey} from '../../../../common/lib/uuid';
 import {assertPermissionPairs} from '../evaluation/resolution';
-import {readStoredPermissionPairs} from '../catalogue/catalogue';
+import {getPermissionPairs, PERMISSION_CATALOGUE, readStoredPermissionPairs} from '../catalogue/catalogue';
 import * as storage from '../../database/services/PermissionStorageService';
+import {PermissionStorageScopeError} from '../../database/errors';
 import {
-    capturePermissionAdministrationSession, qualifiesPermissionInspection, qualifiesPermissionMaintenance,
+    capturePermissionAdministrationSession, permissionCellsAllowed, qualifiesPermissionInspection,
     requirePermissionCellAuthority, withPermissionAuthority,
 } from './administration';
 
@@ -33,6 +34,7 @@ import {
 export function activePermissionLinkSelection(type: PermissionResourceType, link: PermissionStoredLink): readonly PermissionPair[] {
     try {
         canonicalUuid(link.id);
+        canonicalUuid(link.issuerProfileId);
         if (typeof link.revoked !== 'boolean' || link.remainingUses !== null
             && (!Number.isSafeInteger(link.remainingUses) || link.remainingUses < 0)
             || link.expiresAt !== null && (!(link.expiresAt instanceof Date) || !Number.isFinite(link.expiresAt.getTime()))) {
@@ -121,17 +123,23 @@ export function listManagedPermissionLinks(input: PermissionLinkListRequest): Pr
     }
     return withPermissionAuthority(input.resource, input.session, [], async (manager, context) => {
         if (!qualifiesPermissionInspection(context.authority)) throw new APIError('Permission link inspection not allowed', {}, 403);
-        const links = await storage.readCurrentPermissionLinks(manager, context.resource);
-        const manageable: PermissionStoredLink[] = [];
-        for (const link of links) {
-            const pairs = activePermissionLinkSelection(context.resource.resourceType, link);
-            if (pairs.length && qualifiesPermissionMaintenance(context.authority, pairs)) manageable.push(link);
-        }
+        const type = context.resource.resourceType;
+        const applicable = getPermissionPairs(type);
+        const permitted = applicable.filter(pair => permissionCellsAllowed(context.authority, [pair]));
+        const retired = PERMISSION_CATALOGUE.allocatedPairs.filter(pair => pair.retired);
 
-        // Qualify before sorting and paging so inaccessible rows cannot shape visible page membership.
-        manageable.sort((left, right) => left.id.localeCompare(right.id));
-        return {links: manageable.slice(offset, offset + limit).map(link => managementView(context, link)),
-            manageableCount: manageable.length, insufficientAccessCount: links.length - manageable.length};
+        // Supply the exact tuple sets to storage before it counts or pages. Revalidate each hydrated definition.
+        try {
+            const page = await storage.readCurrentPermissionLinkPage(manager, context.resource, {applicable, permitted, retired, offset, limit});
+            return {...page, links: page.links.map(link => {
+                const pairs = activePermissionLinkSelection(type, link);
+                if (!pairs.length || !permissionCellsAllowed(context.authority, pairs)) throw new PermissionStorageScopeError();
+                return managementView(context, link);
+            })};
+        } catch (error) {
+            if (error instanceof PermissionStorageScopeError) throw new APIError('Permission link source unavailable', {}, 503, {cause: error});
+            throw error;
+        }
     }, {session: input.sessionEntry});
 }
 
@@ -140,14 +148,12 @@ export function listManagedPermissionLinks(input: PermissionLinkListRequest): Pr
  * A different root's ID is never a valid selector; source validation precedes the authority decision.
  * The caller owns the resulting operation, and no token is loaded by this metadata/authority helper.
  */
-async function selectedLink(manager: Parameters<typeof storage.readCurrentPermissionLinks>[0],
+async function selectedLink(manager: Parameters<typeof storage.readCurrentPermissionLink>[0],
     context: PermissionAuthorityContext, linkId: string): Promise<PermissionStoredLink> {
-    const links = await storage.readCurrentPermissionLinks(manager, context.resource);
-    const link = links.find(candidate => uuidKey(candidate.id) === linkId);
+    const link = await storage.readCurrentPermissionLink(manager, context.resource, linkId);
     if (!link) throw new APIError('Permission link not found', {}, 404);
     const pairs = activePermissionLinkSelection(context.resource.resourceType, link);
-    if (!pairs.length) throw new APIError('Permission link has no active selection', {}, 409);
-    requirePermissionCellAuthority(context.authority, pairs);
+    if (!pairs.length || !permissionCellsAllowed(context.authority, pairs)) throw new APIError('Permission link not found', {}, 404);
     return link;
 }
 

@@ -1,5 +1,5 @@
 /**
- * Defines browser-only composition for shared resource entry, legacy access, metadata, header and lifecycle/Settings workflows.
+ * Defines browser-only composition for shared resource entry, metadata, header and lifecycle/Settings workflows.
  * Generated API selections own saved projections, request bodies and route intent. Features inject canonical query identities, actual
  * read/write adapters, field normalization and catalog wording; common components coordinate mounted drafts, whole-dialog departure,
  * captured comparison evidence and confirmed delivery recovery. These contracts keep local form/DOM/event state separate from shared
@@ -10,8 +10,6 @@
 import type {
     ActivitySettingsContract,
     ApiOperationMap,
-    EntityAdministratorInputContract,
-    EntityAdministratorProfileOptionsContract,
     EntityArchiveContract,
     EntityResourceEntryContract,
     EntryNoticeContract,
@@ -19,170 +17,14 @@ import type {
     NormalizedPermissionAssociationChangeContract,
     NormalizedPermissionChangeReviewContract,
     PageEntryOutcomeContract,
-    PermissionDefaultsContract,
-    PermissionDefaultsPatchContract,
-    PermissionDefinitionContract,
-    PermissionPresetContract,
 } from '../shared/ApiSchemas';
 import type {FrontendResponseStatus, FrontendCommonPage} from '../shared/FrontendTypes';
 import type {FrontendEditorEmits} from './FrontendComponentTypes';
 
 import type {FrontendRequestScope, FrontendMetadataSnapshot, FrontendEventPickerSource, FrontendPlainMessageKey, FrontendMetadataFieldPolicy, FrontendRead, FrontendEventPickerSelection, FrontendImageRead} from './FrontendUiTypes';
-import type {useCommand} from '../../frontend/composables/commands/command';
 import type {FrontendListCreationSource, FrontendListCreationCopy} from './FrontendListTypes';
 import type {Component} from 'vue';
 import type {PermissionFinanceReviewOperations, PreparedAccessResourceType} from './FrontendPermissionTypes';
-
-
-/**
- * Select the root Settings comparison token and independently admitted general-access projection.
- * An absent access value is represented by the generated nullable contract, not an empty administrator directory.
- * The access editor consumes these inputs while the complete Settings dialog owns fresh authority and dismissal.
- */
-export type EntityAccessProjection = Pick<ListSettingsContract, 'settingsToken' | 'access'>;
-
-/**
- * Inject each feature's actual legacy audience/administrator operations into shared access controls.
- * Resource/profile identities, generated bodies and opaque comparison tokens stay explicit at the scoped command boundary.
- * The common editor owns local review/presentation only; feature/server owners retain field authority and persistence.
- */
-export interface EntityAccessOperations {
-
-    /**
-     * Read admitted administrator candidates for resource id and query under scope and optional cancellation.
-     * The feature supplies its existing bounded discovery operation and generated options; the editor owns only chooser presentation.
-     * Failures retain the actual read path and no unrestricted account directory or automatic grant is introduced.
-     */
-    profiles(id: string, query: string, scope: FrontendRequestScope, signal?: AbortSignal): Promise<EntityAdministratorProfileOptionsContract>;
-
-    /**
-     * Submit the sparse generated audience patch with its reviewed token for exactly resource id and captured scope.
-     * The feature/server owns current changed-field authority and omitted-versus-zero meaning.
-     * Return the real operation result/failure so the parent's existing command owns confirmation, uncertainty and fresh Settings delivery.
-     */
-    setDefaults(id: string, patch: PermissionDefaultsPatchContract, token: string, scope: FrontendRequestScope): Promise<unknown>;
-
-    /**
-     * Submit the generated administrator input and reviewed token for resource id in captured scope.
-     * The feature operation retains actual Profile eligibility, mask validation and persistence.
-     * The common editor follows the real command result rather than adding a local grant optimistically.
-     */
-    addAdmin(id: string, input: EntityAdministratorInputContract, token: string, scope: FrontendRequestScope): Promise<unknown>;
-
-    /**
-     * Submit the selected profileId's reviewed numeric mask/token for resource id and scope.
-     * The actual feature/server operation rechecks current admission and comparison without borrowing the proposed grant as authority.
-     * Return the existing result/failure; parent fresh reads renew row authority and preserve unknown delivery review.
-     */
-    updateAdmin(id: string, profileId: string, mask: number, token: string, scope: FrontendRequestScope): Promise<unknown>;
-
-    /**
-     * Remove exactly the reviewed profileId entry under resource id, token and captured scope.
-     * The feature/server retains current manager admission and absent-versus-zero row semantics.
-     * The parent command owns confirmation/recovery; this callback removes no other local draft or query family.
-     */
-    removeAdmin(id: string, profileId: string, token: string, scope: FrontendRequestScope): Promise<unknown>;
-}
-
-/**
- * Compose one admitted access projection with the parent's existing command, profile discovery keys and complete-dialog locks.
- * The editor retains local mask/admin input while the Settings owner coordinates related fresh reads and safe dismissal.
- * No endpoint, current permission or query payload is derived from component presentation alone.
- */
-export interface EntityAccessEditorProps {
-    resourceId: string;
-    settings: EntityAccessProjection;
-    operations: EntityAccessOperations;
-    command: ReturnType<typeof useCommand>;
-
-    /**
-     * Build the feature's canonical administrator-search key for the supplied query within its current actor/resource family.
-     * The parent supplies profileFamily separately for explicit retirement; the editor does not parse tuple offsets or invent endpoints.
-     * This key identifies cache ownership only and supplies no candidate data or permission to add a Profile.
-     */
-    profileKey: (query: string) => readonly unknown[];
-    profileFamily: readonly unknown[];
-    blocked: boolean;
-    controlsPending: boolean;
-}
-
-/**
- * Name the access editor's actual admitted Settings subset for its local review consumers.
- */
-export type EntityAccessSettings = EntityAccessEditorProps['settings'];
-
-/**
- * Reuse the generated audience default-mask shape for the current legacy access editor.
- */
-export type EntityAccessDefaults = PermissionDefaultsContract;
-
-/**
- * Wrap admitted default-mask values in the common metadata field-review snapshot.
- */
-export type EntityAccessDefaultsSnapshot = FrontendMetadataSnapshot<EntityAccessDefaults>;
-
-/**
- * Identify the initiating default-mask or administrator add/save/remove control and optional selected Profile ID.
- * The shared command still owns dispatch/outcome; this local marker keeps sibling control presentation separate.
- */
-export type EntityAccessEditorPendingActionKindId = {kind: 'defaults' | 'add' | 'save' | 'remove'; id?: string};
-
-/**
- * Retain one administrator row's original/local masks, captured token and admitted display identity.
- * Optional regrant review and confirmed mask track this editor's explicit review/confirmation, independently of subsequent Settings reads.
- */
-export type EntityAccessEditorAdminsOriginalValue = {original: number; value: number; token: string; name: string;
-isGuest: boolean; regrantReviewed?: boolean; confirmed?: number};
-
-/**
- * Bind current local audience masks to admitted permission/preset definitions and caller-owned control identity.
- * The optional hydration draft applies only to the local SSR form's mask inputs, while the feature owns explicit Save and actual authority.
- */
-export type AudiencePermissionsProps = {
-    modelValue: PermissionDefaultsContract;
-    permissions: PermissionDefinitionContract[];
-    presets: PermissionPresetContract[];
-    prefix: string;
-    disabled?: boolean;
-
-    /** Only a local SSR draft owner may synchronize pre-hydration mask edits. */
-    hydrationDraft?: boolean;
-};
-
-/**
- * Return local audience mask edits to their actual creation/access draft owner without persisting a policy.
- */
-export type AudiencePermissionsEmits = {
-    'update:modelValue': [
-        value: PermissionDefaultsContract
-    ];
-};
-
-/**
- * Reuse admitted permission/preset controls for one numeric mask rather than the complete audience object.
- * The inherited hydration opt-in applies to local mask inputs, leaving preset/select-all buttons under their existing client readiness.
- */
-export interface PermissionFieldsProps extends Omit<AudiencePermissionsProps, 'modelValue'> {
-    modelValue: number;
-}
-
-/**
- * Return the deliberately edited numeric mask to its owning local form; this event changes no saved grant.
- */
-export type PermissionFieldsEmits = {
-    'update:modelValue': [
-        mask: number
-    ];
-};
-
-/**
- * Group the admitted permission definitions by their existing display category for shared mask rendering.
- * Grouping changes presentation only, preserving original finite definition identities and their actual feature/server meaning.
- */
-export type PermissionFieldsPermissionGroupsCategoryPermissions = {
-    category: string;
-    permissions: PermissionDefinitionContract[];
-};
 
 
 /**

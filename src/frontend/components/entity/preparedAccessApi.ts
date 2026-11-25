@@ -9,7 +9,7 @@ import type {ApiOperationMap, EntityAdministratorProfileOptionsContract, Normali
     NormalizedPermissionRecipientEditorContract, NormalizedPermissionReviewAcknowledgementContract,
     NormalizedPermissionReviewItemRemedyContract, NormalizedPermissionReviewRegistrationRemedyContract} from '../../../types/shared/ApiSchemas';
 import type {FrontendTransportValidator} from '../../../types/browser/FrontendAppTypes';
-import type {PreparedAccessResource} from '../../../types/browser/FrontendPermissionTypes';
+import type {PermissionItemRemedyOperations, PreparedAccessResource} from '../../../types/browser/FrontendPermissionTypes';
 import type {FrontendRequestScope} from '../../../types/browser/FrontendUiTypes';
 import type {FrontendApi} from '../../app/transport/api';
 import {createFeatureApiResolver} from '../../app/transport/api';
@@ -39,6 +39,13 @@ const eventUnlinkRoute = '/access/events/{eventId}/connections/{resourceType}/{r
 /** Bind one generated transport per current frontend application. */
 class PreparedAccessApi {
     constructor(private readonly transport: FrontendApi) {}
+
+    /** Bind native item and registration remedies for any review host; Finance keeps its own adapter. */
+    remedies(finance?: PermissionItemRemedyOperations['finance']): PermissionItemRemedyOperations {
+        return {finance, apply: this.applyItemRemedy.bind(this), inspect: this.remedyPresence.bind(this), registration: {
+            review: this.reviewRegistrationRemedy.bind(this), apply: this.applyRegistrationRemedy.bind(this), inspect: this.remedyPresence.bind(this),
+        }};
+    }
 
     /** Read only the comparison for one child the Event caller already knows. */
     async eventUnlink(resource: ApiOperationMap['getEventConnectionUnlink']['parameters']['path'], scope: FrontendRequestScope) {

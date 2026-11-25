@@ -12,8 +12,11 @@ import type {PermissionAdministrationSave, PermissionAdministrationSaveResult} f
 import type {PermissionPreparedLocalSave, PermissionPreparedPolicyEffect, PermissionPreparedLocalSaveAction} from '../../../../types/server/PermissionReviewTypes';
 import {canonicalUuid, isUuidIdentity, uuidKey} from '../../../../common/lib/uuid';
 import {generateUniqueId} from '../../lib/identity/generation';
+import {ApiProblem} from '../../api/errors';
+import {ProfileReferenceScopeError} from '../../database/errors';
 import * as admin from '../../database/services/EntityAdminService';
 import * as storage from '../../database/services/PermissionStorageService';
+import {assertProfileReferenceScope} from '../../database/services/UserService';
 import {PERMISSION_MAX_COMPILED_BYTES} from '../evaluation/compilation';
 import {assertPermissionPairs} from '../evaluation/resolution';
 import {assertPermissionGroupName} from './policies';
@@ -117,6 +120,21 @@ export async function withPreparedPermissionLocalSave<Result>(input: PermissionA
     const additionalEventIds = association && [association.expectedEventId, association.eventId].filter((id): id is string => id !== null);
     return withPermissionAdministration(resource, session, profileIds, async (manager, context) => {
         const local = preparePermissionLocalSave(context, {policies, groups});
+
+        // A restored roster can pass comparison while containing a member absent during lock discovery.
+        // Reject this before assessment or writes so the existing draft can deliberately request a fresh review.
+        const deletedMembers = local.groups.flatMap(effect => effect.operation === 'delete' ? effect.group.memberProfileIds : []);
+        if (deletedMembers.length) {
+            try {
+                assertProfileReferenceScope(manager, deletedMembers);
+            } catch (error) {
+                if (error instanceof ProfileReferenceScopeError && error.reason === 'unplanned-profile') {
+                    throw new ApiProblem('PRECONDITION_FAILED');
+                }
+                throw error;
+            }
+        }
+
         const plan = association ? Object.freeze({...local,
             association: await preparePermissionAssociation(manager, context, association)}) : local;
         return action(manager, context, plan, captured);

@@ -3,13 +3,12 @@
  * Server snapshots determine visible policies and editable tuples. Selection keeps each unsaved local draft;
  * exact local values and the actor's effective result remain separate. The prepared caller supplies actual
  * read/save adapters and locale wording; this component mounts no active legacy route or replacement engine. */
-import type {PermissionAccessEditorProps, PermissionAccessMaintenanceConfirmation, PermissionAccessCandidatePurposeKind, PermissionAccessRemedy,
+import type {PermissionAccessEditorProps, PermissionAccessMaintenanceConfirmation, PermissionAccessCandidatePurposeKind,
     PermissionAccessMaintenanceSubmitted, PermissionConsequenceReview} from '../../../types/browser/FrontendPermissionTypes';
 import type {FrontendEditorEmits} from '../../../types/browser/FrontendComponentTypes';
 import type {NormalizedPermissionAccessEditorContract, NormalizedPermissionPolicyEntryContract,
     EntityAdministratorProfileOptionsContract, NormalizedPermissionCandidatePurposeContract,
     NormalizedPermissionRecipientEditorContract, NormalizedPermissionPolicyBaselineContract,
-    NormalizedPermissionChangeReviewContract, NormalizedPermissionReviewRemedyContract, NormalizedPermissionReviewInvoiceRemedyContract,
     NormalizedPermissionEffectivePairContract} from '../../../types/shared/ApiSchemas';
 import type {FrontendRecoveryRead, FrontendRequestScope, FrontendValueGetter} from '../../../types/browser/FrontendUiTypes';
 import {computed, onBeforeUnmount, reactive, ref, shallowRef, watch} from 'vue';
@@ -30,6 +29,8 @@ import StatusNotice from '../feedback/StatusNotice.vue';
 import PreparedPermissionLinks from './PreparedPermissionLinks.vue';
 import PreparedPermissionInheritance from './PreparedPermissionInheritance.vue';
 import PermissionChangeReview from '../permissions/PermissionChangeReview.vue';
+import {usePermissionRemedyReview} from '../../composables/entity/permissionRemedyReview';
+import PermissionRemedyControls from '../permissions/PermissionRemedyControls.vue';
 import PermissionCapabilityText from '../permissions/PermissionCapabilityText.vue';
 
 const props = defineProps<PermissionAccessEditorProps>();
@@ -73,17 +74,6 @@ const selectedEffective = shallowRef<NormalizedPermissionRecipientEditorContract
 const confirmation = shallowRef<PermissionAccessMaintenanceConfirmation | null>(null);
 const uncertainSubmission = shallowRef<PermissionAccessMaintenanceSubmitted | null>(null);
 const consequence = shallowRef<PermissionConsequenceReview | null>(null);
-const selectedRemedy = shallowRef<PermissionAccessRemedy | null>(null);
-const uncertainRemedy = shallowRef<PermissionAccessRemedy | null>(null);
-const registrationReview = shallowRef<NormalizedPermissionChangeReviewContract | null>(null);
-const currentRemedyPresence = ref<boolean | null>(null);
-const remedyLabels = {
-    'packing-unassign': 'permissions.changeReview.leavePacking',
-    'drivers-leave': 'permissions.changeReview.leaveRide',
-    'drivers-remove-offer': 'permissions.changeReview.removeOffer',
-    'activity-leave': 'permissions.changeReview.leaveActivity',
-    'event-cancel-registration': 'permissions.changeReview.cancelRegistration',
-} as const;
 let candidateGeneration = 0;
 let reviewGeneration = 0;
 let searchTimer: ReturnType<typeof setTimeout> | undefined;
@@ -153,8 +143,6 @@ const presentedEffective = computed(() => selectedEffective.value?.effective.fil
 watch([reviewInput, () => context.locale.value, () => state.snapshot, () => frontendDocumentUrl(route.fullPath)], () => {
     reviewGeneration++;
     consequence.value = null;
-    selectedRemedy.value = null;
-    registrationReview.value = null;
 }, {flush: 'sync'});
 useDraftProtection({dirty: () => dirty.value, busy: () => command.pending.value,
     uncertain: () => command.uncertain.value, unknownMessage: 'draft.leaveUnknown'});
@@ -162,14 +150,23 @@ const unknownReview = useCommandReview(command, readForReview, {eligible: () => 
 
     /** Release only the exact inspected operation so a source remedy cannot discard an unrelated Access draft. */
     release() {
-        if (uncertainRemedy.value) {
-            uncertainRemedy.value = null;
-            currentRemedyPresence.value = null;
+        if (remedyReview.uncertain.value) {
+            remedyReview.release();
         } else if (uncertainSubmission.value) {
             state.releaseUncertain(uncertainSubmission.value);
             uncertainSubmission.value = null;
         }
     }});
+const remedyReview = usePermissionRemedyReview({
+    report: () => currentConsequence.value?.report,
+    operations: () => props.remedies,
+    current: () => current.value,
+    blocked: () => blocked.value,
+    invalidate: () => { consequence.value = null; },
+    refresh: reviewConsequences,
+    beforeWrite: () => { unknownReview.inspected.value = false; },
+}, command);
+const currentRemedyPresence = remedyReview.present;
 
 /** Use only admitted human names and caller-localized audience labels; policy IDs never become display names. */
 function label(entry: NormalizedPermissionPolicyEntryContract): string {
@@ -255,22 +252,15 @@ async function readCurrent(scope: FrontendRequestScope, isCurrentRead: FrontendV
 
 /** Inspect the exact saved source owned by this unknown action before deliberate release. */
 async function readForReview(scope = context.capture(), isCurrentRead: FrontendValueGetter<boolean> = () => current.value): Promise<void> {
-    const remedy = uncertainRemedy.value;
-    const operations = props.remedies;
+    const remedy = remedyReview.uncertain.value;
     const previousError = command.errorRenewal.value;
     const stillCurrent = () => isCurrentRead() && current.value && context.isCurrent(scope, true)
-        && (!remedy || uncertainRemedy.value === remedy && props.remedies === operations);
+        && (!remedy || remedyReview.uncertain.value === remedy);
     try {
         if (remedy) {
 
-            // The current own relationship is a saved fact. It cannot identify the result of an earlier request.
-            if (!operations) throw new ObsoleteRequestError();
-            const inspect = remedy.operation === 'event-cancel-registration'
-                ? operations.registration?.inspect(remedy, scope) : operations.inspect(remedy, scope);
-            if (!inspect) throw new ObsoleteRequestError();
-            const present = await inspect;
-            if (!stillCurrent()) throw new ObsoleteRequestError();
-            currentRemedyPresence.value = present;
+            // The exact source is inspected independently of the initiating Access draft.
+            await remedyReview.inspect(scope, stillCurrent);
             if (command.errorRenewal.value === previousError) command.clearRecoveredError('state.loadFailed');
             return;
         }
@@ -388,76 +378,6 @@ function resourceDocument(): string {
     const position = segments.findIndex(segment => sameUuid(segment, resource.resourceId));
     if (position !== -1) segments[position] = uuidKey(resource.resourceId);
     return frontendDocumentUrl(segments.join('/') + route.fullPath.slice(route.path.length));
-}
-
-/** A remedy is usable only when its corresponding real prepared source adapter is supplied by the host. */
-function hasRemedyAdapter(option: NormalizedPermissionReviewRemedyContract): option is PermissionAccessRemedy {
-    return Boolean(props.remedies && ('itemId' in option || option.operation === 'event-cancel-registration' && props.remedies.registration));
-}
-
-/** Hand the currently reviewed exact invoice to its existing Finance confirmation, without dispatching a write. */
-function openFinanceRemedy(option: NormalizedPermissionReviewInvoiceRemedyContract): void {
-    const review = currentConsequence.value;
-    const finance = props.remedies?.finance;
-    if (blocked.value || !review || !context.isCurrent(review.scope, true) || !finance?.canOpenFinanceReview(option)) return;
-    finance.openFinanceReview({...option, resource: {...option.resource}}, review.scope, () => {
-        if (!current.value || currentConsequence.value !== review) return;
-        consequence.value = null;
-        void reviewConsequences();
-    });
-}
-
-/** Capture the chosen current source. Cancellation has its own Event consequences and acknowledgement. */
-async function selectRemedy(option: PermissionAccessRemedy): Promise<void> {
-    const review = currentConsequence.value;
-    if (blocked.value || !review) return;
-    const selected = {...option, resource: {...option.resource}};
-    selectedRemedy.value = selected;
-    registrationReview.value = null;
-    if (selected.operation !== 'event-cancel-registration') return;
-    const operations = props.remedies?.registration;
-    if (!operations) return;
-
-    // Reuse the existing read lifetime so a stale locale, draft or selection cannot publish this confirmation.
-    const stillSelected = () => selectedRemedy.value === selected && currentConsequence.value === review && props.remedies?.registration === operations;
-    await recoverAccess(async (scope, ownsRead) => {
-        const report = await operations.review(selected, scope);
-        if (ownsRead()) registrationReview.value = report;
-    }, stillSelected);
-}
-
-/** Match the original presented operation, typed resource and optional item before independently applying it. */
-function sameRemedy(option: NormalizedPermissionReviewRemedyContract, selected: PermissionAccessRemedy): boolean {
-    if (option.operation !== selected.operation || option.resource.resourceType !== selected.resource.resourceType
-        || !sameUuid(option.resource.resourceId, selected.resource.resourceId)) return false;
-    return 'itemId' in selected ? 'itemId' in option && sameUuid(option.itemId, selected.itemId) : true;
-}
-
-/** Confirm a currently presented remedy independently of the unsaved policy draft. */
-async function applyRemedy(): Promise<void> {
-    const reviewed = currentConsequence.value;
-    const remedy = selectedRemedy.value;
-    const operations = props.remedies;
-    const registration = registrationReview.value;
-    if (blocked.value || !reviewed || !remedy || !operations
-        || remedy.operation === 'event-cancel-registration' && (!registration || !operations.registration)
-        || !reviewed.report.contributions.some(entry => entry.remedies.some(option => sameRemedy(option, remedy)))) return;
-    const document = frontendDocumentUrl(route.fullPath);
-
-    // Retire the comparison before committing the source action. Keep the initiating draft and its causal purpose.
-    selectedRemedy.value = null;
-    registrationReview.value = null;
-    consequence.value = null;
-    uncertainRemedy.value = remedy;
-    currentRemedyPresence.value = null;
-    unknownReview.inspected.value = false;
-    const result = await command.run(scope => remedy.operation === 'event-cancel-registration'
-        ? operations.registration!.apply(remedy, {reviewToken: registration!.reviewToken, prospectiveGroupIds: registration!.prospectiveGroupIds}, scope)
-        : operations.apply(remedy, scope), false, true);
-
-    // A successful source action gets a new preview, while uncertain delivery requires actual source inspection first.
-    if (!command.uncertain.value) uncertainRemedy.value = null;
-    if (result && context.isCurrent(reviewed.scope, true) && frontendDocumentUrl(route.fullPath) === document) await reviewConsequences();
 }
 
 /** Keep search purpose bound to the actual reviewed Group and proposed cells; text edits clear any prior stable choice. */
@@ -594,7 +514,7 @@ defineExpose({dirty: retainedDraft, awaitingAuthority: retainedComparison, recei
 
 <template>
     <section v-if="current">
-        <template v-if="command.uncertain.value && (maintenanceLabels || uncertainRemedy)">
+        <template v-if="command.uncertain.value && (maintenanceLabels || remedyReview.uncertain.value)">
             <ActionButton :disabled="command.pending.value || command.recovering.value" data-permission-inspect @click="inspectUnknownCommand">{{ labels.review }}</ActionButton>
             <p v-if="currentRemedyPresence !== null" role="status">
                 {{ context.messages.value.t(currentRemedyPresence ? 'permissions.changeReview.remedyPresent' : 'permissions.changeReview.remedyAbsent') }}
@@ -736,29 +656,13 @@ defineExpose({dirty: retainedDraft, awaitingAuthority: retainedComparison, recei
             :effective-labels="labels.effective" :responsibility-labels="labels.responsibilities" :informational="currentConsequence.informational"
             :mixed-personal="currentConsequence.mixedPersonal" :audience-labels="labels" :audience-resource-type="resource.resourceType">
             <template v-if="remedies" #remedies="{options}">
-                <template v-for="option in options" :key="option.operation">
-                    <ActionButton v-if="hasRemedyAdapter(option)" :disabled="blocked || !!selectedRemedy" data-permission-remedy
-                        @click="selectRemedy(option)">{{ context.messages.value.t(remedyLabels[option.operation]) }}</ActionButton>
-                    <ActionButton v-else-if="'invoiceId' in option && remedies.finance?.canOpenFinanceReview(option)"
-                        :disabled="blocked || !!selectedRemedy" @click="openFinanceRemedy(option)">
-                        {{ context.messages.value.t(option.operation === 'invoice-retract' ? 'finance.retractInvoice' : 'common.close') }}
-                    </ActionButton>
-                </template>
+                <PermissionRemedyControls :options="options" :review="remedyReview" :blocked="blocked" :presentation="consequences"
+                    :effective-labels="labels.effective" :responsibility-labels="labels.responsibilities" />
             </template>
         </PermissionChangeReview>
         <template v-if="currentConsequence">
-            <div v-if="selectedRemedy" role="group" class="my-2">
-                <p>{{ context.messages.value.t('permissions.changeReview.confirmRemedy') }}</p>
-                <PermissionChangeReview v-if="registrationReview" :report="registrationReview" :presentation="consequences"
-                    :effective-labels="labels.effective" :responsibility-labels="labels.responsibilities" />
-                <ActionButton :disabled="blocked || selectedRemedy.operation === 'event-cancel-registration' && !registrationReview"
-                    data-permission-remedy-confirm @click="applyRemedy">
-                    {{ context.messages.value.t(remedyLabels[selectedRemedy.operation]) }}
-                </ActionButton>
-                <ActionButton :disabled="blocked" data-permission-remedy-cancel @click="selectedRemedy = registrationReview = null">
-                    {{ context.messages.value.t('common.cancel') }}
-                </ActionButton>
-            </div>
+            <PermissionRemedyControls v-if="remedyReview.selected.value" :review="remedyReview" :blocked="blocked" :presentation="consequences"
+                :effective-labels="labels.effective" :responsibility-labels="labels.responsibilities" />
             <template v-else>
                 <ActionButton :disabled="blocked" data-permission-review-cancel @click="consequence = null">{{ context.messages.value.t('common.cancel') }}</ActionButton>
                 <ActionButton :disabled="blocked" :pending="command.pending.value" data-permission-review-confirm @click="save">{{ labels.save }}</ActionButton>

@@ -2033,6 +2033,7 @@
         "clearAll": "Auswahl aufheben",
         "updated": "Berechtigungen aktualisiert",
         "linkClaim": {
+          "returnAfterSignIn": "Kehre nach der Anmeldung zu diesem Tab zurück, um den Berechtigungslink zu prüfen.",
           "review": "Berechtigungslink prüfen",
           "receiving": "Angebotene Berechtigungen für {{name}}",
           "confirm": "Für {{name}} übernehmen",

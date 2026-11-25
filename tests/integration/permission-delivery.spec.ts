@@ -36,7 +36,7 @@ import {readFrontendSessionMetadata, rotateFrontendSessionContext} from '../../s
 import {readPreparedPermissionOwnContributions} from '../../src/backend/controller/entity/access';
 import {readPreparedPermissionOwnInvoiceProof} from '../../src/backend/controller/eventPoolController';
 import {createGuest, createSessionStore} from '../../src/backend/modules/database/services/UserService';
-import type {DriversListViewContract, EventCreatedRegistrationLinkContract, EventParticipantsContract, EventRegistrationDateBaselineContract, EventThingsToDoContract, FinanceViewContract,
+import type {DriversListViewContract, EventCreatedRegistrationLinkContract, EventParticipantsContract, EventRegistrationDateBaselineContract, EventThingsToDoContract, FinanceViewContract, IdentityResultContract,
     EventRegistrationReviewCommandContract, NormalizedPermissionAccessEditorContract, NormalizedPermissionChangeReviewContract,
     NormalizedPermissionOwnContributionsContract, OverviewRegionContract, PackingListViewContract, PreparedEventRegistrationLinksContract} from '../../src/types/shared/ApiSchemas';
 import {handleApiProblem} from '../../src/backend/modules/api/problem';
@@ -52,6 +52,8 @@ import {EventInvoice} from '../../src/backend/modules/database/entities/event/Ev
 import {PackingAssignment} from '../../src/backend/modules/database/entities/packing/PackingAssignment';
 import {PackingItem} from '../../src/backend/modules/database/entities/packing/PackingItem';
 import {PermissionAcceptance} from '../../src/backend/modules/database/entities/permissions/PermissionAcceptance';
+import {PermissionLink} from '../../src/backend/modules/database/entities/permissions/PermissionLink';
+import {PermissionPersonalPolicy} from '../../src/backend/modules/database/entities/permissions/PermissionPersonalPolicy';
 import {getPreparedRootHeader, getRootRepository} from '../../src/backend/modules/database/services/EntityLifecycleService';
 import {withLockedPermissionWrite} from '../../src/backend/modules/database/services/EntityAdminService';
 import {readPermissionHeaderBaseline, savePermissionHeader} from '../../src/backend/modules/entityHeader';
@@ -108,8 +110,8 @@ async function write(reference: PermissionResourceReference, target: PermissionH
 
 /**
  * Start an owned loopback Express server using the configured Session store and prepared delivery handlers.
- * The supplied fixed Profile roster alone may seed Session identity through the fixture POST; binary reads
- * then use production actor/source/transport owners. Return its origin, real cookie helper and closure.
+ * The fixture POST seeds a stored anonymous Session or a Profile from the fixed supplied roster.
+ * Actual identity transitions and private reads use production admission and transport. Return the real origin and closure.
  * The caller must await responses and close this listener; no production route, login or normalized cutover
  * is installed by this disposable server.
  */
@@ -123,19 +125,23 @@ async function deliveryServer(profiles: readonly Profile[]) {
     app.post('/fixture-session/:profileId', asyncHandler(
 
         /**
-         * Seed this owned server's real Session only for a Profile found in its supplied finite account roster.
-         * Reject an unknown or uncontrolled selection before assigning identity, then await the original Session save
-         * before returning the empty successful response. This fixture route provides real cookie/store
-         * evidence without replacing later actor rehydration or acting as a production authentication flow.
+         * Seed a real signed anonymous Session or select a controlled Profile in the fixture roster.
+         * Store the prepared generation before returning the cookie and comparison headers. Later requests use the actual
+         * actor rehydration, control checks and production identity transitions.
          */
         async (req, res) => {
+            const anonymous = req.params.profileId === 'anonymous';
+            if (!anonymous) {
 
-            // Only this server-owned finite roster can be seeded; browser data never supplies controller facts.
-            const profile = profiles.find(candidate => candidate.id === req.params.profileId);
-            if (!profile || (!profile.user && !profile.guest)) { res.status(404).end(); return; }
-            req.session.auth = profile.user ? {user: profile.user} : {guest: profile.guest};
-            if (req.query.withoutProfile !== '1') req.session.profile = profile;
-            if (req.query.rotate === '1') rotateFrontendSessionContext(req.session);
+                // Only this server-owned roster supplies a controlled identity; the request selects an existing fixture key.
+                const profile = profiles.find(candidate => candidate.id === req.params.profileId);
+                if (!profile || (!profile.user && !profile.guest)) { res.status(404).end(); return; }
+                req.session.auth = profile.user ? {user: profile.user} : {guest: profile.guest};
+                if (req.query.withoutProfile !== '1') req.session.profile = profile;
+            }
+
+            // The anonymous path stores a real context/CSRF pair without installing any account or Profile.
+            if (anonymous || req.query.rotate === '1') rotateFrontendSessionContext(req.session);
             await persistSession(req.session);
             const {context, csrfToken} = readFrontendSessionMetadata(req.session, req.sessionID);
             if (context) res.set('X-Surveyor-Context', context);
@@ -188,14 +194,14 @@ async function deliveryServer(profiles: readonly Profile[]) {
     const origin = `http://127.0.0.1:${address.port}`;
 
     /**
-     * POST the selected predeclared Profile to this owned server's finite Session fixture endpoint.
-     * Require its actual successful response and return the Express Set-Cookie value for later HTTP requests.
+     * POST a selected fixture Profile, or request a stored anonymous context, on this owned server.
+     * Require its successful response and return the actual cookie and admission values for later HTTP requests.
      * Missing cookies reject rather than manufacturing a signed value; the seed remains distinct from a
      * production authentication flow and cannot select an arbitrary database identity.
      */
-    async function seedSession(profile: Profile, withoutProfile = false) {
+    async function seedSession(profile?: Profile, withoutProfile = false) {
         const suffix = withoutProfile ? '?withoutProfile=1' : '';
-        const response = await fetch(`${origin}/fixture-session/${profile.id}${suffix}`, {method: 'POST'});
+        const response = await fetch(`${origin}/fixture-session/${profile?.id ?? 'anonymous'}${suffix}`, {method: 'POST'});
         expect(response.status).toBe(204);
         const value = response.headers.get('set-cookie')?.split(';', 1)[0];
         const context = response.headers.get('x-surveyor-context');
@@ -675,6 +681,95 @@ describe('staged normalized actual binary delivery', () => {
             const page = await fetch(offers, {headers: issuerHeaders});
             expect(page.status).toBe(200);
             expect((await page.json()).links).toContainEqual(expect.objectContaining({id: offer.id, remainingUses: 0}));
+        } finally {
+            await server.close();
+        }
+    }));
+
+    /** Create identity from the stored anonymous Session, then independently review and apply this exact private offer. */
+    it('creates a Guest from a stored anonymous permission-link visit before explicit claim', withIntegrationDatabaseFixture(async function claimAsNewGuest() {
+        const owner = await persistIntegrationProfile();
+        const activity = await resource(owner, 'activity');
+        const server = await deliveryServer([owner]);
+        const offers = `${server.origin}/api/v1/access/activity/${activity.resourceId}/links`;
+        const claim = `${server.origin}/api/v1/permission-links/claim`;
+        const registration = `${server.origin}/api/v1/permission-links/guest`;
+        const pair = {capability: 'resource.read', responsibility: 'use'};
+
+        /** Use each actual fixture or committed Session generation for its own request. */
+        function commandHeaders(session: Awaited<ReturnType<typeof server.seedSession>>): HeadersInit {
+            return {cookie: session.cookie, 'X-Surveyor-Context': session.context, 'X-CSRF-Token': session.csrfToken,
+                'X-Surveyor-Api-Compatibility': apiCompatibility, 'Content-Type': 'application/json'};
+        }
+
+        try {
+            const issuer = await server.seedSession(owner);
+            const anonymous = await server.seedSession();
+            const issued = await fetch(offers, {method: 'POST', headers: commandHeaders(issuer), body: JSON.stringify({pairs: [pair]})});
+            expect(issued.status).toBe(200);
+            const offer = await issued.json();
+            const copyHeaders = new Headers(commandHeaders(issuer));
+            copyHeaders.delete('Content-Type');
+            const copied = await fetch(`${offers}/${offer.id}/copy`, {method: 'POST', headers: copyHeaders});
+            expect(copied.status).toBe(200);
+            const {token} = await copied.json();
+
+            // A recognized anonymous Session cannot preview. The identity request returns a different stored generation.
+            const beforeGuest = await fetch(claim, {method: 'POST', headers: commandHeaders(anonymous), body: JSON.stringify({token})});
+            expect(beforeGuest.status).toBe(401);
+            expect(await beforeGuest.json()).toMatchObject({code: 'AUTH_REQUIRED'});
+            const identity = {username: 'Permission Link guest', email: null};
+
+            // Pause one request after original Session admission and offer discovery. The other request commits first.
+            const discovered = pauseAfterQuery((query, parameters) => query.includes('`permission_links`')
+                && parameters?.includes(token) === true);
+            const staleRequest = fetch(registration, {method: 'POST', headers: commandHeaders(anonymous),
+                body: JSON.stringify({token, identity: {username: 'Obsolete permission guest', email: null}})});
+            let guest: Response;
+            try {
+                await requireQueryAttempt(discovered.reached, staleRequest);
+                guest = await fetch(registration, {method: 'POST', headers: commandHeaders(anonymous), body: JSON.stringify({token, identity})});
+                discovered.release();
+                const stale = await staleRequest;
+                expect(stale.status).toBe(409);
+                expect(await stale.json()).toMatchObject({code: 'SESSION_CONTEXT_CHANGED'});
+            } finally {
+                discovered.release();
+                await Promise.allSettled([staleRequest.then(response => response.bodyUsed ? undefined : response.text())]);
+                discovered.stop();
+            }
+            expect(guest.status).toBe(200);
+            expect(guest.headers.get('cache-control')).toBe('private, no-store');
+            const body = await guest.text();
+            expect(body).not.toContain(token);
+            const completion: IdentityResultContract = JSON.parse(body);
+            expect(completion).toMatchObject({session: {kind: 'guest', activeProfile: {name: identity.username}}, redirect: null});
+            const {context, csrfToken, activeProfile} = completion.session;
+            if (!context || !csrfToken || !activeProfile) throw new Error('Committed Guest Session evidence missing');
+            expect(context).not.toBe(anonymous.context);
+            const current = {cookie: guest.headers.get('set-cookie')?.split(';', 1)[0] ?? anonymous.cookie, context, csrfToken};
+
+            // The winning Guest creation neither spends the use nor installs a policy. The competing request cannot create a second Guest.
+            const linkRows = AppDataSource.getRepository(PermissionLink);
+            const policies = AppDataSource.getRepository(PermissionPersonalPolicy);
+            expect(await linkRows.findOneByOrFail({id: offer.id})).toMatchObject({remainingUses: 1});
+            expect(await policies.countBy(activity)).toBe(0);
+            expect(await AppDataSource.getRepository(Guest).countBy({username: 'Obsolete permission guest'})).toBe(0);
+
+            // Preview binds the new receiving Profile without spending. The distinct confirmation installs one Allow and spends one use.
+            const preview = await fetch(claim, {method: 'POST', headers: commandHeaders(current), body: JSON.stringify({token})});
+            expect(preview.status).toBe(200);
+            const report = await preview.json();
+            expect(report).toMatchObject({receivingProfile: activeProfile, selectedSettings: [{...pair, value: 'inherit'}]});
+            expect(await linkRows.findOneByOrFail({id: offer.id})).toMatchObject({remainingUses: 1});
+            expect(await policies.countBy(activity)).toBe(0);
+            const confirm = await fetch(claim, {method: 'PATCH', headers: commandHeaders(current),
+                body: JSON.stringify({token, reviewToken: report.reviewToken})});
+            expect(confirm.status).toBe(200);
+            expect(await confirm.json()).toEqual({applied: [pair], protectedDenials: []});
+            expect(await linkRows.findOneByOrFail({id: offer.id})).toMatchObject({remainingUses: 0});
+            const policy = await policies.findOneByOrFail({...activity, profile: {id: activeProfile.id}});
+            expect(policy.policyData.canonical.cells).toEqual([[pair.capability, pair.responsibility, 'allow']]);
         } finally {
             await server.close();
         }

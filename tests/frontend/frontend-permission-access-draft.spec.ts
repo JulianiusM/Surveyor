@@ -173,6 +173,102 @@ describe('prepared normalized Access drafts', () => {
         } finally { await form.dispose(); }
     });
 
+    it('retains independent source outcomes when an inheritance review is refreshed or retired', async () => {
+        const resource = snapshot().resource;
+        const editToken = '"edit-' + 'a'.repeat(43) + '"';
+        const pair = {capability: 'resource.read', responsibility: 'use'} as const;
+        const baseline = {optionalPairs: [pair], editToken};
+        const source = reviewedContributions()[0]!;
+        const remedies = ['77777777-7777-4777-8777-777777777777', '88888888-8888-4888-8888-888888888888']
+            .map(itemId => ({operation: 'packing-unassign' as const, resource, itemId}));
+        const present = new Set(remedies.map(remedy => remedy.itemId));
+        const titles = ['First aid kit', 'Water bottle'];
+        const reviews: unknown[] = [];
+        const writes: unknown[] = [];
+        const inspections: unknown[] = [];
+        const form = await mountFrontendEvent(PreparedPermissionInheritance, async request => {
+            const pathname = new URL(request.url).pathname;
+            if (pathname === '/api/v1/access/contribution-remedies') {
+                const input = await request.json();
+                if (request.method === 'POST') {
+                    inspections.push(input);
+                    expect(input).toEqual({kind: 'inspect', remedy: remedies[1]});
+                    return frontendEventJson({present: present.has(input.remedy.itemId)});
+                }
+                expect(request.method).toBe('PATCH');
+                expect(input).toEqual(remedies[writes.length]);
+                writes.push(input);
+                expect(present.delete(input.itemId)).toBe(true);
+                if (writes.length === 2) throw new TypeError('Response lost after source write');
+                return frontendEventJson({changed: true});
+            }
+            expect(pathname).toBe(`/api/v1/access/packing/${resource.resourceId}/inheritance`);
+            if (request.method === 'GET') return frontendEventJson(baseline);
+            expect(request.method).toBe('POST');
+            reviews.push(await request.json());
+            const reviewToken = '"edit-' + String(reviews.length).repeat(43) + '"';
+            const report: NormalizedPermissionChangeReviewContract = {...await emptyAssessment(), reviewToken};
+            const contributions = remedies.flatMap<NormalizedPermissionReviewContributionContract>((remedy, index) =>
+                present.has(remedy.itemId) ? [{...source, context: {...source.context, resource},
+                    content: {kind: 'packing-assignment', item: {itemTitle: titles[index]!, itemDescription: null}}, remedies: [remedy]}] : []);
+            return frontendEventJson(contributions.length ? {...report, status: 'review', contributions, warnings: ['remaining-contributions']} : report);
+        }, {resource, pairs: [{...pair, label: 'Read', help: 'Open the resource.', optionalInheritance: true, editable: true}],
+            labels: accessLabels, presentation: consequences, blocked: false, refreshAccess: async () => {}});
+
+        try {
+            await frontendEventButton(form.wrapper, 'Review').trigger('click');
+            await flushFrontendPromises();
+            const choice = form.wrapper.get('input[type="checkbox"]');
+            await choice.setValue(false);
+            await frontendEventButton(form.wrapper, 'Review').trigger('click');
+            await flushFrontendPromises();
+            expect(form.wrapper.text()).toContain(titles[0]);
+            expect(form.wrapper.text()).toContain(titles[1]);
+            await form.wrapper.findAll('[data-permission-remedy]')[0]!.trigger('click');
+            expect(writes).toEqual([]);
+            expect(form.wrapper.findAll('button').some(button => button.text() === 'Save')).toBe(false);
+            await form.wrapper.get('[data-permission-remedy-confirm]').trigger('click');
+            await flushFrontendPromises();
+
+            // Only the separate source effect changes. The initiating draft receives a fresh report.
+            expect(writes).toEqual([remedies[0]]);
+            expect(reviews).toHaveLength(2);
+            expect(form.wrapper.text()).not.toContain(titles[0]);
+            expect(form.wrapper.text()).toContain(titles[1]);
+            expect(frontendEventButton(form.wrapper, 'Save').attributes('disabled')).toBeUndefined();
+            expect(choice.element).toHaveProperty('checked', false);
+            await form.wrapper.get('[data-permission-remedy]').trigger('click');
+            await form.wrapper.get('[data-permission-remedy-confirm]').trigger('click');
+            await flushFrontendPromises();
+
+            // Retire the host's report without replacing the current actor or its independent recovery controls.
+            form.context.locale.value = 'de';
+            await flushFrontendPromises();
+            form.context.locale.value = 'en';
+            await flushFrontendPromises();
+            expect(frontendEventButton(form.wrapper, 'Refresh').attributes('disabled')).toBeDefined();
+            expect(frontendEventButton(form.wrapper, 'Continue after inspection').attributes('disabled')).toBeDefined();
+            expect(reviews).toHaveLength(2);
+            await frontendEventButton(form.wrapper, 'Review changes').trigger('click');
+            await flushFrontendPromises();
+            expect(form.wrapper.text()).toContain('Your contribution is absent from the current records.');
+            await frontendEventButton(form.wrapper, 'Continue after inspection').trigger('click');
+            await flushFrontendPromises();
+            expect(reviews).toHaveLength(2);
+            await frontendEventButton(form.wrapper, 'Review').trigger('click');
+            await flushFrontendPromises();
+            expect(form.wrapper.text()).toContain('No contributions are affected by these changes.');
+
+            // Abandon the still-local inheritance change by restoring the original selection.
+            await choice.setValue(true);
+            expect(form.wrapper.findAll('button').some(button => button.text() === 'Save')).toBe(false);
+            expect(reviews).toEqual(Array.from({length: 3}, () => ({optionalPairs: [], editToken})));
+            expect(writes).toEqual(remedies);
+            expect(inspections).toEqual([{kind: 'inspect', remedy: remedies[1]}]);
+            expect(present.size).toBe(0);
+        } finally { await form.dispose(); }
+    });
+
     /** Explain actual audience settings without implying individual consequences were assessed. */
     it('presents general audience settings and possible effects without a person list', async () => {
         const initial = snapshot();

@@ -255,15 +255,23 @@ describe('versioned Survey production operations', () => {
 
     /**
      * Move stored Survey ownership to the real Guest Profile and read its admitted duplicate draft.
+     * Compare the owner Settings controls before and after the transfer and refuse the previous owner.
      * Require the create-entry journey to redirect and direct creation to reject that Guest despite ownership.
      * This distinguishes retained owner preview authority from the separate full-account creation policy without inventing a new owner kind.
      */
     it('admits an owning guest duplicate draft while keeping its eventual creation account-only', withIntegrationDatabaseFixture(async () => {
         const id = await fixture();
+        const settings = await surveys.readSurveySettings(id, actor(owner));
+        expect(settings.capabilities).toMatchObject({editHeader: true, duplicate: true, managePermissions: false});
+        expect(settings.capabilities.duplicateRequiresAccount).toBeUndefined();
 
         // Ownership can outlive account membership. Exercise this real stored
         // relationship rather than equating every owner with a full account.
         await AppDataSource.getRepository(Survey).update(id, {owner: {id: guest.id}});
+        await expect(surveys.readSurveySettings(id, actor(owner))).rejects.toMatchObject({status: 403});
+        expect((await surveys.readSurveySettings(id, actor(guest))).capabilities).toMatchObject({
+            editHeader: true, duplicate: false, duplicateRequiresAccount: true, managePermissions: false,
+        });
         expect(await surveys.readSurveyDuplicate(id, actor(guest))).toMatchObject({
             title: creation().title, combinations: creation().combinations,
         });

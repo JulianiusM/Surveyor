@@ -234,7 +234,7 @@ export function readPermissionActivitySlotActionView(id: string, session: Permis
         const actions = preparePermissionActivitySlotActions(context, source, view, comparison);
         const actor = comparison ?? ('sessionId' in session ? session.identity : session);
         const plan = source.source.plan;
-        const canSelfAssign = await maySetPermissionActivitySelfAssignment(manager, plan, context, actor);
+        const canSelfAssign = maySetPermissionActivitySelfAssignment(plan, context);
         const blockedActions = permissionActivityBlockedActions(context, plan);
         const {capabilities: currentActions} = activityActionCapabilities(context, plan);
         const manageRequirements = mayReadActivityRequirementWorkspace(context, source.source.eventAccess);

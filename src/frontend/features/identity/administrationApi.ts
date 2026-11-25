@@ -11,6 +11,7 @@
 import type {
     ApiOperationMap,
     MutationResultContract,
+    NormalizedPermissionChangeReviewContract,
     NormalizedPermissionReviewAcknowledgementContract,
     PageEntryOutcomeContract,
     ProfileManagementContract,
@@ -22,6 +23,7 @@ import type {
     ProfileWorkflowEntryContract,
 } from '../../../types/shared/ApiSchemas';
 import type {FrontendRequestScope} from '../../../types/browser/FrontendUiTypes';
+import type {ProfileWorkflowWorkflowKind} from '../../../types/shared/IdentityPresentationTypes';
 import type {FrontendApi} from '../../app/transport/api';
 import {validateProfileSettings} from '../../../../.generated/api/v1/browser/validateProfileSettings.mjs';
 import {validateProfileManagement} from '../../../../.generated/api/v1/browser/validateProfileManagement.mjs';
@@ -32,6 +34,7 @@ import {
 import {validateMutationResult} from '../../../../.generated/api/v1/browser/validateMutationResult.mjs';
 import {validateProfileWorkflowEntry} from '../../../../.generated/api/v1/browser/validateProfileWorkflowEntry.mjs';
 import {validateProfileMigrationToken} from '../../../../.generated/api/v1/browser/validateProfileMigrationToken.mjs';
+import {validateNormalizedPermissionChangeReview} from '../../../../.generated/api/v1/browser/validateNormalizedPermissionChangeReview.mjs';
 
 /**
  * Bind Profile administration and workflow requests to the supplied shared FrontendApi instance.
@@ -95,26 +98,48 @@ export class IdentityAdministrationApi {
         }), scope);
     }
 
+    /** Read the qualified consequences for one exact identity-removal intent without changing control. */
+    async reviewControlRemoval(kind: Extract<ProfileWorkflowWorkflowKind, 'deactivate' | 'delete-account'>, value: string,
+        scope: FrontendRequestScope, signal: AbortSignal): Promise<NormalizedPermissionChangeReviewContract> {
+        const transport = this.transport;
+        const deactivating = kind === 'deactivate';
+        const operation = deactivating ? 'reviewIdentityProfileDeactivation' : 'reviewIdentityAccountDeletion';
+
+        /** Keep confirmation text in the no-store request body and use the current actor in both previews. */
+        function readControlRemoval() {
+            const options = {params: {header: transport.headers(scope)}, signal, cache: 'no-store' as const};
+            return deactivating
+                ? transport.client.POST('/profiles/current/deactivation-review', {...options, body: {name: value}})
+                : transport.client.POST('/account/deletion-review', {...options, body: {username: value}});
+        }
+
+        // A preview can be repeated deliberately without changing authority or reusing a stale receipt.
+        return (await transport.readJson(`identity/control-removal/${kind}`, scope, readControlRemoval, operation,
+            validateNormalizedPermissionChangeReview, signal, undefined, true)).data;
+    }
+
     /**
-     * Submit name as the explicit current-Profile deactivation confirmation under the captured actor.
+     * Submit the exact Profile name and its reviewed deactivation acknowledgement under the captured actor.
      * The server retains selection, ownership cleanup and Session completion order; shared workflow decoding returns its
      * actual outcome. No browser-selected Profile ID, cleanup sequence or speculative identity replacement is introduced.
      */
-    async deactivate(name: string, scope: FrontendRequestScope): Promise<ProfileWorkflowCompletionContract> {
+    async deactivate(name: string, acknowledgement: NormalizedPermissionReviewAcknowledgementContract,
+        scope: FrontendRequestScope): Promise<ProfileWorkflowCompletionContract> {
         return this.transport.workflow('deactivateIdentityProfile', await this.transport.client.POST('/profiles/current/deactivate', {
-            params: {header: this.transport.headers(scope)}, body: {name}, cache: 'no-store',
+            params: {header: this.transport.headers(scope)}, body: {name, acknowledgement}, cache: 'no-store',
         }), scope);
     }
 
     /**
-     * Submit username to the current-account deletion endpoint under the caller's captured scope.
+     * Submit the current username and its reviewed deletion acknowledgement under the caller's captured scope.
      * The server chooses the actual full/guest account owner and retains its deletion/identity/provider behavior.
      * Return shared workflow completion evidence rather than inferring success, replaying the DELETE or deleting local
      * identity state from an ambiguous network result.
      */
-    async deleteAccount(username: string, scope: FrontendRequestScope): Promise<ProfileWorkflowCompletionContract> {
+    async deleteAccount(username: string, acknowledgement: NormalizedPermissionReviewAcknowledgementContract,
+        scope: FrontendRequestScope): Promise<ProfileWorkflowCompletionContract> {
         return this.transport.workflow('deleteIdentityAccount', await this.transport.client.DELETE('/account', {
-            params: {header: this.transport.headers(scope)}, body: {username}, cache: 'no-store',
+            params: {header: this.transport.headers(scope)}, body: {username, acknowledgement}, cache: 'no-store',
         }), scope);
     }
 

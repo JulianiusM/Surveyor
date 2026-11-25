@@ -349,34 +349,54 @@ export function validatePermissionAccess(resource: PermissionResourceReference, 
  */
 export function permissionPolicyComparison(resource: PermissionResourceReference, session: SessionLike,
     target: PermissionPolicyTarget, cells: readonly PermissionHistoricalDecision[], exists: boolean): string {
+    return permissionPolicyToken(resource, session, target, exists, permissionResponsibilityBlocks(resource, cells));
+}
+
+/** Partition the validated current policy into complete, stably ordered responsibility blocks for comparisons. */
+function permissionResponsibilityBlocks(resource: PermissionResourceReference, cells: readonly PermissionHistoricalDecision[]):
+    Record<string, PermissionHistoricalDecision[]> {
 
     // Materialize even empty current responsibility blocks so comparisons preserve conservative field boundaries.
     const canonical = readCanonicalPolicy(resource.resourceType, {version: 1, cells});
-    const values: Record<string, unknown> = {exists};
-    for (const pair of getPermissionPairs(resource.resourceType)) {
-        if (!Object.hasOwn(values, pair.responsibility)) values[pair.responsibility] = [];
-    }
+    const responsibilities = new Set(getPermissionPairs(resource.resourceType).map(pair => pair.responsibility));
+    const blocks = Object.fromEntries([...responsibilities].map(responsibility => [responsibility, [] as PermissionHistoricalDecision[]]));
 
     // Canonical ordering is defined by permanent pair identities, not caller JSON order.
     const ordered = [...canonical.cells].sort((left, right) => PERMISSION_CATALOGUE.allocation(left.capability, left.responsibility)!.id
         - PERMISSION_CATALOGUE.allocation(right.capability, right.responsibility)!.id);
-    for (const cell of ordered) if (Object.hasOwn(values, cell.responsibility)) {
-        (values[cell.responsibility] as PermissionHistoricalDecision[]).push(cell);
+    for (const cell of ordered) if (Object.hasOwn(blocks, cell.responsibility)) {
+        blocks[cell.responsibility]!.push(cell);
     }
+    return blocks;
+}
+
+/** Bind existence and the supplied complete blocks to the actor, resource and exact policy subject. */
+function permissionPolicyToken(resource: PermissionResourceReference, session: SessionLike, target: PermissionPolicyTarget,
+    exists: boolean, blocks: Record<string, PermissionHistoricalDecision[]>): string {
     const subject = target.kind === 'audience' ? target.audience : uuidKey(target.kind === 'personal' ? target.profileId : target.groupId);
-    return comparisonToken(`permission-${resource.resourceType}-${target.kind}-${subject}`, uuidKey(resource.resourceId), session, values);
+    return comparisonToken(`permission-${resource.resourceType}-${target.kind}-${subject}`, uuidKey(resource.resourceId), session, {exists, ...blocks});
+}
+
+/** Keep policy responsibility field names independent of Group identity, name and membership fields. */
+export function permissionGroupResponsibilityField(responsibility: string): string {
+    return `policy:${responsibility}`;
 }
 
 /**
- * Build a whole-Group comparison over identity, name, logical member set and nested policy token.
- * Normalize/deduplicate/sort member UUIDs so storage order does not create a conflict. Bind the actual
- * resource and admitted session using the existing comparison owner. Callers must first qualify roster
- * disclosure; constructing or possessing this token does not itself grant inspection or maintenance.
+ * Build current Group comparison fields for metadata, membership, combined policy edits and deletion.
+ * Update callers compare submitted fields and responsibilities. Deletion compares the whole policy as well
+ * as the name and logical member set. The current actor's maintenance and roster checks remain independent.
  */
 export function permissionGroupComparison(resource: PermissionResourceReference, session: SessionLike, group: PermissionStoredGroup): string {
+    const blocks = permissionResponsibilityBlocks(resource, group.decisions);
+    const groupId = uuidKey(group.id);
+
+    // Reuse the same policy values for both each independent edit field and the complete deletion comparison.
+    const policyFields = Object.fromEntries(Object.entries(blocks).map(([responsibility, block]) =>
+        [permissionGroupResponsibilityField(responsibility), block]));
     return comparisonToken(`permission-group-${resource.resourceType}`, uuidKey(resource.resourceId), session, {
-        groupId: uuidKey(group.id), name: group.name, members: [...new Set(group.memberProfileIds.map(uuidKey))].sort(),
-        policy: permissionPolicyComparison(resource, session, {kind: 'group', groupId: group.id}, group.decisions, true),
+        groupId, name: group.name, members: [...new Set(group.memberProfileIds.map(uuidKey))].sort(),
+        policy: permissionPolicyToken(resource, session, {kind: 'group', groupId}, true, blocks), ...policyFields,
     });
 }
 

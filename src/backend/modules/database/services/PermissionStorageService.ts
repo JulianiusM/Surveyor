@@ -9,7 +9,7 @@
 import {PermissionCompiledStorageError} from '../errors';
 import {PermissionStorageScopeError} from '../errors';
 import type {DeferredDatabaseAction} from '../../../../types/server/UtilTypes';
-import type {PermissionLinkSavedMetadata} from '../../../../types/server/PermissionTypes';
+import type {PermissionLinkPageSelection, PermissionLinkSavedMetadata} from '../../../../types/server/PermissionTypes';
 import type {PermissionRowSelection, PermissionLinkReader, CanonicalPolicyDocument, CompiledPermissionFrame, ExistingPolicyRecord, PreparedPolicyRecord, StoredCompiledPermissionFrame, PermissionPair, PermissionResourceReference, PermissionBoundedGroupRow, PermissionCellParent, PermissionCleanupReference, PermissionEventReferenceRow, PermissionLinkInsert, PermissionLinkMetadataPatch, PermissionPolicyDataSourceRow, PermissionPolicyOwnerRow, PermissionResourceCursor, PermissionResourceVisitor, PermissionStoredLink, PermissionStoredPair} from '../../../../types/server/PermissionTypes';
 import {
     Equal, In, Raw, type EntityManager, type EntityTarget, type FindOptionsWhere, type ObjectLiteral,
@@ -38,7 +38,7 @@ import {RootIdentityScopeError} from '../errors';
 import {assertProfileReferenceScope} from './UserService';
 import {sqlTextEqual} from '../utils/textComparison';
 import {
-    assertPermissionCompiledByteExtent, decodePermissionWords, encodePermissionWords, permissionPolicySqlBytes,
+    assertPermissionCompiledByteExtent, decodePermissionWords, encodePermissionIdentifier, encodePermissionWords, permissionPolicySqlBytes,
     readStoredPermissionCanonical, storePermissionCanonical,
 } from '../utils/permissionPolicyEncoding';
 
@@ -422,11 +422,7 @@ export async function replacePermissionGroupMembers(manager: EntityManager, ref:
     const group = await requireGroup(manager, ref, groupId);
     if (profileIds.some(id => typeof id !== 'string' || !id.length)) throw new TypeError('Member identity is required');
     const repository = manager.getRepository(PermissionGroupMember);
-    const existing = await repository.find({where: {groupId: group.id}, lock: {mode: 'pessimistic_write'}});
-
-    // Native FK equality can return malformed CI aliases; they cannot count as this Group's members.
-    // Inspect only the already selected roster without discovering another identity namespace.
-    if (existing.some(row => !isUuidIdentity(row.groupId) || !sameUuid(row.groupId, group.id))) throw new PermissionStorageScopeError();
+    const existing = await readLockedGroupMembers(manager, group.id);
     const facts = assertProfileReferenceScope(manager, [...profileIds, ...existing.map(row => row.profileId)]);
     const storedIds = new Map(facts.map(fact => [uuidKey(fact.id), fact.id]));
     const desired = new Set(profileIds.map(uuidKey));
@@ -439,6 +435,16 @@ export async function replacePermissionGroupMembers(manager: EntityManager, ref:
     for (let offset = 0; offset < added.length; offset += batchSize) {
         await repository.insert(added.slice(offset, offset + batchSize).map(profileId => ({groupId: group.id, profileId: storedIds.get(profileId)!})));
     }
+}
+
+/** Read the current FK rows of the held Group so a roster change can check its admitted Profile scope. */
+async function readLockedGroupMembers(manager: EntityManager, groupId: string): Promise<PermissionGroupMember[]> {
+    const members = await manager.getRepository(PermissionGroupMember).find({where: {groupId},
+        select: {groupId: true, profileId: true}, lock: {mode: 'pessimistic_write'}});
+
+    // The physical FK comparison can match malformed aliases; refuse them before using any member reference.
+    if (members.some(row => !isUuidIdentity(row.groupId) || !sameUuid(row.groupId, groupId))) throw new PermissionStorageScopeError();
+    return members;
 }
 
 /** Decode one selected Group's physical record for both current write and held-snapshot readers. */
@@ -483,9 +489,14 @@ export async function readPermissionGroupPolicyForWrite(manager: EntityManager, 
     return permissionGroupPolicyRecord(group.id, stored, maxCompiledBytes);
 }
 
-/** Group FKs remove its decisions/members only, leaving independent personal settings untouched. */
+/** Remove the held Group and its admitted cascading member rows, preserving independent Personal settings. */
 export async function deletePermissionGroup(manager: EntityManager, ref: PermissionResourceReference, groupId: string): Promise<void> {
     const group = await requireGroup(manager, ref, groupId);
+
+    // Restored membership can match the edit token while containing a Profile absent during lock discovery.
+    // Check the held scope before cascading rows and leave any missing-reference failure to the caller's rollback.
+    const members = await readLockedGroupMembers(manager, group.id);
+    assertProfileReferenceScope(manager, members.map(member => member.profileId));
     await manager.getRepository(PermissionGroup).delete(group.id);
 }
 
@@ -606,12 +617,12 @@ export async function decrementPermissionLink(manager: EntityManager, ref: Permi
 }
 
 /** Share the exact nonsecret projection between snapshots and current source-owned transactions. */
-function permissionLinkReader(reference: PermissionResourceReference, current: boolean, claimToken?: string): PermissionLinkReader {
+function permissionLinkReader(reference: PermissionResourceReference, current: boolean, selection?: FindOptionsWhere<PermissionLink>): PermissionLinkReader {
     const ref = normalizePermissionResource(reference);
 
     /** Explicit columns prevent later ORM additions from broadening this operation's projection. */
     async function read(manager: EntityManager): Promise<PermissionStoredLink[]> {
-        const where = {...permissionResourceWhere(ref), ...(claimToken === undefined ? {} : {token: exactPermissionText(claimToken, 'claimToken')})};
+        const where = {...selection, ...permissionResourceWhere(ref)};
         const links = await manager.getRepository(PermissionLink).find({where,
             select: {id: true, issuerProfileId: true, remainingUses: true, expiresAt: true, revoked: true}, lock: current ? {mode: 'pessimistic_read'} : undefined});
         const linkIds = new Set<string>();
@@ -668,6 +679,69 @@ export async function readCurrentPermissionLinks(manager: EntityManager, referen
     return permissionLinkReader(ref, true)(manager);
 }
 
+/** Read one selected nonsecret offer under the same root scope as the caller's command. */
+export async function readCurrentPermissionLink(manager: EntityManager, reference: PermissionResourceReference,
+    linkId: string): Promise<PermissionStoredLink | null> {
+    const ref = await requirePermissionResource(manager, reference);
+    const [link] = await permissionLinkReader(ref, true, {id: permissionUuidIdentity(linkId)})(manager);
+    return link ?? null;
+}
+
+/** Translate a finite tuple selection into byte comparisons without interpreting any grant. */
+function linkPairPredicate(query: SelectQueryBuilder<PermissionLink>, name: string, pairs: readonly PermissionStoredPair[]): string {
+    if (!pairs.length) return '1 = 0';
+    const predicates = pairs.map(({capability, responsibility}, index) => {
+
+        // The columns use exact binary identifiers, independent of the database text collation.
+        const capabilityKey = `${name}Capability${index}`;
+        const responsibilityKey = `${name}Responsibility${index}`;
+        query.setParameter(capabilityKey, encodePermissionIdentifier(capability, 'capability'));
+        query.setParameter(responsibilityKey, encodePermissionIdentifier(responsibility, 'responsibility'));
+        return `(p.capability = :${capabilityKey} AND p.responsibility = :${responsibilityKey})`;
+    });
+    return `(${predicates.join(' OR ')})`;
+}
+
+/** Compose an owner-correlated existence condition from an ORM source and optional exact tuple expression. */
+function linkPairExists(query: SelectQueryBuilder<PermissionLink>, predicate?: string): string {
+    const pairs = query.subQuery().select('1').from(PermissionLinkPair, 'p').where('p.linkId = link.id');
+    if (predicate) pairs.andWhere(predicate);
+    return `EXISTS ${pairs.getQuery()}`;
+}
+
+/** Select visible offers and counts on the held root; only qualified page rows are hydrated. */
+export async function readCurrentPermissionLinkPage(manager: EntityManager, reference: PermissionResourceReference,
+    selection: PermissionLinkPageSelection) {
+    const ref = await requirePermissionResource(manager, reference);
+    const scoped = manager.getRepository(PermissionLink).createQueryBuilder('link').where(permissionResourceWhere(ref));
+    const applicable = linkPairPredicate(scoped, 'applicable', selection.applicable);
+    const permitted = linkPairPredicate(scoped, 'permitted', selection.permitted);
+    const retired = linkPairPredicate(scoped, 'retired', selection.retired);
+    const visible = `${linkPairExists(scoped, permitted)} AND NOT ${linkPairExists(scoped, `NOT ((${permitted}) OR (${retired}))`)}`;
+
+    // Malformed definitions remain source failures even when their rows would be hidden or outside the page.
+    const uuid = '^[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}$';
+    const invalid = `NOT ${linkPairExists(scoped)} OR ${linkPairExists(scoped, `NOT ((${applicable}) OR (${retired}))`)}`
+        + ' OR link.id NOT REGEXP :uuid OR link.issuerProfileId NOT REGEXP :uuid OR link.revoked NOT IN (0, 1)'
+        + ' OR (link.expiresAt IS NOT NULL AND (YEAR(link.expiresAt) = 0 OR DAY(link.expiresAt) = 0 OR LAST_DAY(link.expiresAt) IS NULL))';
+    const counts = await scoped.clone().select('COUNT(*)', 'total')
+        .addSelect(`COUNT(CASE WHEN ${visible} THEN 1 END)`, 'manageable')
+        .addSelect(`COUNT(CASE WHEN ${invalid} THEN 1 END)`, 'invalid').setParameter('uuid', uuid).getRawOne();
+    const total = Number(counts?.total);
+    const manageable = Number(counts?.manageable);
+    if (Number(counts?.invalid) !== 0 || !Number.isSafeInteger(total) || !Number.isSafeInteger(manageable)
+        || manageable < 0 || total < manageable) throw new PermissionStorageScopeError();
+
+    // The held root serializes definition edits. The bounded read preserves the exact database page order.
+    const selected = await scoped.andWhere(visible).select('link.id', 'id').orderBy('link.id', 'ASC')
+        .offset(selection.offset).limit(selection.limit).getRawMany<Pick<PermissionLink, 'id'>>();
+    const ids = selected.map(row => row.id);
+    const links = ids.length ? await permissionLinkReader(ref, true, {id: In(ids)})(manager) : [];
+    const byId = new Map(links.map(link => [uuidKey(link.id), link]));
+    if (ids.some(id => !byId.has(uuidKey(id)))) throw new PermissionStorageScopeError();
+    return {links: ids.map(id => byId.get(uuidKey(id))!), manageableCount: manageable, insufficientAccessCount: total - manageable};
+}
+
 /** Resolve a presented secret to its resource before taking any identity or root locks. */
 export async function discoverPermissionLinkResource(token: string): Promise<PermissionResourceReference | null> {
     const link = await AppDataSource.getRepository(PermissionLink).findOne({where: {token: exactPermissionText(token, 'claimToken')},
@@ -679,7 +753,7 @@ export async function discoverPermissionLinkResource(token: string): Promise<Per
 export async function readCurrentPermissionLinkOffer(manager: EntityManager, reference: PermissionResourceReference,
     token: string): Promise<PermissionStoredLink | null> {
     const ref = await requirePermissionResource(manager, reference);
-    const [offer] = await permissionLinkReader(ref, true, token)(manager);
+    const [offer] = await permissionLinkReader(ref, true, {token: exactPermissionText(token, 'claimToken')})(manager);
     return offer ?? null;
 }
 

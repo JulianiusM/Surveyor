@@ -231,6 +231,7 @@ async function readPolicyDrafts(runner: QueryRunner, roots: ReadonlyMap<string, 
     const seenIds = new Set<string>();
     const itemTargets = new Map<string, boolean>();
     const orphanedSources: PermissionConversionSource[] = [];
+    const eventLocationAndDateOmissionSources: PermissionConversionSource[] = [];
     for (const source of sources) {
         const item = legacyItemStorage(source.resourceType);
         if (!item && !isPermissionConversionHost(source.resourceType)) refuse('unrepresentable legacy item, Survey or unknown target');
@@ -274,14 +275,15 @@ async function readPolicyDrafts(runner: QueryRunner, roots: ReadonlyMap<string, 
             orphanedSources.push(source);
             continue;
         }
-        const {cells, unresolved} = mapPermissionConversionMask(root.type, source.mask);
+        const {cells, unresolved, eventLocationAndDatesOmitted} = mapPermissionConversionMask(root.type, source.mask);
         if (unresolved.length) conflicts.push({root, source, unresolved});
+        if (eventLocationAndDatesOmitted) eventLocationAndDateOmissionSources.push(source);
         const draft = policyDraft(drafts, root, source.profileId, audience);
         draft.sourceRows.push(source);
         addCells(draft, cells);
     }
     for (const root of roots.values()) addCells(policyDraft(drafts, root, null, 'profile'), existingPermissionProfileCells(root.type));
-    return {drafts, conflicts, orphanedSources};
+    return {drafts, conflicts, orphanedSources, eventLocationAndDateOmissionSources};
 }
 
 /** Accept only the classified Event differences already resolved by M2–M5. */
@@ -378,10 +380,10 @@ export async function prepareLegacyPermissionConversion(runner: QueryRunner): Pr
     }
     const roots = await readRoots(runner, profiles);
     const originals = await readPermissionConversionSources(runner);
-    const {drafts, conflicts, orphanedSources} = await readPolicyDrafts(runner, roots, profiles, originals);
+    const {drafts, conflicts, orphanedSources, eventLocationAndDateOmissionSources} = await readPolicyDrafts(runner, roots, profiles, originals);
     assertSupportedSourceMappings(conflicts);
     const acceptances = readAssociationAcceptances(roots, drafts);
-    return {originals, orphanedSources, acceptances, policies: preparePolicyRows(drafts)};
+    return {originals, orphanedSources, eventLocationAndDateOmissionSources, acceptances, policies: preparePolicyRows(drafts)};
 }
 
 /** Identify the exact owning table allowed to participate in O1. */

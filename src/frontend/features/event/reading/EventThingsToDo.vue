@@ -37,7 +37,7 @@ import CommandFeedback from '../../../components/feedback/CommandFeedback.vue';
 import LoadingSkeleton from '../../../components/feedback/LoadingSkeleton.vue';
 import StatusNotice from '../../../components/feedback/StatusNotice.vue';
 import AppAccordionButton from '../../../components/navigation/AppAccordionButton.vue';
-import PermissionChangeReview from '../../../components/permissions/PermissionChangeReview.vue';
+import PermissionAssociationReview from '../../../components/permissions/PermissionAssociationReview.vue';
 
 const props = withDefaults(defineProps<EventThingsToDoProps>(), {active: true});
 const context = useFrontend();
@@ -64,8 +64,9 @@ const deletingChild = ref<EventThingsToDoDeletingChildTypeId | null>(null);
 // running. This selection carries no draft, authority or copied pending state.
 const pendingMenu = shallowRef<EventThingsToDoPendingMenuTypeId | null>(null);
 const unlinkReview = shallowRef<EventThingsToDoUnlinkReview>();
+const unlinkRemedies = ref<InstanceType<typeof PermissionAssociationReview> | null>(null);
 const available = useActionState({eligible: mayUseThings,
-    blocked: () => command.action.disabled.value || !!destination.target.value});
+    blocked: () => command.action.disabled.value || !!destination.target.value || !!unlinkRemedies.value?.busy});
 const refreshAction = useActionState({eligible: () => section.readAction.isAvailable(),
     blocked: () => command.recoveryAction.disabled.value || !!destination.target.value,
     pending: () => section.query.isFetching.value || command.recovering.value});
@@ -243,6 +244,14 @@ async function reviewUnlink(card: Card): Promise<void> {
     if (result && target.eventId === props.eventId && context.isCurrent(result.scope, true)) unlinkReview.value = result;
 }
 
+/** Refresh only the previously reviewed, still visible unlink after a separate remedy settles. */
+async function refreshUnlinkReview(): Promise<void> {
+    const reviewed = currentUnlink.value;
+    if (!reviewed) return;
+    const card = items.value.find(item => item.type === reviewed.target.resourceType && item.id === reviewed.target.resourceId);
+    if (card) await reviewUnlink(card);
+}
+
 /** Complete the exact reviewed unlink once. Refresh the same section after confirmation. */
 async function confirmUnlink(): Promise<void> {
     const result = currentUnlink.value;
@@ -392,12 +401,12 @@ async function refresh(): Promise<void> {
         >
             {{ section.failure.value ?? messages.t('state.stale') }}
         </StatusNotice>
-        <template v-if="currentUnlink">
-            <PermissionChangeReview :report="currentUnlink.report" :presentation="unlinkPresentation"
-                :effective-labels="unlinkEffective" :responsibility-labels="unlinkResponsibilities" />
+        <PermissionAssociationReview v-if="currentUnlink || unlinkRemedies?.busy" ref="unlinkRemedies" :report="currentUnlink?.report"
+            :presentation="unlinkPresentation" :effective-labels="unlinkEffective" :responsibility-labels="unlinkResponsibilities"
+            :blocked="available.disabled.value" :refresh="refreshUnlinkReview">
             <ActionButton :disabled="available.disabled.value" @click="confirmUnlink">{{ messages.t('event.organizer.unlinkChild') }}</ActionButton>
             <ActionButton :disabled="available.disabled.value" @click="unlinkReview = undefined">{{ messages.t('common.cancel') }}</ActionButton>
-        </template>
+        </PermissionAssociationReview>
 
         <template v-if="section.data.value">
 

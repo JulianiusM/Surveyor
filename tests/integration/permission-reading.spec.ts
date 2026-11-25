@@ -14,7 +14,7 @@ import {afterAll, afterEach, beforeAll, beforeEach, describe, expect, it} from '
 import type {EntityManager} from 'typeorm';
 import type {PermissionCell, PermissionHeaderTarget, PermissionStoredDecision, PermissionResourceReference, PermissionReadContext, SessionLike} from '../../src/types/server/PermissionTypes';
 
-import type {TestIdentifierRow, TestTitledIdentifierRow} from '../../src/types/tests/TestTypes';
+import type {TestIdentifierRow, TestTitledIdentifierRow, TestValueFactory} from '../../src/types/tests/TestTypes';
 import {AppDataSource} from '../../src/backend/modules/database/dataSource';
 import {Guest} from '../../src/backend/modules/database/entities/user/Guest';
 import {Profile} from '../../src/backend/modules/database/entities/user/Profile';
@@ -31,7 +31,7 @@ import {getRootRepository} from '../../src/backend/modules/database/services/Ent
 import {getPackingSnapshotRoot} from '../../src/backend/modules/database/services/PackingService';
 import {withLockedPermissionWrite} from '../../src/backend/modules/database/services/EntityAdminService';
 import {writePermissionDecisions} from '../../src/backend/modules/permissions/management/policies';
-import {checkPermissions} from '../../src/backend/modules/permissions/evaluation/evaluator';
+import {closePermissionPolicyCache} from '../../src/backend/modules/permissions/evaluation/evaluator';
 import {
     permissionReadAllows, readPermissionHeaderPath, withPermissionEventAttachmentRead, withPermissionResourceRead,
 } from '../../src/backend/modules/permissions/reading/reading';
@@ -41,6 +41,7 @@ import {readPermissionSurveyContent, readPermissionSurveyView} from '../../src/b
 import {contractValidator} from '../../src/backend/modules/api/contracts';
 import {captureApiSessionAdmission} from '../../src/backend/modules/api/session';
 import {persistSession} from '../../src/backend/modules/lib/identity/session';
+import settings from '../../src/backend/modules/settings';
 import {persistIntegrationPermissionSession, persistIntegrationProfile} from '../keywords/coreDomainKeywords';
 import {
     closeIntegrationDatabase, drainIntegrationDatabaseFixtures, initializeIntegrationDatabase,
@@ -49,6 +50,21 @@ import {
 
 const reading: PermissionStoredDecision = {capability: 'resource.read', responsibility: 'use', value: 'allow'};
 const description: PermissionStoredDecision = {capability: 'description.read', responsibility: 'use', value: 'allow'};
+
+/** Start an isolated ordinary cache that can retain entries across this fixture's real writes. */
+async function withOrdinaryCache<Result>(operation: TestValueFactory<Promise<Result>>): Promise<Result> {
+    const ttl = settings.value.permissionPolicyCacheTtlMs;
+
+    // Cache settings are captured on first use. Keep the witness independent of the host's short configured expiry.
+    closePermissionPolicyCache();
+    settings.value.permissionPolicyCacheTtlMs = 10_000;
+    try {
+        return await operation();
+    } finally {
+        closePermissionPolicyCache();
+        settings.value.permissionPolicyCacheTtlMs = ttl;
+    }
+}
 
 /**
  * Build an account actor from only the supplied Profile UUID and its real User owner ID.
@@ -478,12 +494,23 @@ describe('normalized ordinary resource reading foundation', () => {
             })).rejects.toMatchObject({status: 404});
         expect(calls).toBe(0);
 
-        // Prime the ordinary permission cache with real Allow before persisting Deny; protected content must use the fresh source.
-        await write(resource, {kind: 'personal', profileId: viewer.id}, [reading]);
-        expect(await checkPermissions({resource, recipient: {accountKind: 'fullAccount', profileId: viewer.id},
-            context: 'ordinary', pairs: [reading]})).toEqual({status: 'complete', allowed: true});
-        await write(resource, {kind: 'personal', profileId: viewer.id}, [{...reading, value: 'deny'}]);
-        await expect(withPermissionResourceRead({resource, session: actor(viewer)}, sourceTitle)).rejects.toMatchObject({status: 403});
+        // The same shared page entry used by the routers retains only its render envelope across a policy write.
+        await withOrdinaryCache(async function readAcrossRevocation() {
+            const target = {kind: 'personal', profileId: viewer.id} as const;
+            const session = actor(viewer);
+            await write(resource, target, [reading]);
+            expect(await readPermissionPageEntry(resource, session)).toEqual({entry: {kind: 'render'}, guest: null});
+            await write(resource, target, [{...reading, value: 'deny'}]);
+            expect(await readPermissionPageEntry(resource, session)).toEqual({entry: {kind: 'render'}, guest: null});
+            await expect(withPermissionResourceRead({resource, session}, sourceTitle)).rejects.toMatchObject({status: 403});
+
+            // A cached negative never supplies the conclusive denial: a current Allow must still render.
+            closePermissionPolicyCache();
+            expect(await readPermissionPageEntry(resource, session)).toEqual({entry: {
+                kind: 'denied', status: 403, messageKey: 'api:errors.FORBIDDEN'}, guest: null});
+            await write(resource, target, [reading]);
+            expect(await readPermissionPageEntry(resource, session)).toEqual({entry: {kind: 'render'}, guest: null});
+        });
 
         // Persist valid audience evidence, corrupt its compiled vectors for the unavailable branch, and restore the exact data in finally.
         const repository = AppDataSource.getRepository(PermissionAudiencePolicy);
@@ -505,5 +532,28 @@ describe('normalized ordinary resource reading foundation', () => {
         } finally {
             await repository.update(policy.id, {policyData: data});
         }
+    }));
+
+    /** Challenge a cached positive entry with current Session and root admission. */
+    it('refuses a cached page grant for an obsolete Session or a removed root', withIntegrationDatabaseFixture(async function cachedEntryAdmission() {
+        await withOrdinaryCache(async function readAcrossSourceChanges() {
+            const owner = await persistIntegrationProfile();
+            const resource = await root(owner.id);
+            const request = await persistIntegrationPermissionSession(owner);
+            const admission = captureApiSessionAdmission(request);
+            const session = actor(owner);
+            expect(await readPermissionPageEntry(resource, session, admission)).toEqual({entry: {kind: 'render'}, guest: null});
+
+            // The same Profile still owns this resource. Its earlier stored Session generation cannot use the warm Allow.
+            request.session.frontendContext = 'obsolete-cached-page-generation';
+            await persistSession(request.session);
+            await expect(readPermissionPageEntry(resource, session, admission))
+                .rejects.toMatchObject({code: 'SESSION_CONTEXT_CHANGED'});
+
+            // Current admitted entry after actual deletion must identify absence even while the Allow remains cached.
+            await getRootRepository(AppDataSource.manager, resource.resourceType).delete(resource.resourceId);
+            expect(await readPermissionPageEntry(resource, session, captureApiSessionAdmission(request))).toEqual({entry: {
+                kind: 'denied', status: 404, messageKey: 'packing.notFound'}, guest: null});
+        });
     }));
 });

@@ -337,8 +337,12 @@ targets from C II §5 and [the conversion inventory](CONVERSION_BASELINE.md). In
 - Actual Event participant sources supply local roster plus separate attendance/contacts/dietary Read at that
   same source. Existing description/shared-text Read initialization is separately targeted Profile Allow, never Read.
 - Map Event metadata, capacity and requirements to Configure Event Use only when all three legacy bits coexist on
-  the same original row. M2 leaves Configure unset for partial combinations. Map registration management to Coordination Use
-  and personal registration to Self Use at the original source. These mappings grant no delegation or Overbooking.
+  the same original row. M2 leaves Configure unset for partial combinations. Under the later
+  [R4 approval](AUTHORIZATION.md#operative-amendment-reconciliation-decisions-r1r4--2026-11-24), an
+  incomplete Edit Meta source supplies no separate location or paired-date edit. Record the original affected
+  row in the private conversion plan. Other sources can still independently supply Configure. Map registration
+  management to Coordination Use and personal registration to Self Use at the original source. These mappings
+  grant no delegation or Overbooking.
   Preserve separately mapped header/archive and connection behavior. Old Admin creates no organizer grant under M3.
   M4/M5 use the existing Read and Configure gate for organizer Finance views and commands.
 - Actual ITEM_EDIT/description/meta/add/delete sources split into the exact host title/description/capacity/order/
@@ -347,7 +351,8 @@ targets from C II §5 and [the conversion inventory](CONVERSION_BASELINE.md). In
   Duplicate and actual exports retain exact source distinctions.
 - Actual permission-management sources supply only independently mapped finite Share/Appoint/Pass, without
   Use/Read or future/unmapped wildcard. Own-item/own-coordination initializers use live Profile/ownership facts.
-- Apply GC01/GC02/CN02 only at their attributed scope. Every qualifying actual Event association receives CN01's
+- Apply GC02/CN02 only at their attributed scope. R4 supersedes GC01 at the incomplete Edit Meta source boundary.
+  Every qualifying actual Event association receives CN01's
   mandatory connection floor. M6 initializes optional pairs only where the finite map preserves current and future
   authority without expansion, independently from new D1 starters. Preserve matched existing optional sets.
   Do not manufacture grants from absent rows or rejected owner/entry shortcuts.
@@ -378,10 +383,12 @@ must refuse; keep complete state and use forward repair or a proven lossless rev
 operational protection, never permission to restore over newer writes or discard policy evidence. Do not rewrite
 old applied migrations or retire source data as incidental cleanup.
 
-Acceptance uses real migration upgrade/refusal/reconciliation tests on the guarded disposable MariaDB schema:
-each consumed bit/source, merged audiences, dynamic ownership/member changes, unknown/stale/item states, partial
-failure and later target writes. Verify intended differences explicitly. The permanent operator-rehearsal deferral
-is separate from MC3's stop on the future startup work until the maintainer expressly reopens it.
+The [R5 clarification](AUTHORIZATION.md#operative-clarification-r5-migration-target-and-verification--2026-11-24)
+requires an idempotent upgrade of the configured installed database and automatic proof on prepared disposable
+test databases. Reuse the existing MariaDB and MySQL migration tests. Check every consumed source, changed
+authority, unknown or stale state, partial failure and later target write. Prove the authorized upgrade transition
+and restart through the TypeORM executor. The operator-rehearsal deferral and MC3 startup deferral retain their
+separate scope.
 
 ## P11 — integrated verification, legacy retirement and guidance
 

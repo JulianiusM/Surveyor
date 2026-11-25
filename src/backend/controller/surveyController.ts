@@ -38,7 +38,7 @@ import type {
 } from '../../types/shared/ApiSchemas';
 import {hasAccountProfile} from './userController';
 import {QueryFailedError, type EntityManager} from 'typeorm';
-import { getEntityPropertyPresentation, normalizeBasicProperties, requireEntityPropertyUpdate } from './entity/properties';
+import {entityDuplicateAvailability, normalizeBasicProperties, requireEntityPropertyUpdate} from './entity/properties';
 import {assertEntityPropertyContext} from '../modules/event/linkage';
 import {
     archiveEntity, classifyArchiveCommandError, getArchivePresentations, restoreEntity,
@@ -59,7 +59,7 @@ import {archiveKey} from '../modules/archive/policy';
 import {projectEntityHeader} from '../modules/lib/presentation/entityCards';
 import {presentSurveyView} from '../modules/survey/presentation';
 import type {SurveyViewContext} from '../../types/shared/SurveyTypes';
-import {isOwner} from '../modules/permissions/legacy/evaluation';
+import {sameUuid} from '../../common/lib/uuid';
 import type {SessionLike} from '../../types/server/PermissionTypes';
 import type {BasicEntityPropertyPatch} from '../../types/server/EntityTypes';
 
@@ -213,8 +213,8 @@ export async function deleteEntity(survey: Survey, session: SessionLike) {
             await surveyService.deleteSurvey(current.id, manager);
             return stored.headerImg ?? undefined;
         }, undefined, async function admitCurrentSurvey(manager, current) {
-            requireApiProfileId(session);
-            if (!isOwner(session, current.ownerId)) throw new ApiProblem('FORBIDDEN');
+            const profileId = requireApiProfileId(session);
+            if (!sameUuid(profileId, current.ownerId)) throw new ApiProblem('FORBIDDEN');
         });
 }
 
@@ -274,8 +274,8 @@ async function saveSurveyProperties(id: string, patch: BasicEntityPropertyPatch,
  * The optional manager signature creates no additional query or lock, so callers retain responsibility for current row evidence.
  */
 async function requireSurveyOwner(survey: Pick<Survey, 'ownerId'>, session: SessionLike, manager?: EntityManager): Promise<void> {
-    requireApiProfileId(session);
-    if (!isOwner(session, survey.ownerId)) throw new ApiProblem('FORBIDDEN');
+    const profileId = requireApiProfileId(session);
+    if (!sameUuid(profileId, survey.ownerId)) throw new ApiProblem('FORBIDDEN');
 }
 
 /**
@@ -308,7 +308,7 @@ export async function readSurvey(id: string, session: SessionLike) {
     const context = {
         responses: results, ownAnswers: results.find(response => response.profileId === profileId)?.answers ?? {},
         profileName: session.profile!.name ?? '',
-        capabilities: {manageSettings: isOwner(session, survey.ownerId), addCombination: true, submitBallot: true},
+        capabilities: {manageSettings: sameUuid(profileId, survey.ownerId), addCombination: true, submitBallot: true},
     } satisfies Required<SurveyViewContext>;
 
     // Existing voting and named-result owners provide their exact current context. The same shared view
@@ -402,7 +402,7 @@ export async function patchSurveyMetadata(id: string, body: SurveyMetadataPatchC
 export async function readSurveySettings(id: string, session: SessionLike): Promise<SurveySettingsContract> {
     const survey = await requireSurvey(id);
     await requireSurveyOwner(survey, session);
-    const properties = await getEntityPropertyPresentation('survey', survey, session);
+    const duplicate = entityDuplicateAvailability(true, session);
     const reference = {type: 'survey' as const, id};
     const archive = (await getArchivePresentations([reference], session)).get(archiveKey(reference))!;
 
@@ -411,9 +411,8 @@ export async function readSurveySettings(id: string, session: SessionLike): Prom
     return {id, title: survey.title, ...projectEntityHeader('survey', survey),
         settingsToken: comparisonToken('survey-settings', id, session, {header: survey.headerImg ?? null}),
         editableFields: ['title', 'description'], currentEvent: null, access: null,
-        capabilities: {editHeader: properties.canEditHeader, linkEvent: false, managePermissions: false,
-            duplicate: properties.canDuplicate, duplicateRequiresAccount: properties.duplicateRequiresAccount,
-            remove: true, manageArchive: archive.canManage,
+        capabilities: {editHeader: true, linkEvent: false, managePermissions: false,
+            ...duplicate, remove: true, manageArchive: archive.canManage,
             archive: archive.canArchive, restore: archive.canRestore},
         archive: {direct: archive.directArchived, inherited: false, archivedAt: survey.archivedAt?.toISOString() ?? null,
             autoArchivePaused: false, eventUrl: null}};

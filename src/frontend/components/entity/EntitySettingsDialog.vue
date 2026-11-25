@@ -42,7 +42,7 @@ import EntityHeaderEditor from './EntityHeaderEditor.vue';
 import EntityEventEditor from './EntityEventEditor.vue';
 import EntityLifecycleActions from './EntityLifecycleActions.vue';
 import PermissionAccessEditor from './PermissionAccessEditor.vue';
-import PermissionChangeReview from '../permissions/PermissionChangeReview.vue';
+import PermissionAssociationReview from '../permissions/PermissionAssociationReview.vue';
 import {usePreparedAccessSettings} from './usePreparedAccessSettings';
 import {usePreparedAccessApi} from './preparedAccessApi';
 
@@ -54,6 +54,7 @@ const context = useFrontend();
 const api = props.operations;
 const associationApi = usePreparedAccessApi(context);
 const associationReview = ref<EntitySettingsAssociationReview>();
+const associationRemedies = ref<InstanceType<typeof PermissionAssociationReview> | null>(null);
 const associationResource = computed(() => props.associationResourceType ? {
     resourceType: props.associationResourceType, resourceId: props.resourceId,
 } : undefined);
@@ -408,7 +409,8 @@ const busy = computed(() => refreshingSettings.value || command.pending.value ||
 const controlsPending = computed(() => !!busy.value || !!destination.target.value);
 const awaitingAuthority = computed(() => awaitingSettingsAuthority() || !!fields.value?.awaitingAuthority);
 const blocked = computed(
-    () => busy.value || command.uncertain.value || fields.value?.unknown || awaitingAuthority.value || !!destination.target.value,
+    () => busy.value || command.uncertain.value || fields.value?.unknown || awaitingAuthority.value || !!destination.target.value
+        || !!associationRemedies.value?.busy,
 );
 const refreshAction = useActionState({eligible: mayRefreshSettings, pending: () => refreshingSettings.value,
     blocked: () => !!busy.value});
@@ -850,14 +852,14 @@ async function deleteResource(scope: FrontendRequestScope): Promise<string> {
                     :submit-label="messages.t('permissions.changeReview.heading')" :active="panel === 'event'"
                     :conflict="eventConflict" :disabled="!!blocked" :pending="pendingAction === 'event' && command.pending.value"
                     @review="reviewEvent" @save="saveEvent" />
-                <template v-if="associationReview">
-                    <PermissionChangeReview :report="associationReview.report" :presentation="associationPresentation"
-                        :effective-labels="{allow: messages.t('permissions.changeReview.allowed'), unavailable: messages.t('permissions.changeReview.unavailable')}"
-                        :responsibility-labels="{use: messages.t('permissions.changeReview.use'), share: messages.t('permissions.changeReview.share'),
-                            appoint: messages.t('permissions.changeReview.appoint'), pass: messages.t('permissions.changeReview.pass')}" />
-                    <ActionButton variant="outline-light" @click="associationReview = undefined">{{ messages.t('common.cancel') }}</ActionButton>
+                <PermissionAssociationReview v-if="associationReview || associationRemedies?.busy" ref="associationRemedies" :report="associationReview?.report"
+                    :presentation="associationPresentation" :blocked="!!blocked" :refresh="requestAssociationReview"
+                    :effective-labels="{allow: messages.t('permissions.changeReview.allowed'), unavailable: messages.t('permissions.changeReview.unavailable')}"
+                    :responsibility-labels="{use: messages.t('permissions.changeReview.use'), share: messages.t('permissions.changeReview.share'),
+                        appoint: messages.t('permissions.changeReview.appoint'), pass: messages.t('permissions.changeReview.pass')}">
+                    <ActionButton variant="outline-light" :disabled="!!blocked" @click="associationReview = undefined">{{ messages.t('common.cancel') }}</ActionButton>
                     <ActionButton :disabled="!!blocked" @click="confirmAssociation">{{ messages.t('packing.saveEvent') }}</ActionButton>
-                </template>
+                </PermissionAssociationReview>
             </section>
             <div
                 v-show="panel === 'actions'"

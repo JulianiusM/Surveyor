@@ -131,6 +131,13 @@ schemas:
     properties:
       token: {$ref: '#/schemas/PermissionLinkToken'}
       reviewToken: {$ref: './common.yaml#/schemas/FieldComparisonToken'}
+  PermissionLinkGuestRegistrationInput:
+    type: object
+    additionalProperties: false
+    required: [token, identity]
+    properties:
+      token: {$ref: '#/schemas/PermissionLinkToken'}
+      identity: {$ref: './auth.yaml#/schemas/GuestRegistrationInput'}
 paths:
   management:
     parameters: &resourceParameters
@@ -246,4 +253,22 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/schemas/NormalizedPermissionLinkClaimResult'}
+        default: {$ref: './common.yaml#/responses/Problem'}
+  guestRegistration:
+    post:
+      operationId: createPermissionLinkClaimGuest
+      summary: Create the visitor's Guest Profile without applying the permission offer
+      x-surveyor-command: {retryPolicy: reconcile-only, precondition: none}
+      parameters: *commandParameters
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/schemas/PermissionLinkGuestRegistrationInput'}
+      responses:
+        '200':
+          description: Committed Guest identity. The offer has not been applied or consumed.
+          content:
+            application/json:
+              schema: {$ref: './auth.yaml#/schemas/IdentityResult'}
         default: {$ref: './common.yaml#/responses/Problem'}

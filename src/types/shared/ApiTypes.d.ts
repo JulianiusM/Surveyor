@@ -30,7 +30,8 @@ export interface ContextEvidence {
 
 export type IdentityReplyOperation = Extract<ApiOperationId, 'loginIdentity' | 'loginGuestIdentity' | 'switchIdentityProfile' | 'logoutIdentity'>;
 
-export type GuestIdentityReplyOperation = Extract<ApiOperationId, 'registerPackingGuest' | 'registerEventGuest' | 'registerDriversGuest' | 'registerSurveyGuest' | 'registerActivityGuest'>;
+export type GuestIdentityReplyOperation = Extract<ApiOperationId, 'registerPackingGuest' | 'registerEventGuest' | 'registerDriversGuest'
+    | 'registerSurveyGuest' | 'registerActivityGuest' | 'createPermissionLinkClaimGuest'>;
 
 /** Transport comparisons never create or select the server-owned session identity. */
 export type FrontendSessionMetadata = Pick<SessionViewContract, 'context' | 'csrfToken'>;

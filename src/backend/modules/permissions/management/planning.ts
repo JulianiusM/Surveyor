@@ -20,7 +20,7 @@ import {compilePermissionPolicy} from '../evaluation/compilation';
 import {samePermissionPair, samePermissionPolicyTarget} from '../evaluation/resolution';
 import {mergePermissionPolicy, readCurrentPermissionDecisions} from './policies';
 import {
-    permissionGroupComparison, permissionPolicyComparison, positiveMaintenanceBasis,
+    permissionGroupComparison, permissionGroupResponsibilityField, permissionPolicyComparison, positiveMaintenanceBasis,
     qualifiesPermissionInspection, qualifiesPermissionMaintenance, requirePermissionCellAuthority,
 } from './administration';
 
@@ -102,14 +102,17 @@ function planGroup(context: PermissionAdministrationContext, mutation: Permissio
     }
     const group = access.groups.find(candidate => sameUuid(candidate.id, mutation.groupId));
     if (!group) throw new APIError('Group not found', {}, 404);
-    const whole = mutation.operation === 'delete' || mutation.name !== undefined || mutation.members !== undefined;
-    const final = whole ? mergePermissionPolicy(resource.resourceType, {version: 1, cells: group.decisions}, mutation.changes ?? []) : null;
-    if (whole) {
+    const maintenance = mutation.operation === 'delete' || mutation.name !== undefined || mutation.members !== undefined;
+    const final = maintenance ? mergePermissionPolicy(resource.resourceType, {version: 1, cells: group.decisions}, mutation.changes ?? []) : null;
+    if (maintenance) {
         const carried = [...readCurrentPermissionDecisions(resource.resourceType, group.decisions),
             ...readCurrentPermissionDecisions(resource.resourceType, final!.cells)];
         if (!qualifiesPermissionMaintenance(authority, carried)) throw new APIError('Group maintenance not allowed', {}, 403);
+
+        // Deletion acts on the whole Group. An update compares only submitted metadata and complete touched policy blocks.
         const fields = mutation.operation === 'delete' ? ['groupId', 'name', 'members', 'policy']
-            : ['groupId', ...(mutation.name !== undefined ? ['name'] : []), ...(mutation.members !== undefined ? ['members'] : [])];
+            : ['groupId', ...(mutation.name !== undefined ? ['name'] : []), ...(mutation.members !== undefined ? ['members'] : []),
+                ...new Set(mutation.changes?.map(cell => permissionGroupResponsibilityField(cell.responsibility)))];
         requireFieldComparison(mutation.editToken, permissionGroupComparison(resource, session, group), fields);
     }
     if (mutation.operation === 'delete') {
@@ -118,8 +121,9 @@ function planGroup(context: PermissionAdministrationContext, mutation: Permissio
     }
     let policy: PermissionPreparedPolicyEffect | null = null;
     if (mutation.changes?.length) {
-        if (whole) {
-            requireFieldComparison(mutation.editToken, permissionGroupComparison(resource, session, group), ['policy']);
+        if (maintenance) {
+
+            // Qualification used the current and proposed complete policies; compile only actual sparse changes.
             const changed = changedCells(group.decisions, mutation.changes);
             requirePermissionCellAuthority(authority, changed);
             if (changed.length) policy = {operation: 'store', target: {kind: 'group', groupId: group.id},

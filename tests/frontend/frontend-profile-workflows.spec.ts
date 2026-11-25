@@ -39,6 +39,8 @@ beforeAll(() => prepareFrontendInputContracts([
     'requestProfileMigrationToken',
     'previewIdentityProfileMigration',
     'executeIdentityProfileMigration',
+    'reviewIdentityProfileDeactivation',
+    'reviewIdentityAccountDeletion',
 ]));
 
 const profileId = '11111111-1111-4111-8111-111111111111';
@@ -180,13 +182,13 @@ const workflowPresentation = {
             "Deactivate your profile?"
         ],
         "lead": [
-            "Enter your profile name to confirm deleting your account. This action is permanent and cannot be undone!"
+            "Enter your profile name to confirm deactivating this profile. If this is the account's last profile, the account can also be permanently deleted. This action is permanent and cannot be undone!"
         ],
         "labels": [
             "Profile name *"
         ],
         "buttons": [
-            "Permanently deactivate profile"
+            "Review access changes"
         ]
     },
     "delete-account": {
@@ -200,7 +202,7 @@ const workflowPresentation = {
             "Username *"
         ],
         "buttons": [
-            "Permanently delete account"
+            "Review access changes"
         ]
     }
 };
@@ -794,15 +796,20 @@ describe('SPA profile workflows', () => {
     });
 
     it.each([
-        {kind: 'deactivate', path: 'profile/delete', field: 'name', method: 'POST', endpoint: '/profiles/current/deactivate'},
-        {kind: 'delete-account', path: 'account/delete', field: 'username', method: 'DELETE', endpoint: '/account'},
+        {kind: 'deactivate', path: 'profile/delete', field: 'name', method: 'POST', endpoint: '/profiles/current/deactivate',
+            review: '/profiles/current/deactivation-review'},
+        {kind: 'delete-account', path: 'account/delete', field: 'username', method: 'DELETE', endpoint: '/account',
+            review: '/account/deletion-review'},
     ] as const)('submits one captured $kind command while pending work fences navigation', async function submitsWorkflowOnce(candidate) {
         let finishBootstrap!: TestValueConsumer<Response>;
         const bootstrap = new Promise<Response>(resolve => { finishBootstrap = resolve; });
         let finish!: TestValueConsumer<Response>;
         const held = new Promise<Response>(resolve => { finish = resolve; });
         const {host, context, router, request} = await mounted(undefined, '/', function holdWorkflow(input) {
-            return new URL((input as Request).url).pathname === '/api/v1/session' ? bootstrap : held;
+            const pathname = new URL((input as Request).url).pathname;
+            if (pathname === '/api/v1/session') return bootstrap;
+            if (pathname === '/api/v1' + candidate.review) return Promise.resolve(json(report));
+            return held;
         });
         await router.push('/users/' + candidate.path);
         await flushPromises();
@@ -845,6 +852,15 @@ describe('SPA profile workflows', () => {
         vi.stubGlobal('confirm', confirm);
         expect(submit(form).defaultPrevented).toBe(true);
         await flushPromises();
+        expect(request).toHaveBeenCalledOnce();
+        const reviewed = request.mock.calls[0][0] as Request;
+        expect(new URL(reviewed.url).pathname).toBe('/api/v1' + candidate.review);
+        expect(await reviewed.clone().json()).toEqual({[candidate.field]: input.value});
+        expect(host.querySelector('[data-permission-consequence-review]')).not.toBeNull();
+        expect(confirm).not.toHaveBeenCalled();
+        request.mockClear();
+        expect(submit(form).defaultPrevented).toBe(true);
+        await flushPromises();
 
         // The real feature accepts its own submitted input without discard consent.
         // Its captured command still protects every competing page departure.
@@ -852,7 +868,8 @@ describe('SPA profile workflows', () => {
         const received = request.mock.calls[0][0] as Request;
         expect(received.method).toBe(candidate.method);
         expect(new URL(received.url).pathname).toBe('/api/v1' + candidate.endpoint);
-        expect(await received.clone().json()).toEqual({[candidate.field]: input.value});
+        expect(await received.clone().json()).toEqual({[candidate.field]: input.value,
+            acknowledgement: {reviewToken: report.reviewToken, prospectiveGroupIds: report.prospectiveGroupIds}});
         expect(received.headers.get('X-Surveyor-Context')).toBe(session.context);
         expect(received.headers.get('X-CSRF-Token')).toBe(session.csrfToken);
         expect(received.headers.get('X-Surveyor-Locale')).toBe('en');
@@ -873,6 +890,7 @@ describe('SPA profile workflows', () => {
         finish(rejection(400));
         await flushPromises();
         expect(input.value).toBe('  native confirmation text  ');
+        expect(host.querySelector('[data-permission-consequence-review]')).toBeNull();
         expect(form.querySelector<HTMLButtonElement>('button[type="submit"]')!.disabled).toBe(false);
         const key = candidate.kind === 'deactivate' ? 'profile.invalidDeactivation' : 'profile.invalidAccountDeletion';
         expect(host.textContent).toContain(context.messages.value.t(key));
@@ -893,6 +911,69 @@ describe('SPA profile workflows', () => {
             expect(input.value).toBe('  native confirmation text  ');
         }
         expectPrivateCache(context);
+    });
+
+    it('requires deliberate rereview after a stale account deletion confirmation while retaining its exact username', async function rereviewsStaleDeletion() {
+        const refreshedReport = {...report, reviewToken: '"edit-current-removal-comparison"'};
+        const reviews: Request[] = [];
+        const confirmations: Request[] = [];
+        const {host} = await mounted({kind: 'delete-account', value: ''}, '/users/account/delete', async function deliverRemoval(input) {
+            const received = input as Request;
+            const path = new URL(received.url).pathname;
+
+            // Record the removal workflow separately from shared Session and entry reads.
+            if (path === '/api/v1/account/deletion-review' && received.method === 'POST') {
+                reviews.push(received);
+                return json(reviews.length === 1 ? report : refreshedReport);
+            }
+            if (path === '/api/v1/account' && received.method === 'DELETE') {
+                confirmations.push(received);
+                return rejection(confirmations.length === 1 ? 412 : 400);
+            }
+            if (path === '/api/v1/session') return json(session);
+            return rejectUnexpectedRequest();
+        });
+        const form = host.querySelector<HTMLFormElement>('#forgotForm')!;
+        const field = form.querySelector<HTMLInputElement>('#username')!;
+        const username = 'Exact entered username';
+        field.value = username;
+        field.dispatchEvent(new Event('input', {bubbles: true}));
+        await nextTick();
+
+        // The initial review is followed by its separately confirmed command, which the held response rejects.
+        submit(form);
+        await flushPromises();
+        expect(host.querySelector('[data-permission-consequence-review]')).not.toBeNull();
+        expect(reviews).toHaveLength(1);
+        expect(confirmations).toHaveLength(0);
+        expect(await reviews[0]!.clone().json()).toEqual({username});
+        submit(form);
+        await flushPromises();
+        expect(reviews).toHaveLength(1);
+        expect(confirmations).toHaveLength(1);
+        expect(await confirmations[0]!.clone().json()).toEqual({username,
+            acknowledgement: {reviewToken: report.reviewToken, prospectiveGroupIds: []}});
+        expect(host.querySelector('[data-permission-consequence-review]')).toBeNull();
+        expect(form.querySelector('#username')).toBe(field);
+        expect(field.value).toBe(username);
+        expect(text(form.querySelector('button[type="submit"]')!)).toBe('Review access changes');
+
+        // The user explicitly reviews the retained username again. This read still cannot repeat the destructive command.
+        submit(form);
+        await flushPromises();
+        expect(host.querySelector('[data-permission-consequence-review]')).not.toBeNull();
+        expect(reviews).toHaveLength(2);
+        expect(confirmations).toHaveLength(1);
+        expect(await reviews[1]!.clone().json()).toEqual({username});
+        expect(field.value).toBe(username);
+
+        // A new explicit confirmation binds the refreshed review while preserving the exact draft.
+        submit(form);
+        await flushPromises();
+        expect(reviews).toHaveLength(2);
+        expect(confirmations).toHaveLength(2);
+        expect(await confirmations[1]!.clone().json()).toEqual({username,
+            acknowledgement: {reviewToken: refreshedReport.reviewToken, prospectiveGroupIds: []}});
     });
 
     it.each([{path: 'profile/migrate/show', field: 'token'}])('admits the warm $path form through a read without a Refresh dead end or command', async function admitsWarmWorkflow(candidate) {

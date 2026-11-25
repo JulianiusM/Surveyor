@@ -4,12 +4,16 @@
  */
 import {Router, type Request} from 'express';
 import type {PermissionLinkManagementView, PermissionResourceReference} from '../../../../types/server/PermissionTypes';
+import type {PermissionLinkGuestRegistrationInputContract} from '../../../../types/shared/ApiSchemas';
 import * as links from '../../../controller/entity/permissionLinks';
-import {captureApiSessionAdmission, requireApiContext} from '../../../modules/api/session';
+import {registerGuestWithSession} from '../../../controller/userController';
+import {getIdentityAdmission} from '../../../middleware/identityAdmission';
+import {captureApiSessionAdmission, prepareGuestIdentityReplies, requireApiContext} from '../../../modules/api/session';
 import {executePreparedJson, prepareValidatedJson, sendPreparedJson, sendValidatedJson, validateOperationRequest} from '../../../modules/api/transport';
 import {ApiProblem} from '../../../modules/api/errors';
 import {asyncHandler} from '../../../modules/lib/transport/asyncHandler';
 import {requestLocale} from '../../../modules/lib/transport/http';
+import {requirePermissionLinkGuestEntry} from '../../../modules/permissions/management/linkClaim';
 
 const collection = '/access/:resourceType/:resourceId/links';
 const selected = collection + '/:linkId';
@@ -88,6 +92,31 @@ export function createPermissionLinksApiRouter(): Router {
         validateOperationRequest(req, 'copyPermissionLink');
         const token = await links.copyPreparedPermissionLink(resource(req), admission, String(req.params.linkId));
         sendValidatedJson(req, res, 'copyPermissionLink', 200, {token});
+    }));
+
+    /** Admit a guest against a private offer and commit identity before any separate claim review. */
+    router.post('/permission-links/guest', asyncHandler(async function registerClaimGuest(req, res) {
+        const actor = await requireApiContext(req, res);
+        const operation = 'createPermissionLinkClaimGuest';
+        validateOperationRequest(req, operation);
+        if (actor.auth || actor.profile) throw new ApiProblem('FORBIDDEN');
+        const {token, identity} = req.body as PermissionLinkGuestRegistrationInputContract;
+
+        // Use the same shared visitor budget as other Guest routes. The link check returns no private source facts.
+        const admission = getIdentityAdmission();
+        await admission.guestCreation(req, res);
+        await requirePermissionLinkGuestEntry(token);
+        if (identity.email) await admission.mail(req, res, identity.email);
+
+        // The existing identity owner captures the guest, Profile, Session and delivery variants atomically.
+        // Its guest login receipt and mail never receive the permission offer or a claim return address.
+        const result = await registerGuestWithSession(identity.username, identity.email ?? undefined, req, {
+            frontend: true,
+            context: actor.context,
+            prepareResult: (staged, personalLink) => prepareGuestIdentityReplies(req, staged, personalLink, operation),
+        });
+        req.session = result.session;
+        sendPreparedJson(req, res, result.result);
     }));
 
     /** Preview a body-only credential for the current receiving Profile without consuming the offer. */

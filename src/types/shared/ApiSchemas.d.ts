@@ -805,6 +805,7 @@ export type NormalizedPermissionLinkDiscontinueContract = ApiSchemaMap['Normaliz
 export type NormalizedPermissionLinkClaimPreviewContract = ApiSchemaMap['NormalizedPermissionLinkClaimPreview'];
 export type NormalizedPermissionLinkClaimConfirmationContract = ApiSchemaMap['NormalizedPermissionLinkClaimConfirmation'];
 export type NormalizedPermissionLinkClaimResultContract = ApiSchemaMap['NormalizedPermissionLinkClaimResult'];
+export type PermissionLinkGuestRegistrationInputContract = ApiSchemaMap['PermissionLinkGuestRegistrationInput'];
 
 /** Human consequence review projections; private subject/source facts remain server-owned. */
 export type NormalizedPermissionReviewAcknowledgementContract = ApiSchemaMap['NormalizedPermissionReviewAcknowledgement'];

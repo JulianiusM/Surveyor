@@ -10,9 +10,10 @@
  */
 
 import type {EntityManager} from 'typeorm';
-import type {ExistingPolicyRecord, PermissionCompiledSourceStorage, PermissionPair, PermissionRecipient, PermissionResourceType, PermissionHistoricalDecision, PermissionStoredPair} from '../../src/types/server/PermissionTypes';
+import type {ExistingPolicyRecord, PermissionCompiledSourceStorage, PermissionPair, PermissionRecipient, PermissionHistoricalDecision} from '../../src/types/server/PermissionTypes';
 
 import {afterAll, afterEach, beforeAll, describe, expect, it, vi} from 'vitest';
+import {retirementCatalogueFixture} from '../fixtures/permissionCatalogueRetirement';
 
 let compiler: typeof import('../../src/backend/modules/permissions/evaluation/compilation');
 let catalogue: typeof import('../../src/backend/modules/permissions/catalogue/catalogue');
@@ -39,61 +40,9 @@ beforeAll(async () => {
     // Clear cached modules before registering the controlled catalogue and persistence boundaries.
     vi.resetModules();
 
-    /**
-     * Receive the actual catalogue module through importOriginal and retain its real constructor and immutable lookup implementation.
-     * Change only the declaration generation: retire the existing Event capability allocations and append the explicit older retired tuple at 1001.
-     * Return actual catalogue-backed lookup adapters; no separate compiler, evaluator or persistence implementation is supplied.
-     */
-    vi.doMock('../../src/backend/modules/permissions/catalogue/catalogue', async importOriginal => {
-        const actual = await importOriginal<typeof import('../../src/backend/modules/permissions/catalogue/catalogue')>();
-        const values = await import('../../src/backend/modules/permissions/catalogue/values.js');
-        const {ENTITIES} = await import('../../src/common/lib/entityIdentity.js');
-
-        // Change static declaration data only. The real immutable constructor and compiler remain the implementation.
-        const current = actual.createPermissionCatalogue({hosts: Object.values(ENTITIES),
-            capabilities: Object.entries(actual.PERMISSION_CAPABILITIES).filter(([id]) => id !== 'event.attachments.read')
-                .map(([id, definition]) => ({id, owner: definition.owner})),
-            responsibilities: values.PERMISSION_RESPONSIBILITIES.map(id => ({id, ...values.PERMISSION_RESPONSIBILITY_DEFINITIONS[id]})),
-            pairs: [...actual.PERMISSION_CATALOGUE.allocatedPairs.map(({id, capability, responsibility, retired}) => ({id, capability, responsibility,
-                ...(retired || capability === 'event.attachments.read' ? {retired: true as const} : {})})),
-                {id: 1001, capability: 'retired.earlier.read', responsibility: 'historical', retired: true}]});
-        return {...actual, PERMISSION_CATALOGUE: current,
-
-            /**
-             * Read applicable capability IDs from this fixture's real immutable catalogue for the supplied host type.
-             * Use the catalogue whose declaration data retires one historical capability; do not reproduce its
-             * applicability rules.
-             * The real compiler and policy writer consume this replacement lookup without initializing persistence.
-             */
-            getPermissionCapabilities: (type: PermissionResourceType) => current.capabilitiesFor(type),
-
-            /**
-             * Project the selected host's active real catalogue pairs to their capability/responsibility identity
-             * fields.
-             * Strip allocation metadata while retaining the catalogue's actual applicability and pair ordering.
-             * This adapter changes declaration input only; it does not compile a grant or manufacture writer output.
-             */
-            getPermissionPairs: (type: PermissionResourceType) => current.pairsFor(type).map(({capability, responsibility}) => ({capability, responsibility})),
-
-            /**
-             * Check that the supplied pair is active and its capability applies to the selected host in this actual catalogue.
-             * Retired allocations remain stored evidence but current.pair deliberately excludes them from this predicate.
-             * Return the synchronous applicability decision consumed by production compilation and policy preparation.
-             */
-            isPermissionPairApplicable: (type: PermissionResourceType, pair: PermissionPair) =>
-                current.pair(pair.capability, pair.responsibility) !== undefined && current.capabilitiesFor(type).includes(pair.capability),
-
-            /**
-             * Read historical stored pair identities through the fixture's actual immutable catalogue.
-             * Project only capability and responsibility from its storedPairs result, retaining its
-             * retirement/filtering semantics.
-             * The supplied type and pairs remain the production consumer's inputs; no duplicate historical resolver is
-             * implemented here.
-             */
-            readStoredPermissionPairs: (type: PermissionResourceType, pairs: readonly PermissionStoredPair[]) =>
-                current.storedPairs(type, pairs).map(({capability, responsibility}) => ({capability, responsibility})),
-        };
-    });
+    // Use the same synthetic declarations as the native retirement case.
+    vi.doMock('../../src/backend/modules/permissions/catalogue/catalogue', async importOriginal =>
+        retirementCatalogueFixture(await importOriginal<typeof import('../../src/backend/modules/permissions/catalogue/catalogue')>()));
 
     // These cases exercise real canonical compilation and writer dispatch, with
     // persistence outside their unit boundary. Loading unrelated DBAL owners here

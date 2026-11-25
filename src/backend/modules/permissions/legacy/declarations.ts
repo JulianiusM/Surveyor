@@ -114,7 +114,7 @@ export function entityPropertyFields(type: EntityType): readonly Readonly<Entity
  * permissions.has. Throw existing 400/403 diagnostics without validating values, consulting parent fallbacks
  * or writing data; feature normalization/business checks still follow this field-selection guard.
  */
-export function assertEditableEntityFields(type: EntityType, body: unknown, permissions: PermView, owner = false): void {
+export function assertEditableEntityFields(type: EntityType, body: unknown, permissions: PermView | null, owner = false): void {
 
     // Reject non-object payloads before selecting the root's private finite field policy.
     if (!body || typeof body !== 'object' || Array.isArray(body)) throw new APIError('Invalid property update.', {}, 400);
@@ -124,7 +124,7 @@ export function assertEditableEntityFields(type: EntityType, body: unknown, perm
     // Values and cross-field business constraints remain the feature operation's next admission step.
     for (const field of Object.keys(body)) {
         if (!Object.hasOwn(policy, field)) throw new APIError('Unknown entity property.', {field}, 400);
-        const allowed = type === 'survey' ? owner : permissions.has(policy[field as EntityPropertyField]!);
+        const allowed = type === 'survey' ? owner : permissions?.has(policy[field as EntityPropertyField]!);
         if (!allowed) throw new APIError('Not allowed to edit this property.', {field}, 403);
     }
 }

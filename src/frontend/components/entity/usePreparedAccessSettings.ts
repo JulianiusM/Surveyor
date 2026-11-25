@@ -85,16 +85,7 @@ export function usePreparedAccessSettings(resource: FrontendValueGetter<Prepared
         };
         return {
             snapshot, read, maintenance, linkResource: target,
-            remedies: {
-                finance: financeReview?.(),
-                apply: (remedy, scope) => api.applyItemRemedy(remedy, scope),
-                inspect: (remedy, scope) => api.remedyPresence(remedy, scope),
-                registration: {
-                    review: (remedy, scope) => api.reviewRegistrationRemedy(remedy, scope),
-                    apply: (remedy, acknowledgement, scope) => api.applyRegistrationRemedy(remedy, acknowledgement, scope),
-                    inspect: (remedy, scope) => api.remedyPresence(remedy, scope),
-                },
-            },
+            remedies: api.remedies(financeReview?.()),
             review: (draft, scope) => maintenance.review({...draft, groups: []}, scope),
             save: (draft, acknowledgement, scope) => maintenance.save({...draft, groups: []}, acknowledgement, scope),
             labels: {

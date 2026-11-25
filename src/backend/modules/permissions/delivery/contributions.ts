@@ -229,7 +229,7 @@ export function readPermissionOwnContributions(session: SessionLike | ApiSession
     });
 }
 
-const contributionFamilies = ['packing', 'drivers', 'activity', 'registrations', 'invoices', 'settlement'] as const;
+const contributionFamilies = ['packing', 'drivers-offer', 'drivers-passenger', 'activity', 'registrations', 'invoices', 'settlement'] as const;
 const contributionPageSize = 20;
 
 /**
@@ -285,17 +285,25 @@ async function readContributionWindow(manager: EntityManager, recipient: Permiss
             next: page.next === null ? undefined : {kind: 'settlement', after: page.next}};
     }
 
-    // A controlled driver can own an offer and also be its passenger. Both records belong together.
-    const maximum = position.kind === 'drivers' ? contributionPageSize / 2 : contributionPageSize;
+    // Seek by contribution identity before hydrating details; saved passenger rows need their own numeric page keys.
+    const maximum = contributionPageSize;
     const ids = await getProfileContributionSourceIds(manager, subject, event, position, maximum + 1);
     const selected = ids.slice(0, maximum);
     if (!selected.length) return {records: []};
     const sources = await getProfileContributionSources(manager, subject, event, undefined, {kind: position.kind, ids: selected});
     const {records} = await preparePermissionContributionRecords(manager, subject, sources, recipient);
+    const driverFamily = position.kind === 'drivers-offer' || position.kind === 'drivers-passenger';
+    const drivers = driverFamily ? new Map(records.filter(record => record.kind === position.kind)
+        .map(record => [position.kind === 'drivers-offer' ? uuidKey(String(record.sourceId)) : String(record.sourceId), record])) : undefined;
+    const ordered = drivers ? selected.map(id => {
+        const record = drivers.get(String(id));
+        requireSource(record);
+        return record;
+    }) : records;
     const last = selected.at(-1);
-    const next = ids.length <= maximum ? undefined : position.kind === 'drivers' ? {kind: position.kind, after: String(last)} as const
+    const next = ids.length <= maximum ? undefined : position.kind === 'drivers-offer' ? {kind: position.kind, after: String(last)} as const
         : {kind: position.kind, after: Number(last)} as const;
-    return {records, next};
+    return {records: ordered, next};
 }
 
 /** Attach the selected finance records to the same independent Event context used by the own reader. */

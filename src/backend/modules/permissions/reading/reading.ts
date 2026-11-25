@@ -1,10 +1,8 @@
 /**
  * Coordinates current actor admission and ordinary permission reads before resource content is loaded.
- * Point reads, discovery identity admission, header bytes and known Event attachment reads share a
- * coherent manager-owned snapshot. Captured identities are rechecked against current Profile facts,
- * complete current permission sources must allow resource Read, and projection callbacks consume the
- * same snapshot with independently allowed pairs. This staged permission owner does not itself switch
- * legacy routes to normalized authorization; source DBALs supply facts and output owners decide disclosure.
+ * Entry can reuse a complete ordinary mask after current actor and resource admission. Protected
+ * output, discovery, and conclusive denial use fresh evidence. Projection callbacks consume the same
+ * snapshot as their authorization, with independently allowed pairs for each information field.
  */
 
 import type {EntityManager} from 'typeorm';
@@ -45,7 +43,7 @@ import {
 } from '../management/administration';
 import {getPermissionOperation, getPermissionPairs} from '../catalogue/catalogue';
 import {isPermissionManagementResponsibility} from '../catalogue/values';
-import {getPreparedPermissionsOnManager} from '../evaluation/evaluator';
+import {getPreparedPermissions, getPreparedPermissionsOnManager} from '../evaluation/evaluator';
 import {preparedPermissionsAllow} from '../evaluation/compilation';
 import {sameUuid} from '../../../../common/lib/uuid';
 import {samePermissionPair} from '../evaluation/resolution';
@@ -266,15 +264,9 @@ async function loadPermissionSourceContext(manager: EntityManager, resource: Per
     recipient: PermissionRecipient) {
     try {
 
-        // Resolve existence and physical spelling from the root owner before asking permission sources for evidence.
-        const reference = {type: resource.resourceType, id: resource.resourceId};
-        const roots = await getArchiveSnapshot([reference], manager);
-        const actual = roots.get(archiveKey(reference));
-        if (!actual) throw new APIError('Resource not found', {}, 404);
-
-        // Keep the root owner's proven canonical identity rather than trusting a route spelling.
-        // Complete compiled-source validation still checks actual stored relationships and identity evidence.
-        const current = Object.freeze({...resource, resourceId: actual.root.id});
+        // Resolve current physical identity before asking permission sources for evidence.
+        const actual = await requirePermissionReadRoot(manager, resource);
+        const current = Object.freeze({...resource, resourceId: actual.id});
 
         // The manager-bound consumer uses the existing fresh dispatcher. Parent Read is not a prerequisite:
         // independently readable children remain readable, while malformed/dangling source evidence still fails.
@@ -285,17 +277,41 @@ async function loadPermissionSourceContext(manager: EntityManager, resource: Per
         const allowedPairs = Object.freeze(getPermissionPairs(current.resourceType)
             .filter(pair => preparedPermissionsAllow(result.policy, [pair])));
         const context = Object.freeze({resource: current, recipient, allowedPairs});
-        return {context, ownerId: actual.root.ownerId};
+        return {context, ownerId: actual.ownerId};
     } catch (error) {
         if (error instanceof APIError) throw error;
         throw new APIError('Resource read source unavailable', {}, 503, {cause: error});
     }
 }
 
-/** Return ordinary entry or the one private explanation permitted for an actual current commitment. */
-export function readPermissionResourceEntry(request: PermissionResourceReadRequest,
+/** Resolve the current root and its physical identity for both entry and protected output. */
+async function requirePermissionReadRoot(manager: EntityManager, resource: PermissionResourceReference) {
+    const reference = {type: resource.resourceType, id: resource.resourceId};
+    const roots = await getArchiveSnapshot([reference], manager);
+    const actual = roots.get(archiveKey(reference));
+    if (!actual) throw new APIError('Resource not found', {}, 404);
+    return actual.root;
+}
+
+/** Return ordinary entry or an independently qualified explanation for a current commitment. */
+export async function readPermissionResourceEntry(request: PermissionResourceReadRequest,
     admission?: ApiSessionAdmissionEvidence): Promise<PageEntryOutcomeContract> {
-    return withPermissionReadSnapshot(async function readEntry(manager, captured): Promise<PageEntryOutcomeContract> {
+    const captured = captureResourceRead(request, admission);
+    if (captured.recipient.profileId !== null) {
+
+        // Release current identity and existence admission before the shared cache may need its own snapshot.
+        const root = await withPermissionReadSnapshot(async manager => {
+            await assertResourceReader(manager, captured);
+            return requirePermissionReadRoot(manager, captured.resource);
+        }).catch(resourceReadFailure);
+        const cached = await getPreparedPermissions({resource: {...captured.resource, resourceId: root.id},
+            recipient: captured.recipient, context: 'ordinary'});
+        if (cached.status !== 'complete') throw new APIError('Permission source unavailable', {}, 503);
+        if (preparedPermissionsAllow(cached.policy, [ordinaryRead])) return {kind: 'render'};
+    }
+
+    // Public handoff and private commitment guidance require a conclusive, current Read result.
+    return withPermissionReadSnapshot(async function readEntry(manager): Promise<PageEntryOutcomeContract> {
 
         // Only an actual ordinary Read denial for the current controlled reader can carry a referral.
         await assertResourceReader(manager, captured);
@@ -308,7 +324,7 @@ export function readPermissionResourceEntry(request: PermissionResourceReadReque
         // The owning Profile's display name is the whole referral. No account or contact row is loaded.
         const [owner] = await getProfilesByIds([ownerId], manager);
         return {...denied, commitment: {ownerName: owner?.name.trim() || null}};
-    }, () => captureResourceRead(request, admission)).catch(resourceReadFailure);
+    }).catch(resourceReadFailure);
 }
 
 /**

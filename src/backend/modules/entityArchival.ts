@@ -24,7 +24,7 @@ import {ApiProblem} from './api/errors';
 import {declaredApiProblem} from './api/problem';
 import {APIError} from './lib/errors';
 import {requireSessionProfileId} from './lib/identity/session';
-import {entityPermissionKey, evaluateEntities, isOwner} from './permissions/legacy/evaluation';
+import {entityPermissionKey, evaluateEntities} from './permissions/legacy/evaluation';
 import {sameUuid, uuidKey} from '../../common/lib/uuid';
 import {createHourlyJob} from './lib/jobs';
 import * as lifecycleService from './database/services/EntityLifecycleService';
@@ -119,7 +119,7 @@ function mayManageArchival(reference: ArchiveReference, state: ArchiveState, ses
         return false;
     }
     if (reference.type === 'survey') {
-        return isOwner(session, state.ownerId);
+        return sameUuid(session.profile.id, state.ownerId);
     }
     return permissions?.has('EDIT_META') ?? false;
 }
@@ -207,7 +207,7 @@ export async function getArchivePresentations(
             eventId: reference.type === 'event' ? reference.id : state.eventId,
         });
     }
-    const permissions = await evaluateEntities(descriptors, session, manager);
+    const permissions = descriptors.length ? await evaluateEntities(descriptors, session, manager) : undefined;
 
     const presentations = new Map<string, ArchivePresentation>();
     for (const reference of references) {
@@ -220,7 +220,7 @@ export async function getArchivePresentations(
         }
         const stored = permissionTargets.get(key)!;
         const canManage = mayManageArchival(reference, state, session,
-            permissions.get(entityPermissionKey(stored.type, stored.id)));
+            permissions?.get(entityPermissionKey(stored.type, stored.id)));
 
         // Keep authority distinct from currently available commands. An inherited archive
         // still allows a child to gain its own archive marker, but only restoring the parent
@@ -231,7 +231,7 @@ export async function getArchivePresentations(
         // actionable parent link merely because the child is visible or independently owned.
         if (state.inheritedFromEventId) {
             const event = permissionTargets.get(archiveKey({type: 'event', id: state.inheritedFromEventId}));
-            if (event && permissions.get(entityPermissionKey(event.type, event.id))?.has('ACCESS_VIEW')) {
+            if (event && permissions?.get(entityPermissionKey(event.type, event.id))?.has('ACCESS_VIEW')) {
                 presentation.eventUrl = `/event/${state.inheritedFromEventId}`;
             }
         }
@@ -275,7 +275,7 @@ function validateArchiveBody<T>(schema: Joi.ObjectSchema<T>, body: unknown): T {
 async function requireArchiveManagement(reference: ArchiveReference, root: ArchiveTarget, session: SessionLike, manager: EntityManager): Promise<void> {
     const descriptors: EntityDescriptor[] = [{entityType: reference.type, entityId: root.id, ownerId: root.ownerId,
         eventId: reference.type === 'event' ? root.id : root.eventId}];
-    const allowed = reference.type === 'survey' ? isOwner(session, root.ownerId)
+    const allowed = reference.type === 'survey' ? sameUuid(session.profile?.id, root.ownerId)
         : (await evaluateEntities(descriptors, session, manager)).get(entityPermissionKey(reference.type, root.id))?.has('EDIT_META');
     if (!allowed) throw new APIError('Not allowed to manage archival', {}, 403);
 }

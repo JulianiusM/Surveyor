@@ -2,7 +2,7 @@
  * Exercise prepared normalized Activity slot admission and atomic editor writes against real metadata.
  * Current configured Session generation, actor control, Event/sibling graph containment, finite ordinary
  * or actual-owned fields, responsibility comparisons and offered-role lifetimes remain independent.
- * These cases invoke real feature/DBAL owners without activating legacy routes or redefining late-action authority.
+ * The native binding deadline closes own commands while separately authorized coordination can still use its guarded writers.
  */
 
 import type {PermissionCell, PermissionResourceReference} from '../../src/types/server/PermissionTypes';
@@ -19,7 +19,7 @@ import {ActivityAssignmentRole} from '../../src/backend/modules/database/entitie
 import {ActivityAssignmentRecommendation} from '../../src/backend/modules/database/entities/activity/ActivityAssignmentRecommendation';
 import {Session} from '../../src/backend/modules/database/entities/session/Session';
 import {getRootRepository} from '../../src/backend/modules/database/services/EntityLifecycleService';
-import {withLockedPermissionWrite} from '../../src/backend/modules/database/services/EntityAdminService';
+import {addAdmin, withLockedPermissionWrite} from '../../src/backend/modules/database/services/EntityAdminService';
 import {writePermissionDecisions} from '../../src/backend/modules/permissions/management/policies';
 import {captureApiSessionAdmission} from '../../src/backend/modules/api/session';
 import {getActivitySlotRoles} from '../../src/backend/modules/database/services/ActivityService';
@@ -28,7 +28,10 @@ import {persistSession} from '../../src/backend/modules/lib/identity/session';
 import {readPermissionActivitySlotActionView} from '../../src/backend/modules/activity/reading/reading';
 import {ActivityPlanTextField} from '../../src/backend/modules/database/entities/activity/ActivityPlanTextField';
 import {readPermissionActivityMetadata, savePermissionActivityMetadata} from '../../src/backend/modules/activity/management/metadata';
-import {previewPermissionActivitySelfAssignment, setPermissionActivitySelfAssignment} from '../../src/backend/modules/activity/management/selfAssignment';
+import {previewPermissionActivityAssignment, previewPermissionActivitySelfAssignment,
+    setPermissionActivitySelfAssignment} from '../../src/backend/modules/activity/management/selfAssignment';
+import {deletePermissionActivityAssignment} from '../../src/backend/modules/activity/management/assignments';
+import {PERM} from '../../src/backend/modules/lib/permissions';
 import {
     createPermissionActivitySlot, deletePermissionActivitySlot, patchPermissionActivitySlot,
     readPermissionActivityOrderBaseline, readPermissionActivitySlotBaseline, reorderPermissionActivitySlots,
@@ -81,7 +84,7 @@ describe('prepared normalized Activity slot commands', () => {
     afterAll(async () => { await drainIntegrationDatabaseFixtures(); await closeIntegrationDatabase(); });
 
     it('admits unregistered own Take and Leave through one current grant while preserving the native late-action cutoff', withIntegrationDatabaseFixture(async () => {
-        const {resource, slot, editor, request} = await slotFixture();
+        const {resource, slot, editor, hidden, assignment, request} = await slotFixture();
         const admission = captureApiSessionAdmission(request);
         const configured = AppDataSource.getRepository(ActivityPlan);
         await configured.update({id: resource.resourceId}, {allowExternalAssignees: false, bindingDeadline: null});
@@ -112,12 +115,27 @@ describe('prepared normalized Activity slot commands', () => {
         await expect(setPermissionActivitySelfAssignment(resource.resourceId, slot.id, {assigned: false}, admission))
             .rejects.toMatchObject({status: 403});
 
-        // The native deadline still applies and a prepared coordination grant supplies no new late override.
+        // Neither current coordination nor a retained legacy grant can reopen the ordinary self-service path.
         await grant(resource, editor, [anyOwn, {capability: 'assignments.others.manage', responsibility: 'use', value: 'allow'}]);
+        await addAdmin('activity', resource.resourceId, editor.id, PERM.MANAGE_ASSIGNMENTS);
         await configured.update({id: resource.resourceId}, {bindingDeadline: new Date('2000-01-01T00:00:00.000Z')});
+        expect((await readPermissionActivitySlotActionView(resource.resourceId, admission)).canSelfAssign).toBe(false);
+        await expect(previewPermissionActivitySelfAssignment(resource.resourceId, slot.id, admission))
+            .rejects.toMatchObject({status: 403});
+        await expect(setPermissionActivitySelfAssignment(resource.resourceId, slot.id, take, admission))
+            .rejects.toMatchObject({status: 403});
         await expect(setPermissionActivitySelfAssignment(resource.resourceId, slot.id, {assigned: false}, admission))
             .rejects.toMatchObject({status: 403});
         expect(await assignments.existsBy(key)).toBe(true);
+
+        // The coordinator can still inspect a contained visible assignment and intentionally remove it.
+        await expect(previewPermissionActivityAssignment(resource.resourceId, slot.id, hidden.id, admission))
+            .resolves.toMatchObject({warnings: expect.any(Array)});
+        await deletePermissionActivityAssignment(resource.resourceId, String(assignment.id), admission);
+        expect(await assignments.existsBy({id: assignment.id})).toBe(false);
+        expect(await assignments.existsBy(key)).toBe(true);
+
+        // Reopening the deadline restores the original ordinary Leave for the same authorized actor.
         await configured.update({id: resource.resourceId}, {bindingDeadline: null});
         await setPermissionActivitySelfAssignment(resource.resourceId, slot.id, {assigned: false}, admission);
         expect(await assignments.existsBy(key)).toBe(false);

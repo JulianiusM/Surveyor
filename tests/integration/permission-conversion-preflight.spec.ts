@@ -1,13 +1,17 @@
 /**
- * Verifies legacy conversion's read-only checks, exact O1 cleanup and history-free commit boundary.
+ * Verifies legacy conversion's read-only checks, exact O1 cleanup and TypeORM execution boundary.
  * Real guarded MySQL/MariaDB schemas provide masks, current source relations and
  * target physical storage. Only the explicit write preparation deletes verified orphans.
  */
 
+import {spawn} from 'node:child_process';
 import {randomUUID} from 'node:crypto';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
 import type {QueryRunner} from 'typeorm';
 import type {PermissionPair} from '../../src/types/server/PermissionTypes';
-import type {TestValueCallback} from '../../src/types/tests/TestTypes';
+import type {TestChildProcessResult, TestValueCallback} from '../../src/types/tests/TestTypes';
+import {DataSource} from 'typeorm';
 import {afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi} from 'vitest';
 import {CanonicalUuidPermissionStorage1794787200000, PERMISSION_STORAGE_TABLES} from
     '../../src/backend/migrations/1794787200000-CanonicalUuidPermissionStorage';
@@ -15,7 +19,7 @@ import {AddPermissionLinkConfirmation1794960000000} from '../../src/backend/migr
 import {mapPermissionConversionMask} from '../../src/backend/migrations/permissionConversionMapping';
 import {
     preflightLegacyPermissionConversion, prepareLegacyPermissionConversionForWrite, runLegacyPermissionConversion,
-    writeLegacyPermissionConversion,
+    withPermissionConversionLock, writeLegacyPermissionConversion,
 } from '../../src/backend/migrations/permissionConversionTarget';
 import {AppDataSource} from '../../src/backend/modules/database/dataSource';
 import {ActivityPlan} from '../../src/backend/modules/database/entities/activity/ActivityPlan';
@@ -30,6 +34,7 @@ import {EntityPermissions} from '../../src/backend/modules/database/entities/per
 import {PermissionAudiencePolicy} from '../../src/backend/modules/database/entities/permissions/PermissionAudiencePolicy';
 import {PermissionPersonalPolicy} from '../../src/backend/modules/database/entities/permissions/PermissionPersonalPolicy';
 import {PermissionAcceptance} from '../../src/backend/modules/database/entities/permissions/PermissionAcceptance';
+import {ConvertLegacyPermissions1795046400000} from '../../src/backend/modules/permissions/conversion/ConvertLegacyPermissions1795046400000';
 import {preparedPermissionsAllow} from '../../src/backend/modules/permissions/evaluation/compilation';
 import {getPreparedPermissionsOnManager} from '../../src/backend/modules/permissions/evaluation/evaluator';
 import {evaluateSubject} from '../../src/backend/modules/permissions/legacy/evaluation';
@@ -262,6 +267,7 @@ describe('read-only legacy permission conversion preparation', () => {
         await personal.save({id: 24, entityType: 'event', entityId: event.id, profile: {id: recipient.id}, createdBy: 42, perms: namedMask});
 
         const result = await preflight();
+        expect(result.plan.eventLocationAndDateOmissionSources).toEqual([]);
         const policies = result.missingPolicies.filter(row => row.root.id === event.id);
         expect(policies.map(row => [row.id, row.audience, row.profileId, row.sourceIds, row.createdBy])).toEqual([
             [20, 'profile', null, [20, 21], null], [22, 'fullAccount', null, [22], null], [23, 'participant', null, [23], null],
@@ -292,31 +298,36 @@ describe('read-only legacy permission conversion preparation', () => {
         expect(await AppDataSource.getRepository(PermissionAcceptance).count()).toBe(0);
     }));
 
-    /** Convert partial sources without merging their bits into Configure. Preserve separate grants and raw masks. */
+    /** Classify incomplete Edit Meta sources before merging audiences, keeping separate grants and raw masks. */
     it('refuses split Configure bits before merging original Event permission sources', withIntegrationDatabaseFixture(async function splitEventSettings() {
         const {event, recipient} = await seedLegacySources();
         const legacy = AppDataSource.getRepository(EntityPermissions);
         const personal = AppDataSource.getRepository(EntityAdminAssignment);
-        for (const mask of [4, 8, 256, 4 | 8, 4 | 256, 8 | 256]) {
+        for (const mask of [0, 4, 8, 256, 4 | 8, 4 | 256, 8 | 256]) {
             const mapped = mapPermissionConversionMask('event', String(mask));
             expect(mapped.cells.map(cell => cell.capability)).not.toContain('event.configure');
+            expect(mapped.eventLocationAndDatesOmitted).toBe((mask & 8) === 8);
         }
         await legacy.save([
             {id: 20, entityType: 'event', entityId: event.id, audience: 'public', perms: 4 | 8},
             {id: 21, entityType: 'event', entityId: event.id, audience: 'guest', perms: 256},
         ]);
-        const personalMask = 4 | registerForEvent;
+        const personalMask = 8 | registerForEvent;
         await personal.save({id: 24, entityType: 'event', entityId: event.id, profile: {id: recipient.id}, createdBy: 42, perms: personalMask});
 
         // No number of incomplete rows becomes a complete original source. Preserve their independent rights.
         const result = await preflight();
         const profile = result.missingPolicies.find(row => row.root.id === event.id && row.audience === 'profile')!;
+        expect(result.plan.eventLocationAndDateOmissionSources).toEqual([
+            expect.objectContaining({id: 20, resourceId: event.id, audience: 'public', mask: '12'}),
+            expect.objectContaining({id: 24, resourceId: event.id, profileId: recipient.id, mask: String(personalMask), createdBy: 42}),
+        ]);
         expect(profile.sourceIds).toEqual([20, 21]);
         expect(JSON.parse(profile.canonical).cells).toEqual([
             ['description.read', 'use', 'allow'], ['resource.header.edit', 'use', 'allow'], ['resource.archive.manage', 'use', 'allow'],
         ]);
         expect(JSON.parse(result.missingPolicies.find(row => row.id === 24)!.canonical).cells)
-            .toEqual([['self.contribute', 'use', 'allow']]);
+            .toEqual([['self.contribute', 'use', 'allow'], ['resource.header.edit', 'use', 'allow'], ['resource.archive.manage', 'use', 'allow']]);
         expect(result.plan.originals.filter(row => row.resourceId === event.id).map(row => [row.id, row.mask]))
             .toEqual([[20, '12'], [21, '256'], [24, String(personalMask)]]);
 
@@ -621,6 +632,250 @@ describe('read-only legacy permission conversion preparation', () => {
             await runner.query('DROP TABLE migrations');
         }
     }));
+
+    it('[mysql] rolls back conversion and TypeORM history together and resumes from the same predecessor', withIntegrationDatabaseFixture(async () => {
+        const {child, insertOrphans, personal, legacy, missing} = await seedOrphanCleanupSources();
+        const sourceTables = new Set<string>(['entity_permissions', 'entity_admin_assignments']);
+        const observedTables = new Set<string>([...sourceTables, ...PERMISSION_STORAGE_TABLES, 'events', 'packing_lists',
+            'packing_items', 'profiles', 'users', 'session', 'migrations']);
+        await runner.query('INSERT INTO session (id, expiredAt, json, permission_link_confirmation) VALUES (?, ?, ?, ?)',
+            ['conversion-executor-session', 1_900_000_000_000, '{"fixture":true}', 'b'.repeat(64)]);
+        const name = ConvertLegacyPermissions1795046400000.name;
+        const fixture = new DataSource({...AppDataSource.options, entities: [], subscribers: [], synchronize: false,
+            migrationsRun: false, migrations: [ConvertLegacyPermissions1795046400000]});
+        expect(await runner.hasTable('migrations')).toBe(false);
+
+        // Rollback may consume allocator values. Compare physical schema, triggers and all persisted rows independently.
+        async function snapshot(tables: Set<string> = observedTables) {
+            const data = await snapshotMigrationDatabase(runner, table => tables.has(table));
+            return data.map(entry => ({...entry, definition: entry.definition.replace(/\sAUTO_INCREMENT=\d+\b/u, '')}));
+        }
+
+        const retainedSources = await snapshot(sourceTables);
+        await insertOrphans();
+        try {
+            await fixture.initialize();
+            expect(await fixture.showMigrations()).toBe(true);
+            expect(await runner.query('SELECT name FROM migrations')).toEqual([]);
+
+            const beforeModeRefusal = await snapshot();
+            await expect(fixture.runMigrations()).rejects.toThrow(
+                `Migrations "${name}" override the transaction mode, but the global transaction mode is "all"`);
+            expect(await snapshot()).toEqual(beforeModeRefusal);
+
+            // A history engine outside the conversion's transaction cannot record completion atomically.
+            await runner.query('ALTER TABLE migrations ENGINE = MyISAM');
+            try {
+                const incompatible = await snapshot();
+                await expect(fixture.runMigrations({transaction: 'each'})).rejects.toThrow('existing InnoDB TypeORM migration history table');
+                expect(await snapshot()).toEqual(incompatible);
+            } finally {
+                await runner.query('ALTER TABLE migrations ENGINE = InnoDB');
+            }
+
+            // The deployed schema prerequisite is physical. Refusal leaves the committed predecessor state untouched.
+            await runner.query('ALTER TABLE session RENAME COLUMN permission_link_confirmation TO fixture_confirmation');
+            try {
+                const incompatible = await snapshot();
+                await expect(fixture.runMigrations({transaction: 'each'})).rejects.toThrow('missing Session Permission Link confirmation column');
+                expect(await snapshot()).toEqual(incompatible);
+            } finally {
+                await runner.query('ALTER TABLE session RENAME COLUMN fixture_confirmation TO permission_link_confirmation');
+            }
+            const predecessor = await snapshot();
+            const interruption = new Error('Fixture interrupted after TypeORM recorded the conversion');
+            const originalRunner = fixture.createQueryRunner.bind(fixture);
+            const observer = vi.spyOn(fixture, 'createQueryRunner').mockImplementation(mode => {
+                const migrationRunner = originalRunner(mode);
+                const execute = migrationRunner.query.bind(migrationRunner);
+                vi.spyOn(migrationRunner, 'query').mockImplementation(async (sql, values, structured?: true) => {
+                    const result = structured ? await execute(sql, values, true) : await execute(sql, values);
+                    if (/^INSERT INTO (?:`[^`]+`\.)?`migrations`(?:\s|\()/u.test(sql)) {
+                        expect(migrationRunner.isTransactionActive).toBe(true);
+                        expect(await execute('SELECT name FROM migrations')).toEqual([{name}]);
+                        expect(await execute('SELECT id FROM entity_permissions WHERE id = ?', [missing[0]!.id])).toEqual([]);
+                        expect(await execute('SELECT id FROM permission_personal_policies WHERE id = 15')).toEqual([{id: 15}]);
+                        throw interruption;
+                    }
+                    return result;
+                });
+                return migrationRunner;
+            });
+            try {
+                await expect(fixture.runMigrations({transaction: 'each'})).rejects.toBe(interruption);
+            } finally { observer.mockRestore(); }
+            await fixture.destroy();
+            expect(await snapshot()).toEqual(predecessor);
+
+            // Reopen the database connection. The real executor must find the same conversion pending.
+            await fixture.initialize();
+            expect(await fixture.showMigrations()).toBe(true);
+            expect((await fixture.runMigrations({transaction: 'each'})).map(entry => entry.name)).toEqual([name]);
+            expect(await runner.query('SELECT name FROM migrations')).toEqual([{name}]);
+            expect(await fixture.showMigrations()).toBe(false);
+            expect(await snapshot(sourceTables)).toEqual(retainedSources);
+            expect(await legacy.countBy({id: missing[0]!.id})).toBe(0);
+            expect(await personal.countBy({id: 30})).toBe(0);
+            const audiences = AppDataSource.getRepository(PermissionAudiencePolicy);
+            expect(await audiences.countBy({resourceId: child.id})).toBe(2);
+            expect(await audiences.findOneByOrFail({id: 10})).toMatchObject({resourceType: 'packing', resourceId: child.id,
+                audience: 'profile', policyData: {allow: Buffer.from('1111000101', 'hex'), deny: Buffer.alloc(0)}});
+            expect(await AppDataSource.getRepository(PermissionPersonalPolicy).findOneByOrFail({id: 15}))
+                .toMatchObject({resourceType: 'packing', resourceId: child.id, createdBy: 42});
+            const selections = await AppDataSource.getRepository(PermissionAcceptance).find({
+                select: {resourceType: true, resourceId: true, capability: true, responsibility: true},
+            });
+            expect(selections).toEqual([{resourceType: 'packing', resourceId: child.id, capability: 'resource.title.edit', responsibility: 'use'}]);
+
+            const completed = await snapshot();
+            const business = new Set(['events', 'packing_lists', 'packing_items', 'profiles', 'users', 'session']);
+            expect(completed.filter(row => business.has(row.name))).toEqual(predecessor.filter(row => business.has(row.name)));
+            const statements = vi.spyOn(fixture.logger, 'logQuery');
+            try {
+                expect(await fixture.runMigrations({transaction: 'each'})).toEqual([]);
+                expect(statements.mock.calls.filter(([sql]) => /^(?:INSERT|UPDATE|DELETE|CREATE|ALTER|DROP)\b/u.test(sql))).toEqual([]);
+            } finally { statements.mockRestore(); }
+            await expect(fixture.undoLastMigration({transaction: 'each'})).rejects.toThrow('without a proven lossless reverse mapping');
+            expect(await snapshot()).toEqual(completed);
+        } finally {
+            if (fixture.isInitialized) await fixture.destroy();
+            if (await runner.hasTable('migrations')) await runner.query('DROP TABLE migrations');
+        }
+    }), 60_000);
+
+    it('[mysql] runs the permission conversion operator command only on recorded and complete prerequisites', withIntegrationDatabaseFixture(async () => {
+        const connection = AppDataSource.options;
+        if (connection.type !== 'mariadb' && connection.type !== 'mysql') throw new Error('Expected a disposable SQL fixture');
+        const {database, host, port, username, password, type} = connection;
+        if (typeof database !== 'string' || !/test/i.test(database) || database !== process.env.TEST_DB_NAME
+            || await runner.getCurrentDatabase() !== database || !host || !port || !username || typeof password !== 'string' || !password) {
+            throw new Error('Operator test requires the guarded disposable integration database');
+        }
+        const settingsRoot = join(tmpdir(), `surveyor-permission-operator-${randomUUID()}`);
+        const env: NodeJS.ProcessEnv = {...process.env};
+        for (const key of Object.keys(env)) {
+            if (/^(?:(?:E2E_|TEST_)?DB_|SETTINGS_FILE$|E2E_DOTENV_FILE$|NODE_ENV$)/iu.test(key)) delete env[key];
+        }
+        Object.assign(env, {NODE_ENV: 'e2e', SETTINGS_FILE: join(settingsRoot, 'settings.csv'),
+            E2E_DOTENV_FILE: join(settingsRoot, '.env'), DB_TYPE: type, DB_HOST: host, DB_PORT: String(port),
+            DB_USER: username, DB_PASSWORD: password, DB_NAME: database});
+
+        /** Run only the public npm entry and wait for its child streams to close before reusing the fixture. */
+        function runOperator(extra?: '--fake') {
+            const cli = process.env.npm_execpath;
+            const args = ['run', 'typeorm:migrate:permissions', ...(extra ? ['--', extra] : [])];
+            return new Promise<TestChildProcessResult>((resolve, reject) => {
+                const child = spawn(cli ? process.execPath : 'npm', cli ? [cli, ...args] : args, {env, windowsHide: true,
+                    shell: !cli && process.platform === 'win32', stdio: ['ignore', 'pipe', 'pipe']});
+                let error: Error | undefined;
+                let output = '';
+                for (const stream of [child.stdout, child.stderr]) {
+                    stream.setEncoding('utf8').on('data', chunk => { output += chunk; });
+                }
+                child.once('error', failure => { error = failure; });
+                child.once('close', (code, signal) => {
+                    if (error) reject(error);
+                    else resolve({code, signal, output});
+                });
+            });
+        }
+
+        const {child, legacy, personal, missing, insertOrphans} = await seedOrphanCleanupSources();
+        const sourceTables = new Set<string>(['entity_permissions', 'entity_admin_assignments']);
+        const businessTables = new Set<string>(['events', 'packing_lists', 'packing_items', 'profiles', 'users', 'session']);
+        const observedTables = new Set<string>([...sourceTables, ...businessTables, ...PERMISSION_STORAGE_TABLES, 'migrations']);
+        const canonical = CanonicalUuidPermissionStorage1794787200000;
+        const confirmation = AddPermissionLinkConfirmation1794960000000;
+        const conversion = ConvertLegacyPermissions1795046400000;
+        const history = () => runner.query('SELECT name FROM migrations ORDER BY `timestamp`, name');
+        const snapshot = (tables = observedTables) => snapshotMigrationDatabase(runner, table => tables.has(table));
+        const recorded = [{name: canonical.name}, {name: confirmation.name}];
+        const prerequisites = new DataSource({...connection, entities: [], subscribers: [], synchronize: false,
+            migrationsRun: false, migrations: [canonical]});
+
+        /** Preserve the same physical admission rule before conversion and on a recorded repeat. */
+        async function expectPhysicalRefusal(): Promise<void> {
+            await runner.query('ALTER TABLE session RENAME COLUMN permission_link_confirmation TO fixture_confirmation');
+            try {
+                const drifted = await snapshot();
+                expect(await runOperator()).toMatchObject({code: 1, signal: null,
+                    output: expect.stringContaining('missing Session Permission Link confirmation column')});
+                expect(await snapshot()).toEqual(drifted);
+            } finally {
+                await runner.query('ALTER TABLE session RENAME COLUMN fixture_confirmation TO permission_link_confirmation');
+            }
+        }
+
+        // Use TypeORM's instance-name override, then the registered class name.
+        const ordinary = AppDataSource.migrations.map(migration => migration.name ?? migration.constructor.name);
+        expect(ordinary).toEqual(expect.arrayContaining(recorded.map(row => row.name)));
+        expect(ordinary).not.toContain(conversion.name);
+        expect(await runner.hasTable('migrations')).toBe(false);
+
+        try {
+            const fresh = await snapshot();
+            expect(await runOperator('--fake')).toMatchObject({code: 1, signal: null,
+                output: expect.stringContaining('Permission conversion does not accept arguments')});
+            expect(await runOperator()).toMatchObject({code: 1, signal: null,
+                output: expect.stringContaining('existing InnoDB TypeORM migration history table')});
+            expect(await snapshot()).toEqual(fresh);
+
+            // Record the actual additive predecessors in order through their existing TypeORM owner.
+            await runner.query('ALTER TABLE session DROP COLUMN permission_link_confirmation');
+            await prerequisites.initialize();
+            expect((await prerequisites.runMigrations({transaction: 'each'})).map(migration => migration.name)).toEqual([canonical.name]);
+            const incomplete = await snapshot();
+            expect(await runOperator()).toMatchObject({code: 1, signal: null,
+                output: expect.stringContaining(`Permission conversion prerequisite missing or inconsistent: ${confirmation.name}`)});
+            expect(await snapshot()).toEqual(incomplete);
+            await prerequisites.destroy();
+
+            prerequisites.setOptions({migrations: [canonical, confirmation]});
+            await prerequisites.initialize();
+            expect((await prerequisites.runMigrations({transaction: 'each'})).map(migration => migration.name)).toEqual([confirmation.name]);
+            expect(await history()).toEqual(recorded);
+            await prerequisites.destroy();
+            const originalRows = new Map((await snapshot(sourceTables)).map(({name, rows}) => [name, rows]));
+            await insertOrphans();
+
+            // Explicit fixture IDs advance AUTO_INCREMENT. Conversion must preserve the seeded schema and original rows.
+            const preservedSources = (await snapshot(sourceTables)).map(table => ({...table, rows: originalRows.get(table.name)!}));
+            await runner.query('INSERT INTO session (id, expiredAt, json, permission_link_confirmation) VALUES (?, ?, ?, ?)',
+                ['conversion-operator-session', 1_900_000_000_000, '{"fixture":true}', 'c'.repeat(64)]);
+
+            await expectPhysicalRefusal();
+            await withPermissionConversionLock(runner, async () => {
+                const locked = await snapshot();
+                expect(await runOperator()).toMatchObject({code: 1, signal: null,
+                    output: expect.stringContaining('could not acquire the operator lock for the configured database')});
+                expect(await snapshot()).toEqual(locked);
+            });
+
+            const business = await snapshot(businessTables);
+            expect(await runOperator()).toMatchObject({code: 0, signal: null, output: expect.stringContaining('Permission conversion completed.')});
+            expect(await history()).toEqual([...recorded, {name: conversion.name}]);
+            expect(await legacy.countBy({id: missing[0]!.id})).toBe(0);
+            expect(await personal.countBy({id: 30})).toBe(0);
+            expect(await snapshot(sourceTables)).toEqual(preservedSources);
+            expect(await snapshot(businessTables)).toEqual(business);
+            expect(await AppDataSource.getRepository(PermissionAcceptance).find({
+                select: {resourceType: true, resourceId: true, capability: true, responsibility: true},
+            })).toEqual([{resourceType: 'packing', resourceId: child.id, capability: 'resource.title.edit', responsibility: 'use'}]);
+
+            // An ordinary edit after conversion must survive the recorded no-op path.
+            await AppDataSource.getRepository(PermissionAudiencePolicy).insert({resourceType: 'packing', resourceId: child.id,
+                audience: 'everyone', policyData: inlinePolicyData('packing')});
+            await expectPhysicalRefusal();
+            const completed = await snapshot();
+            expect(await runOperator()).toMatchObject({code: 0, signal: null,
+                output: expect.stringContaining('Permission conversion is already recorded.')});
+            expect(await snapshot()).toEqual(completed);
+        } finally {
+            if (prerequisites.isInitialized) await prerequisites.destroy();
+            await new AddPermissionLinkConfirmation1794960000000().up(runner);
+            if (await runner.hasTable('migrations')) await runner.query('DROP TABLE migrations');
+        }
+    }), 120_000);
 
     /**
      * Apply the real additive predecessors, then exercise the separate DML owner. Fail after actual writes

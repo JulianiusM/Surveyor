@@ -1,8 +1,8 @@
 /**
  * Exercise prepared recommendation dispatch/review through actual stored Sessions, normalized authority,
  * Activity graph locks and native FK writers. Only calculation delivery is held to expose asynchronous
- * revocation/coalescing; source/authority/persistence stay real. Canonical population is not public roster
- * authority, and no live route, timed self action or installed-data conversion is activated here.
+ * revocation/coalescing; source/authority/persistence stay real. Canonical population remains separate
+ * from public roster authority and the ordinary self-assignment cutoff.
  */
 
 import type {PermissionCell, PermissionResourceReference} from '../../src/types/server/PermissionTypes';
@@ -17,6 +17,7 @@ import {ActivityPlan} from '../../src/backend/modules/database/entities/activity
 import {ActivityAssignment} from '../../src/backend/modules/database/entities/activity/ActivityAssignment';
 import {ActivityPlanStayRequirement} from '../../src/backend/modules/database/entities/activity/ActivityPlanStayRequirement';
 import {ActivityAssignmentRecommendation} from '../../src/backend/modules/database/entities/activity/ActivityAssignmentRecommendation';
+import {Event} from '../../src/backend/modules/database/entities/event/Event';
 import {EventRegistration} from '../../src/backend/modules/database/entities/event/EventRegistration';
 import {getRootRepository} from '../../src/backend/modules/database/services/EntityLifecycleService';
 import {withLockedPermissionWrite} from '../../src/backend/modules/database/services/EntityAdminService';
@@ -31,6 +32,8 @@ import {validateRecommendationTargets} from '../../src/backend/modules/activity/
 import {queuePermissionActivityRecommendations, readPermissionActivityRecommendationJob,
     savePermissionActivityRecommendationReview, readPermissionActivityRecommendations, enterPermissionActivityRecommendations,
     previewPermissionActivityRecommendations, applyPermissionActivityRecommendations} from '../../src/backend/modules/activity/management/recommendations';
+import {setPermissionActivitySelfAssignment} from '../../src/backend/modules/activity/management/selfAssignment';
+import {readPermissionActivitySlotActionView} from '../../src/backend/modules/activity/reading/reading';
 import {persistIntegrationProfile, persistIntegrationPermissionSession} from '../keywords/coreDomainKeywords';
 import {initializeIntegrationDatabase, closeIntegrationDatabase, drainIntegrationDatabaseFixtures,
     withIntegrationDatabaseFixture} from '../support/database';
@@ -206,6 +209,52 @@ describe('prepared normalized Activity recommendation authority', () => {
         expect((await AppDataSource.getRepository(ActivityAssignmentRecommendation).findOneByOrFail({id: fulfilled.id})).status).toBe('PENDING');
         await enterPermissionActivityRecommendations(f.resource.resourceId, evidence);
         expect((await AppDataSource.getRepository(ActivityAssignmentRecommendation).findOneByOrFail({id: fulfilled.id})).status).toBe('APPLIED');
+    }));
+
+    it('lets a coordinator add their eligible Profile through Recommendations after ordinary Take and Leave close', withIntegrationDatabaseFixture(async () => {
+        const f = await recommendationFixture();
+        const planId = f.resource.resourceId;
+        const slot = f.slots[1];
+        const evidence = captureApiSessionAdmission(f.request);
+        await grant(f.resource, f.editor, [read, coordinate,
+            {capability: 'activity.assignments.own.manage', responsibility: 'use', value: 'allow'}]);
+        await grant(f.event, f.editor, [read]);
+
+        // Free mode retains manual Recommendations while excluding automatic generation from this witness.
+        await AppDataSource.getRepository(ActivityPlan).update(planId, {assignmentMode: 'FREE', bindingDeadline: new Date('2020-01-01T00:00:00Z')});
+        const assignments = AppDataSource.getRepository(ActivityAssignment);
+        const placement = {entity: {id: planId}, item: {id: slot.id}, profile: {id: f.editor.id}};
+        const input = {recommendations: [{itemId: slot.id, profileId: f.editor.id, status: 'APPROVED' as const,
+            operation: 'ASSIGN' as const, manual: true}]};
+
+        // The same saved Profile initially lacks both recommendation candidate sources: registration and a committed plan assignment.
+        const before = await enterPermissionActivityRecommendations(planId, evidence);
+        expect(before.view.participantOptions.map(row => row.profileId)).not.toContain(f.editor.id);
+        await expect(applyPermissionActivityRecommendations(planId, input, evidence))
+            .rejects.toMatchObject({status: 400, cause: 'ACTIVITY_RECOMMENDATION_PARTICIPANT_REQUIRED'});
+        expect(await assignments.existsBy(placement)).toBe(false);
+
+        const attendance = {arrivalDate: '2027-05-31', departureDate: '2027-06-02'};
+        await AppDataSource.getRepository(Event).update(f.event.resourceId,
+            {startDate: attendance.arrivalDate, endDate: attendance.departureDate});
+        await AppDataSource.getRepository(EventRegistration).save({event: {id: f.event.resourceId}, profile: {id: f.editor.id}, ...attendance});
+        expect(await readPermissionActivitySlotActionView(planId, evidence))
+            .toMatchObject({canSelfAssign: false, currentEventId: f.event.resourceId,
+                capabilities: {rulesWorkspace: true, manageRecommendations: true}});
+        await expect(setPermissionActivitySelfAssignment(planId, slot.id, {assigned: true}, evidence)).rejects.toMatchObject({status: 403});
+
+        // The workspace can now stage and apply a manual row for the eligible Profile through the held coordinator writer.
+        const current = await enterPermissionActivityRecommendations(planId, evidence);
+        expect(current.completeReview).toBe(true);
+        expect(current.view.participantOptions.map(row => row.profileId)).toContain(f.editor.id);
+        const preview = await previewPermissionActivityRecommendations(planId, input, evidence);
+        expect(preview.warnings).toMatchObject([{recommendation: {itemId: slot.id, profileId: f.editor.id,
+            status: 'APPROVED', operation: 'ASSIGN', manual: true}, warnings: []}]);
+        await expect(applyPermissionActivityRecommendations(planId, {...input, overlapConfirmation: preview.overlapConfirmation}, evidence))
+            .resolves.toMatchObject({changed: true, generationOutcome: 'not-required'});
+        expect(await assignments.existsBy(placement)).toBe(true);
+        await expect(setPermissionActivitySelfAssignment(planId, slot.id, {assigned: false}, evidence)).rejects.toMatchObject({status: 403});
+        expect(await assignments.existsBy(placement)).toBe(true);
     }));
 
     it('prepares all Apply outcomes before native commit and retains committed AR03 assignments when the original Session changes before refresh', withIntegrationDatabaseFixture(async () => {
