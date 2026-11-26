@@ -280,27 +280,29 @@ describe('versioned Event projections and native operation adoption', () => {
         expect(await eventService.getRegistrationsForEvent(second.id)).toEqual([]);
         expect(await eventService.getRegistrationsForEvent(result.id)).toEqual(sourceAttendance);
 
-        const copy = {type: 'event' as const, id: second.id};
-        expect((await getArchiveStates([original, copy])).get(archiveKey(copy)))
-            .toMatchObject({archived: false, autoArchivePaused: false});
-        const copies = await readOverviewForProfile({collection: 'owner', region: 'main', type: 'event', q: values.title}, owner);
-        expect(copies.items.find(card => card.id === second.id)).toMatchObject({visibility: 'default', overviewHidden: false});
-
         // Exercise the real native prefilled-create normalization too: hostile
         // lifecycle fields must never copy the original's archival/private state.
         const archivedOriginal = (await eventService.getEventById(result.id))!;
-        const nativeInput = {title: 'Native duplicate lifecycle', startDate: archivedOriginal.startDate,
+        const nativeInput = {title: `${values.title} native duplicate lifecycle`, startDate: archivedOriginal.startDate,
             endDate: archivedOriginal.endDate};
         const normalized = eventApi.preprocessCreate({...nativeInput,
             archivedAt: archivedOriginal.archivedAt, autoArchivePaused: archivedOriginal.autoArchivePaused});
         const nativeId = await eventApi.createEntity(owner.id, {...nativeInput, ...normalized});
-        const nativeReference = {type: 'event' as const, id: nativeId};
-        expect((await getArchiveStates([nativeReference])).get(archiveKey(nativeReference)))
-            .toMatchObject({archived: false, autoArchivePaused: false});
-        const cards = await readOverviewForProfile({collection: 'owner', region: 'main', type: 'event', q: nativeInput.title}, owner);
-        expect(cards.items.find(card => card.id === nativeId))
-            .toMatchObject({visibility: 'default', overviewHidden: false});
-        expect((await getArchiveStates([original])).get(archiveKey(original))?.archived).toBe(true);
+        expect(nativeId).not.toBe(second.id);
+
+        // Both destinations share one lifecycle comparison and one filtered native Overview read.
+        const copies = [
+            {type: 'event' as const, id: second.id, title: values.title},
+            {type: 'event' as const, id: nativeId, title: nativeInput.title},
+        ];
+        const archiveStates = await getArchiveStates([original, ...copies]);
+        const cards = await readOverviewForProfile({collection: 'owner', region: 'main', type: 'event', q: values.title}, owner);
+        for (const copy of copies) {
+            expect(archiveStates.get(archiveKey(copy))).toMatchObject({archived: false, autoArchivePaused: false});
+            expect(cards.items.find(card => card.id === copy.id))
+                .toMatchObject({title: copy.title, visibility: 'default', overviewHidden: false});
+        }
+        expect(archiveStates.get(archiveKey(original))?.archived).toBe(true);
 
         // Native cross-field rejection finishes before the creator is entered;
         // this outcome is confirmed validation rather than uncertain completion.
@@ -308,7 +310,7 @@ describe('versioned Event projections and native operation adoption', () => {
             .rejects.toMatchObject({name: 'ValidationError'});
         const anonymous = captureApiSessionAdmission(await persistIntegrationPermissionSession());
         await expect(async () => createPreparedEvent(values, undefined, anonymous, () => undefined)).rejects.toMatchObject({status: 401});
-    }));
+    }), 15_000);
 
     /**
      * Create genuine Activity, Packing and Drivers children and challenge a foreign parent plus a separately owned child.

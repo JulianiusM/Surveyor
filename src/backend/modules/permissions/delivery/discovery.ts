@@ -22,7 +22,7 @@ import {getPreparedPermissionBatchOnManager, withPermissionQueryVariantsOnManage
 import {getPermissionOperation, getPermissionPairs} from '../catalogue/catalogue';
 import {isPermissionManagementResponsibility} from '../catalogue/values';
 import {preparedPermissionsAllow} from '../evaluation/compilation';
-import {permissionDuplicateAvailability, withPermissionActorRead} from '../reading/reading';
+import {permissionDuplicateAvailability, permissionOperationAllowed, withPermissionActorRead} from '../reading/reading';
 import {presentEntityCard} from '../../lib/presentation/entityCards';
 import {presentOverviewRegion} from '../../overview/presentation';
 import {getArchiveStates} from '../../entityArchival';
@@ -65,7 +65,7 @@ function captureNavigation(queries: readonly OverviewQuery[]): readonly Overview
 }
 
 /**
- * Prepare ordinary, description and independent Access Overview relations for one host's candidates.
+ * Prepare ordinary Read, description and Access management relations for one host's candidates.
  * The existing query owner captures that candidate scope once and validates its complete source
  * vocabulary once on the caller's held snapshot. Description adds its own Read prerequisite rather
  * than narrowing ordinary cards. Missing Profile identity throws; failed source evaluation becomes
@@ -78,7 +78,7 @@ async function readRelations(manager: EntityManager, recipient: PermissionRecipi
     const ordinary = {resourceType: type, recipient, context: 'ordinary' as const, requiredPairs};
     const managementPairs = getPermissionPairs(type).filter(pair => isPermissionManagementResponsibility(pair.responsibility));
 
-    // Inspect identical complete sources. A manager may qualify for Access independently of business Read.
+    // Compile Read and management authority from the same sources. The Access query requires both.
     const result = await withPermissionQueryVariantsOnManager(manager, [ordinary,
         {...ordinary, requiredPairs: [...requiredPairs, {capability: 'description.read', responsibility: 'use'}]},
         {...ordinary, context: 'access', requiredPairs: managementPairs, match: 'any'}],
@@ -248,17 +248,17 @@ export function readPermissionOverviewViews(request: PermissionDiscoveryRequest)
                 const mask = masks.get(archiveKey(source));
                 const archive = archives.get(archiveKey(source));
                 if (!archive || (source.type !== 'survey' && !mask)) throw new APIError('Overview action source unavailable', {}, 503);
-                const owner = sameUuid(recipient.profileId, snapshot.root.ownerId);
-                const manageable = read.query.collection === 'owner';
                 const survey = source.type === 'survey';
-                const managesArchive = survey ? owner : !!mask && !!getPermissionOperation(source.type, 'resource.archive.manage')
+                const surveyOwner = survey && sameUuid(recipient.profileId, snapshot.root.ownerId);
+                const manageable = read.query.collection === 'owner';
+                const managesArchive = survey ? surveyOwner : !!mask && !!getPermissionOperation(source.type, 'resource.archive.manage')
                     && preparedPermissionsAllow(mask, [{capability: 'resource.archive.manage', responsibility: 'use'}]);
 
                 // Administrable Activity, Packing and Drivers cards share the Settings rule.
                 // Event and Survey keep their established qualification and presentation.
                 const duplicateAvailability = manageable && !survey && source.type !== 'event' && mask
                     ? permissionDuplicateAvailability(mask)
-                    : {duplicate: manageable && (survey ? owner : recipient.accountKind === 'fullAccount' && !!mask
+                    : {duplicate: manageable && (survey ? surveyOwner : recipient.accountKind === 'fullAccount' && !!mask
                         && !!getPermissionOperation(source.type, 'resource.duplicate')
                         && preparedPermissionsAllow(mask, [{capability: 'resource.duplicate', responsibility: 'use'}]))};
                 const appearance = parentReadable ? {archived: direct || inherited, inheritedArchived: inherited,
@@ -268,7 +268,7 @@ export function readPermissionOverviewViews(request: PermissionDiscoveryRequest)
                     archive: managesArchive && !direct,
                     restore: managesArchive && parentReadable && direct && !inherited,
                     ...duplicateAvailability,
-                    remove: manageable && owner,
+                    remove: manageable && (survey ? surveyOwner : !!mask && permissionOperationAllowed(mask, 'resource.delete')),
                 };
                 return presentEntityCard(source, appearance, Object.values(capabilities).some(Boolean) ? {capabilities} : undefined);
             }

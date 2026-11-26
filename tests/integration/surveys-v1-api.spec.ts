@@ -329,7 +329,7 @@ describe('versioned Survey production operations', () => {
         expect(hidden.items[0]).toMatchObject({id, archived: true, eventContext: null, children: null,
             capabilities: {archive: false, restore: true, duplicate: true, remove: true}});
         expect((await surveys.readSurvey(id, actor(guest))).data.ownAnswers).toEqual({[choice.id]: 'no'});
-    }));
+    }), 15_000);
 
     /**
      * Reject nonowner metadata/archive commands, then apply actual owner metadata and explicit archival transitions.

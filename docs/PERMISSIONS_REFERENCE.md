@@ -41,7 +41,7 @@ and retained local drafts have their own presentation.
 
 For Activity, Packing and Drivers, ordinary cards in Overview's **Administrable entities** collection use the
 same Duplicate qualification as Settings. A granted guest gets the full-account explanation. Participation and
-Access-only rows do not receive the prerequisite. Source-copy reads and destination creation retain separate admission.
+Source-copy reads and destination creation retain separate admission.
 
 | Responsibility | Meaning |
 |---|---|
@@ -93,9 +93,9 @@ The backend captures the original Session and verifies the current actor for aut
 
 ### Entity settings
 
-The shared Settings dialog composes independently admitted General, Linked event, Access and Actions sections. An exact capability governs each editable field or operation, including title, description, header, archive, duplicate and Event configuration. Deletion keeps its ownership check. Standalone Survey settings keep owner-only properties and lifecycle actions.
+The shared Settings dialog composes independently admitted General, Linked event, Access and Actions sections. An exact capability governs each editable field or operation, including title, description, header, archive, duplicate, Delete and Event configuration. Permanent deletion requires ordinary Read followed by Delete. When an Event deletion also removes linked tools, each tool requires its own ordinary Read and a Delete decision independent of Event inheritance. Delete can be explicitly inherited for ordinary operations and granted through eligible permission links. It starts at Inherit and is absent from inheritance defaults. Standalone Survey settings keep owner-only properties and lifecycle actions.
 
-For the four general hosts, [Access](../contracts/api/v1/access.yaml) owns exact policy GET, read-only POST review and the reviewed PATCH. Audience, eligible Personal targets and Groups use controlled projections, with separate candidate discovery and Group qualification. The browser submits exact targets and opaque edit evidence. After a conflict it reconciles against a fresh authorized read before a new review. Unknown results use reconciliation and do not replay a write. Management-only Overview Access has its own admitted entry independently of ordinary Read. The review owner prepares email for actual committed Personal policy changes through the existing sender.
+For the four general hosts, [Access](../contracts/api/v1/access.yaml) owns exact policy GET, read-only POST review and the reviewed PATCH. Ordinary Read is required before Access inspection or administration. Audience, eligible Personal targets and Groups use controlled projections, with separate candidate discovery and Group qualification. Fixed task presets and scoped bulk changes stage editable policy cells in the existing draft. The browser submits exact targets and opaque edit evidence. After a conflict it reconciles against a fresh authorized read before a new review. Unknown results use reconciliation and do not replay a write. The review owner prepares email for actual committed Personal policy changes through the existing sender.
 
 The Event picker publishes authorized destinations, including eligible ended or archived Events. Creating or switching an association checks the actual selected Event, the child’s operation and the expected prior association as applicable. Later changes use reviewed consequences and recheck the exact association under parent/child locks. A supported Event-side unlink checks the Event authority and the exact known child relationship. Optional inheritance editing only changes applicable optional pairs. Review, policy change, and link to an Event are distinct operations.
 

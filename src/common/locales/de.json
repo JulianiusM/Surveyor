@@ -1676,6 +1676,10 @@
       "permissions": {
         "capability": {
           "resource": {
+            "delete": {
+              "label": "Ressource löschen",
+              "help": "Diese Ressource über die bestehende Löschfunktion dauerhaft löschen."
+            },
             "read": {
               "label": "Eintrag öffnen",
               "help": "Öffne den Eintrag. Für geschützte Informationen und Aktionen gelten eigene Berechtigungen."
@@ -1965,6 +1969,20 @@
                 }
               }
             }
+          }
+        },
+        "draftActions": {
+          "task": "Berechtigungsvorlage",
+          "bulk": "Sammeländerung",
+          "stage": "Auf Entwurf anwenden",
+          "included": "Enthaltene Berechtigungen",
+          "excluded": "Ausgeschlossene Berechtigungen",
+          "blocked": "Für diese Vorlage müssen alle enthaltenen Berechtigungen bearbeitbar sein.",
+          "recipes": {
+            "basic": "Grundlegender Lesezugriff",
+            "self": "Eigene Teilnahme",
+            "own": "Eigene Einträge erstellen",
+            "coordination": "Zuweisungen koordinieren"
           }
         },
         "openAccess": "Zugriffseinstellungen öffnen",

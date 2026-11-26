@@ -27,7 +27,7 @@ import type {FrontendCreationCollector, FrontendCreationOptions} from './Fronten
 import type {PermissionCreationDrafts} from '../../frontend/composables/entity/permissionCreationDraft';
 import type {Ref, UnwrapNestedRefs} from 'vue';
 import type {PublicProfileReferenceContract} from '../shared/ApiSchemas';
-import type {NormalizedPermissionResourceContract} from '../shared/ApiSchemas';
+import type {NormalizedPermissionEditorPairContract, NormalizedPermissionResourceContract} from '../shared/ApiSchemas';
 
 /** Undefined means no selected starter, distinct from an explicit local Inherit. No existing resource/token is manufactured. */
 export type PermissionCreationDraftValues = Record<string, NormalizedPermissionLocalValueContract | undefined>;
@@ -98,6 +98,19 @@ export interface PermissionCreationEditorProps {
 
 /** Each exact tuple is one scalar field in the existing metadata draft, including explicit Inherit. */
 export type PermissionAccessDraftValues = Record<string, NormalizedPermissionLocalValueContract>;
+
+/** Supplies the current, visible policy choices for a local Access transformation preview. */
+export interface PermissionDraftActionsProps {
+    resourceType: NormalizedPermissionResourceContract['resourceType'];
+    pairs: readonly NormalizedPermissionEditorPairContract[];
+    labels: PermissionAccessEditorLabels;
+    disabled: boolean;
+}
+
+/** The owned draft receives only the displayed exact changes, before its normal reviewed Save. */
+export interface PermissionDraftActionsEmits {
+    apply: [pairs: readonly NormalizedPermissionPairContract[], value: NormalizedPermissionLocalValueContract];
+}
 export type PermissionAccessDraftSnapshot = FrontendMetadataSnapshot<PermissionAccessDraftValues>;
 export type PermissionAccessSubmittedValues = Record<string, PermissionAccessDraftValues>;
 export type PermissionAccessEntryIntent = NormalizedPermissionPersonalEntryChangeContract['entry'];

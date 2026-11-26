@@ -18,7 +18,6 @@ import type {SessionLike, PermissionAuthorityContext, PermissionReadContext} fro
 
 import {comparisonToken, requireFieldComparison} from '../api/transport';
 import {ApiProblem} from '../api/errors';
-import {sameUuid} from '../../../common/lib/uuid';
 import {assertEntityPropertyContext} from '../event/linkage';
 import {withListRootLock} from '../database/services/ListService';
 import {getArchiveSnapshot} from '../database/services/EntityLifecycleService';
@@ -40,12 +39,12 @@ const readRoot = {packing: getPackingSnapshotRoot, drivers: getDriversSnapshotRo
 const writeProperties = {packing: updatePackingListProperties, drivers: updateDriversListProperties};
 
 /** Qualify the ordinary Settings entry and its finite controls from one admitted list snapshot. */
-export function permissionListSettingsActions(context: PermissionReadContext, ownerId: EntityBase['ownerId']) {
+export function permissionListSettingsActions(context: PermissionReadContext) {
     const editableFields = admittedListFields(context);
     const editHeader = permissionOperationAllowed(context, 'resource.header.edit');
     const manageArchive = permissionOperationAllowed(context, 'resource.archive.manage');
     const {duplicate, duplicateRequiresAccount} = permissionDuplicateAvailability(context);
-    const remove = sameUuid(ownerId, context.recipient.profileId);
+    const remove = permissionOperationAllowed(context, 'resource.delete');
     const linkEvent = !!context.recipient.profileId && permissionReadAllows(context, {capability: 'connections.read', responsibility: 'use'})
         && permissionReadAllows(context, {capability: 'connections.manage', responsibility: 'use'});
     const available = editableFields.length > 0 || editHeader || manageArchive || duplicate || duplicateRequiresAccount || remove || linkEvent;
@@ -60,7 +59,7 @@ export function readPermissionListSettings(type: ListType, id: string,
         const root = requireRoot(await readRoot[type](manager, context.resource.resourceId));
         const reference = {type, id: root.id};
         const {available, editableFields, editHeader, manageArchive, duplicate, duplicateRequiresAccount, remove, linkEvent} =
-            permissionListSettingsActions(context, root.ownerId);
+            permissionListSettingsActions(context);
         if (!available) throw new ApiProblem('FORBIDDEN');
 
         // Only an independently readable parent contributes identity or inherited lifecycle information.

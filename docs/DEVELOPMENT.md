@@ -103,11 +103,10 @@ The entity/migration index is generated and ignored, so a clean clone must gener
 
 ```bash
 npm run generate
-npm run typeorm:sync
 npm run typeorm:migrate
 ```
 
-This sequence is only for a new empty disposable development database. `schema:sync` constructs the current entity schema; the migration run records and applies migrations needed for migration history, triggers, and conditional adjustments. Existing databases follow [Database and Migrations](DATABASE.md).
+The migration command creates the application tables, required trigger, and native TypeORM history on a new empty disposable development database. Existing databases follow [Database and Migrations](DATABASE.md).
 
 The convenience command below drops the selected schema first and is therefore destructive:
 

@@ -14,6 +14,7 @@ import type {
     PermissionActorReadAction,
     PermissionActorSessionRead,
     PermissionOperationBlock,
+    PermissionOperationGrantDenial,
     PermissionReadContext,
     PermissionResourceReadAction,
     PermissionResourceReadRequest,
@@ -109,9 +110,10 @@ export function permissionReadAllows(context: PermissionReadContext, pair: Permi
     return context.allowedPairs.some(allowed => samePermissionPair(allowed, pair));
 }
 
-/** Advertise the prepared Settings entrance from the current controlled Profile's admitted management pairs. */
+/** Advertise Access after ordinary Read and current Profile management both qualify. */
 export function preparedAccessSettingsHint(context: PermissionReadContext) {
-    return context.recipient.profileId && context.allowedPairs.some(pair => isPermissionManagementResponsibility(pair.responsibility))
+    return context.recipient.profileId && permissionReadAllows(context, ordinaryRead)
+        && context.allowedPairs.some(pair => isPermissionManagementResponsibility(pair.responsibility))
         ? {preparedAccess: true as const} : {};
 }
 
@@ -120,18 +122,25 @@ export function preparedAccessSettingsHint(context: PermissionReadContext) {
  * An admitted point read and a complete mask from the same held snapshot supply equivalent pair evidence.
  * A grant can exist even when a concrete command needs an actor or saved relationship.
  */
-export function permissionOperationGranted(context: PermissionReadContext | PreparedPermissionMask,
-    capability: PermissionCapabilityId): boolean {
+export function permissionOperationGrantDenial(context: PermissionReadContext | PreparedPermissionMask,
+    capability: PermissionCapabilityId): PermissionOperationGrantDenial | undefined {
     const operation = getPermissionOperation(context.resource.resourceType, capability);
-    if (!operation?.contexts.includes('ordinary')) return false;
+    if (!operation?.contexts.includes('ordinary')) return 'use';
 
     /** Read the exact Use from the supplied point projection or the complete batch mask. */
     function allowsUse(required: PermissionCapabilityId): boolean {
         const pair = {capability: required, responsibility: 'use'} as const;
         return 'allowedPairs' in context ? permissionReadAllows(context, pair) : preparedPermissionsAllow(context, [pair]);
     }
-    return allowsUse(capability) && operation.requiredReads.filter(requirement => requirement.context === 'ordinary')
-        .every(requirement => requirement.capabilities.every(allowsUse));
+    if (!operation.requiredReads.filter(requirement => requirement.context === 'ordinary')
+        .every(requirement => requirement.capabilities.every(allowsUse))) return 'read';
+    return allowsUse(capability) ? undefined : 'use';
+}
+
+/** Check whether all declared ordinary reads and the exact Use qualify for this host operation. */
+export function permissionOperationGranted(context: PermissionReadContext | PreparedPermissionMask,
+    capability: PermissionCapabilityId): boolean {
+    return permissionOperationGrantDenial(context, capability) === undefined;
 }
 
 /** Classify what the already granted command needs, using the caller's saved ownership comparison. */
@@ -144,7 +153,8 @@ export function permissionOperationBlockedReason(context: Pick<PermissionReadCon
 }
 
 /** Authorize an ordinary command only after both its grant and its declared prerequisites are satisfied. */
-export function permissionOperationAllowed(context: PermissionReadContext, capability: PermissionCapabilityId, owned = false): boolean {
+export function permissionOperationAllowed(context: PermissionReadContext | PreparedPermissionMask,
+    capability: PermissionCapabilityId, owned = false): boolean {
     return permissionOperationGranted(context, capability) && !permissionOperationBlockedReason(context, capability, owned);
 }
 

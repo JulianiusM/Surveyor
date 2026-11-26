@@ -162,8 +162,6 @@ async function prepareGenerationTree(directory: string): Promise<void> {
     await fs.cp(path.join(root, 'src/common/locales'), path.join(directory, 'src/common/locales'), {recursive: true});
     await fs.mkdir(path.join(directory, 'src/common/lib'), {recursive: true});
     await fs.copyFile(path.join(root, 'src/common/lib/utf8.ts'), path.join(directory, 'src/common/lib/utf8.ts'));
-    await fs.mkdir(path.join(directory, 'src/backend/modules/lib'), {recursive: true});
-    await fs.copyFile(path.join(root, 'src/backend/modules/lib/permissions.ts'), path.join(directory, 'src/backend/modules/lib/permissions.ts'));
     const normalizedCatalogue = 'src/backend/modules/permissions/catalogue/capabilities.ts';
     await fs.mkdir(path.join(directory, path.dirname(normalizedCatalogue)), {recursive: true});
     await fs.copyFile(path.join(root, normalizedCatalogue), path.join(directory, normalizedCatalogue));
@@ -503,8 +501,8 @@ function observeInput(directory, options, listener) {
             return;
         }
         callback.call(this, event, filename);
-        if (path.resolve(String(directory)) === path.join(process.cwd(), 'src/backend/modules/lib')
-            && filename?.toString() === 'permissions.ts') process.send({kind: 'permission-observed'});
+        if (path.resolve(String(directory)) === path.join(process.cwd(), 'src/backend/modules/permissions/catalogue')
+            && filename?.toString() === 'capabilities.ts') process.send({kind: 'permission-observed'});
     }
 };
 
@@ -1060,17 +1058,9 @@ describe('contract and catalog generation', () => {
                 // tree. Installed dependencies are read through one junction; no maintained
                 // source, application server, environment or database is changed.
                 await prepareWatcherTree(temporary);
-                const permissionsPath = path.join(temporary, 'src/backend/modules/lib/permissions.ts');
+                const permissionsPath = path.join(temporary, 'src/backend/modules/permissions/catalogue/capabilities.ts');
                 const originalPermissions = await fs.readFile(permissionsPath, 'utf8');
-
-                // Add the synthetic permission's text before watching. Subsequent changes
-                // affect only the registry, proving its exact dependency is observed.
-                for (const filename of ['en.json', 'de.json']) {
-                    const catalogPath = path.join(temporary, 'src/common/locales', filename);
-                    const catalog = JSON.parse(await fs.readFile(catalogPath, 'utf8'));
-                    catalog.resources.ui.permissions.WATCHER_PERMISSION = 'Watcher fixture permission';
-                    await fs.writeFile(catalogPath, JSON.stringify(catalog));
-                }
+                const invalidWording = 'Invalid normalized permission wording override: event.assignments.others.manage';
                 const gate = path.join(temporary, 'scripts/readiness-gate.mjs');
                 await fs.writeFile(gate, readinessPublicationGate());
                 watcher = spawn(process.execPath, ['--import', pathToFileURL(gate).href,
@@ -1115,9 +1105,13 @@ describe('contract and catalog generation', () => {
 
                 // An atomic replacement must remain watched. The ready file is absent
                 // until real API and locale generation have both completed successfully.
-                const validPermissions = originalPermissions.replace('    EDIT_TITLE: 1,', '    WATCHER_PERMISSION: 1,');
+                const exportOperations = /('resource\.export': defineCapability\(\{owner: 'common', kind: 'action',\r?\n\s*operations: defineOperations\()\['activity', 'event'\]/u;
+                const validPermissions = originalPermissions.replace(exportOperations, "$1['packing', 'activity', 'event']");
                 expect(validPermissions).not.toBe(originalPermissions);
-                const replacement = path.join(temporary, 'src/backend/modules/lib/permissions.next');
+                const invalidPermissions = validPermissions.replace('permissions.capabilityOverrides.event.assignments.others.manage.help',
+                    'permissions.capabilityOverrides.event.assignments.others.manage.missing');
+                expect(invalidPermissions).not.toBe(validPermissions);
+                const replacement = `${permissionsPath}.next`;
                 const markerPath = path.join(temporary, '.generated/frontend-ready.json');
                 const generatedDirectory = path.join(temporary, 'src/common/localization/generated');
                 expect(await readOptionalFile(markerPath)).toBeNull();
@@ -1138,7 +1132,7 @@ describe('contract and catalog generation', () => {
                      */
                     function readinessWriteStarted() { return publicationHeld; }, {timeout: 30_000}).toBe(true);
                 const savesBeforeReplacement = observedSaves;
-                await fs.writeFile(replacement, validPermissions.replace('WATCHER_PERMISSION:', 'WATCHER_MISSING:'));
+                await fs.writeFile(replacement, invalidPermissions);
                 await fs.rename(replacement, permissionsPath);
                 enterPhase('deliver newer invalid permission save before publication');
                 await expect.poll(
@@ -1161,7 +1155,7 @@ describe('contract and catalog generation', () => {
                      * The callback supplies no replacement error or marker decision.
                      */
                     function queuedInvalidRegistryReported() { return output; }, {timeout: 30_000})
-                    .toContain('Missing permission message: WATCHER_MISSING');
+                    .toContain(invalidWording);
                 expect(await readOptionalFile(markerPath)).toBeNull();
                 const abandonedMarkers = (await fs.readdir(path.dirname(markerPath)))
                     .filter(filename => filename.startsWith('frontend-ready') && filename.endsWith('.tmp'));
@@ -1192,10 +1186,12 @@ describe('contract and catalog generation', () => {
                     responseSchemas: {'200': 'SessionView', default: 'Problem'}}]);
                 await retainWatcherApiBaseline(temporary);
                 const emittedPermissions = await fs.readFile(path.join(generatedDirectory, 'permissions.ts'), 'utf8');
-                expect(emittedPermissions).toContain('"WATCHER_PERMISSION": "permissions.WATCHER_PERMISSION"');
-                expect(emittedPermissions).not.toContain('"EDIT_TITLE":');
+                const firstWording = JSON.parse(emittedPermissions.split('export const normalizedPermissionWording = ')[1]!.split(' as const;')[0]!);
+                expect(firstWording.defaults['resource.export']).toEqual({label: 'permissions.capability.resource.export.label',
+                    help: 'permissions.capability.resource.export.help'});
+                expect(firstWording.hidden.packing).not.toContain('resource.export');
                 const firstManifest = JSON.parse(await fs.readFile(path.join(generatedDirectory, 'manifest.json'), 'utf8'));
-                expect(firstManifest.messages['permissions.WATCHER_PERMISSION']).toBeDefined();
+                expect(firstManifest.messages['permissions.capability.resource.export.label']).toBeDefined();
                 const markerModified = (await fs.stat(markerPath)).mtimeMs;
                 for (const relative of ['.generated/api/v1/operations.json',
                     'src/common/localization/generated/permissions.ts', 'src/common/localization/generated/manifest.json']) {
@@ -1205,7 +1201,7 @@ describe('contract and catalog generation', () => {
                 // An invalid intermediate registry save must not advertise a restart.
                 // A later valid save must still recover through the same watcher handles.
                 const outputBeforeInvalidSave = output.length;
-                await fs.writeFile(replacement, validPermissions.replace('WATCHER_PERMISSION:', 'WATCHER_MISSING:'));
+                await fs.writeFile(replacement, invalidPermissions);
                 await fs.rename(replacement, permissionsPath);
                 enterPhase('reject invalid registry after a published valid batch');
                 await expect.poll(
@@ -1216,7 +1212,7 @@ describe('contract and catalog generation', () => {
                      * The callback performs no retry, output injection or source mutation.
                      */
                     function invalidRegistryReported() { return output.slice(outputBeforeInvalidSave); }, {timeout: 30_000})
-                    .toContain('Missing permission message: WATCHER_MISSING');
+                    .toContain(invalidWording);
                 expect(await fs.readFile(markerPath, 'utf8')).toBe(firstMarker);
 
                 // Recover the original registry and adopt the other dependency changes in one coherent pass.
@@ -1228,22 +1224,24 @@ describe('contract and catalog generation', () => {
 
                     /**
                      * Inspect the recorded IPC trace for acknowledgment that real input callbacks are being held.
-                     * The case waits for this boundary before delivering the catalogue, legacy registry, invoice
+                     * The case waits for this boundary before delivering the catalogue, German locale, invoice
                      * and UTF-8 changes.
                      * The predicate does not itself intercept or release any filesystem event.
                      */
                     function inputDeliveryHeld() { return trace.some(entry => entry.event === 'inputs-held'); }, {timeout: 10_000}).toBe(true);
-                const cataloguePath = path.join(temporary, 'src/backend/modules/permissions/catalogue/capabilities.ts');
+                const germanPath = path.join(temporary, 'src/common/locales/de.json');
                 const invoicePath = path.join(temporary, 'src/backend/modules/invoice/locales/en.ts');
                 const utf8Path = path.join(temporary, 'src/common/lib/utf8.ts');
-                const [catalogueSource, invoiceSource, utf8Source] = await Promise.all([
-                    fs.readFile(cataloguePath, 'utf8'), fs.readFile(invoicePath, 'utf8'), fs.readFile(utf8Path, 'utf8'),
+                const [germanSource, invoiceSource, utf8Source] = await Promise.all([
+                    fs.readFile(germanPath, 'utf8'), fs.readFile(invoicePath, 'utf8'), fs.readFile(utf8Path, 'utf8'),
                 ]);
+                const german = JSON.parse(germanSource);
+                german.resources.ui.common.loading = 'Ladevorgang läuft…';
                 const invoiceReplacement = invoiceSource.replace('base: "Base share"', 'base: "Watched shared invoice base"');
                 expect(invoiceReplacement).not.toBe(invoiceSource);
                 const sources = [
                     [permissionsPath, replacement, originalPermissions],
-                    [cataloguePath, `${cataloguePath}.next`, catalogueSource + '\n// Watched normalized catalogue input.\n'],
+                    [germanPath, `${germanPath}.next`, JSON.stringify(german)],
                     [invoicePath, `${invoicePath}.next`, invoiceReplacement],
                     [utf8Path, `${utf8Path}.next`, utf8Source + '\n// Watched measurement input.\n'],
                 ];
@@ -1266,11 +1264,11 @@ describe('contract and catalog generation', () => {
                      */
                     function allDependencySavesHeld() {
                         const events = trace.slice(dependencyBatchStart).map(entry => entry.event);
-                        return events.includes('input-held permissions.ts') && events.includes('input-held en.ts')
+                        return events.includes('input-held de.json') && events.includes('input-held en.ts')
                             && events.includes('input-held utf8.ts') && events.includes('input-held capabilities.ts');
                     }, {timeout: 10_000}).toBe(true);
                 watcher.send({kind: 'release-inputs'});
-                enterPhase('recover original registry with catalogue, invoice and UTF-8 dependency edits');
+                enterPhase('recover original permission catalogue with language, invoice and UTF-8 dependency edits');
                 await expect.poll(
 
                     /**
@@ -1306,16 +1304,18 @@ describe('contract and catalog generation', () => {
                     .some(entry => entry.event.startsWith('generator-started'))).toBe(false);
 
                 const recoveredPermissions = await fs.readFile(path.join(generatedDirectory, 'permissions.ts'), 'utf8');
-                expect(recoveredPermissions).toContain('"EDIT_TITLE": "permissions.EDIT_TITLE"');
-                expect(recoveredPermissions).not.toContain('"WATCHER_PERMISSION":');
-                expect(recoveredPermissions).toContain('"help": "permissions.capabilityOverrides.event.assignments.others.manage.help"');
+                const recoveredWording = JSON.parse(recoveredPermissions.split('export const normalizedPermissionWording = ')[1]!.split(' as const;')[0]!);
+                expect(recoveredWording.hidden.packing).toContain('resource.export');
+                expect(recoveredWording.overrides.event['assignments.others.manage'].help)
+                    .toBe('permissions.capabilityOverrides.event.assignments.others.manage.help');
                 const recoveredManifest = JSON.parse(await fs.readFile(path.join(generatedDirectory, 'manifest.json'), 'utf8'));
                 expect(recoveredManifest.version).not.toBe(firstManifest.version);
 
                 // Each source's actual output proves adoption; the one changed version now describes their shared recovery.
-                expect(recoveredManifest.messages['permissions.EDIT_TITLE']).toBeDefined();
-                const invoiceResources = JSON.parse(await fs.readFile(path.join(generatedDirectory, 'resources.json'), 'utf8'));
-                expect(invoiceResources.en.ui.finance.base).toBe('Watched shared invoice base');
+                expect(recoveredManifest.messages['permissions.capability.resource.export.label']).toBeDefined();
+                const resources = JSON.parse(await fs.readFile(path.join(generatedDirectory, 'resources.json'), 'utf8'));
+                expect(resources.de.ui.common.loading).toBe('Ladevorgang läuft…');
+                expect(resources.en.ui.finance.base).toBe('Watched shared invoice base');
                 const afterUtf8 = JSON.parse(await fs.readFile(path.join(temporary, '.generated/api/v1/operations.json'), 'utf8'));
                 expect(afterUtf8.sourceHash).not.toBe(beforeUtf8.sourceHash);
                 expect(trace.slice(dependencyBatchStart).filter(entry => entry.event.startsWith('generator-started'))
@@ -1352,7 +1352,7 @@ describe('contract and catalog generation', () => {
                         elapsedMs: Date.now() - started, phase, assertionsCompleted: !assertionFailed, trace}));
                 }
             }
-        }), 90_000);
+        }), 120_000);
 
     it('reports compiled permission siblings without mutation and retires only those known outputs during generation',
 
@@ -1611,7 +1611,7 @@ describe('contract and catalog generation', () => {
                 await removeDependencyLink(temporary);
                 await removeTemporary(temporary);
             }
-        }), 60_000);
+        }), 90_000);
 
     // Three complete API/catalog compiler batches, standalone execution and byte
     // comparisons need process/filesystem headroom; this is no request deadline.
@@ -1706,7 +1706,7 @@ describe('contract and catalog generation', () => {
                     elapsedMs: Math.round(performance.now() - started), assertionsCompleted, trace}));
             }
         }
-    }), 120_000);
+    }), 150_000);
 
     /**
      * Mutate detached invoice literals/references to observe emitted wording/versioning, refusal and

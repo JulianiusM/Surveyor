@@ -1152,7 +1152,7 @@ function page(next: number): void {
                         @expand="expand"
                         @page="page"
                     />
-                    <!-- A prepared Access destination is independently supplied by the host. These entries never open an ordinary card or expose its actions. -->
+                    <!-- The host supplies direct Access shortcuts for readable resources. -->
                     <ul v-if="openPreparedAccess && displayed.accessEntries?.length" class="list-group list-group-flush">
                         <li v-for="entry in displayed.accessEntries" :key="entry.resource.resourceType + ':' + entry.resource.resourceId"
                             class="list-group-item d-flex justify-content-between align-items-center gap-2">

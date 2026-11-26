@@ -159,7 +159,7 @@ export function preparePermissionListActions<Type extends ListType>(type: Type, 
     }
 
     // Settings entry summarizes available operations, without making inspection an ordinary action grant.
-    const {available: manageSettings, editableFields} = permissionListSettingsActions(context, root.ownerId);
+    const {available: manageSettings, editableFields} = permissionListSettingsActions(context);
     const editTitle = editableFields.includes('title');
     const editDescription = editableFields.includes('description');
     return {capabilities: {editTitle, editDescription, selfAssign: permissionOperationAllowed(context, 'self.contribute'),

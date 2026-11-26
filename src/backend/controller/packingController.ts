@@ -24,7 +24,8 @@ import type {MutationResultContract} from '../../types/shared/ApiSchemas';
  * limitations under the License.
  */
 
-import type {SessionLike, PermissionCleanupAdmission} from '../../types/server/PermissionTypes';
+import type {SessionLike, PermissionCleanupAdmission, PermissionRootDeletionOptions} from '../../types/server/PermissionTypes';
+import type {ApiSessionAdmissionEvidence} from '../../types/server/ApiServerTypes';
 import type {ListMembershipTransport} from '../../types/server/ListTypes';
 import type {PackingInitialItems, PackingCopyItems} from '../../types/server/PackingTypes';
 import type {EntityBase} from '../../types/server/UserTypes';
@@ -35,13 +36,12 @@ import type {PackingList} from '../modules/database/entities/packing/PackingList
 
 import Joi from 'joi';
 import {applyListItemPatch, createListItem} from '../modules/lists/management/items';
-import {withListRootLock} from '../modules/database/services/ListService';
 import {applyListMembership} from '../modules/lists/membership';
 import {saveListMetadata} from '../modules/lists/metadata';
 import {normalizeBasicProperties} from './entity/properties';
 import {hasAccountProfile} from './userController';
 import * as packingService from '../modules/database/services/PackingService';
-import {deleteRootWithPermissionState} from '../modules/permissions/management/cleanup';
+import {deletePermissionRoot} from '../modules/permissions/management/cleanup';
 import {ApiProblem} from '../modules/api/errors';
 import {requireApiProfileId} from '../modules/api/session';
 import {APIError, ValidationError} from '../modules/lib/errors';
@@ -169,24 +169,17 @@ export async function fetchForView(list: PackingList, req: Request) {
     };
 }
 
-/** Check existing ownership and compose permission cleanup with this feature's deletion DBAL. */
-export async function deleteEntity(list: Pick<PackingList, 'id' | 'ownerId'>, session: SessionLike, manager?: EntityManager,
-    admitted?: PermissionCleanupAdmission) {
-
-    // Permanent deletion requires the actual owning Profile, including a guest owner.
-    if (!sameUuid(session.profile?.id, list.ownerId)) throw new APIError('Forbidden', {}, 403);
-    return deleteRootWithPermissionState({type: 'packing', id: list.id},
+/** Use shared Read/Delete admission and the native Packing writer; return its saved header after commit. */
+export function deleteEntity(list: Pick<PackingList, 'id'>, input: SessionLike | ApiSessionAdmissionEvidence,
+    options?: PermissionRootDeletionOptions): Promise<string | undefined> {
+    return deletePermissionRoot({type: 'packing', id: list.id}, input,
         async function removeStoredList(transaction, current) {
 
             // Select the committed header cleanup reference from the same locked row as the permanent deletion.
             const stored = requireList(await packingService.getPackingSnapshotRoot(transaction, current.id));
             await packingService.deletePackingList(current.id, transaction);
             return stored.headerImg ?? undefined;
-        }, manager,
-        async function admitCurrentList(transaction, current) {
-            if (!sameUuid(session.profile?.id, current.ownerId)) throw new APIError('Forbidden', {}, 403);
-            await admitted?.(transaction, current);
-        });
+        }, options);
 }
 
 // ---------- API ----------
@@ -314,22 +307,16 @@ export function requirePackingCreation(session: SessionLike): void {
     if (!hasAccountProfile(session)) throw new ApiProblem('FORBIDDEN');
 }
 
-/** Hard-delete the current owned list through root locking and shared permission cleanup, then retire its stored image.
- * Optional Event scope and cleanup admission are checked under the existing boundary; archival remains separate. */
+/** Delete through the same admitted list command and retire its saved image after commit. */
 export async function deletePackingList(id: string, session: SessionLike, expectedEventId?: string,
     admitted?: PermissionCleanupAdmission): Promise<MutationResultContract> {
-    requireApiProfileId(session);
-    const oldPath = await withListRootLock('packing', id, async function removeList(manager, row) {
-        const list = requireList(row);
+    const oldPath = await deleteEntity({id}, session, {async admit(manager, context) {
+        const root = context.write.root!;
 
-        // An Event-hosted command must still address this parent when the existing
-        // root lock is acquired. Ordinary Packing deletion has no parent condition.
-        if (expectedEventId !== undefined && list.eventId !== expectedEventId) throw new ApiProblem('ENTITY_CONTEXT_CHANGED');
-
-        // Check the locked current owner, independently of account-only creation admission
-        // and administrator grants. Profile ownership also includes an established guest.
-        return deleteEntity(list, session, manager, admitted);
-    });
+        // Check the actual saved Event on the held transaction when the caller supplied an expected host.
+        if (expectedEventId !== undefined && !sameUuid(root.eventId, expectedEventId)) throw new ApiProblem('ENTITY_CONTEXT_CHANGED');
+        await admitted?.(manager, root);
+    }});
     if (oldPath) removeImage(oldPath);
     return {changed: true};
 }

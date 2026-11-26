@@ -5,9 +5,9 @@ documentation-metadata
 audience: maintainers investigating prior decisions, defects and verification
 owner: permission rework maintainers
 status: historical
-last-verified: 2026-11-25
+last-verified: 2026-11-26
 verification-baseline: docs-baseline-2026-09-06-d14
-verification-scope: retained decisions and source reviews, frozen V1 verdict and exact repair evidence
+verification-scope: retained decisions and source reviews, frozen V3 verdict and exact repair evidence
 source-anchors: docs/permission-rework/AUTHORIZATION.md; docs/permission-rework/HANDOVER_AUDIT.md; docs/permission-rework/CONCEPT_ADAPTATION_HANDOFF.md; docs/permission-rework/FUTURE_PHASE_CONTRACTS.md; docs/permission-rework/IMPLEMENTATION_PLAN.md
 next-review: material-new-history-or-correction
 -->
@@ -17,6 +17,280 @@ This is the single consolidated evidence record for the permission rework. Curre
 [concept](../SURVEYOR_PERMISSION_CONCEPT.md) and [phase contracts](../FUTURE_PHASE_CONTRACTS.md), and actual decision
 scope in [authorization](../AUTHORIZATION.md). Historical execution and review do not grant implementation authority.
 The current repair request rejects earlier blanket compliance claims; nothing here restores them.
+
+## 26 November reconciliation baseline
+
+The independent audit used source `7a6633d` and consumed its one approved broad batch. The guarded MariaDB all-runner
+and separate MySQL compatibility stage completed naturally. Vitest passed 3,416 cases and timed out in 11. The built
+Chromium stage passed 164 of 165, and the client, source and disabled-authentication stages passed. MySQL passed all
+68 selected cases in 351,315 ms. The batch took 5,784,635 ms, including setup and cleanup. Both disposable database
+containers and the private MySQL DDL manifest were removed. The native reports and cleanup receipt are under
+`artifacts/permission-review-7a6633d/` and retain the audit source and registry identities.
+
+The serialized integration phase took 51 minutes 21 seconds on this workstation. The captured file durations
+attribute about 30 minutes to the permissions group, including about 15 minutes in its legacy Profile migration
+file. Built Chromium took 23 minutes and executable tooling took 25 minutes. These local stage timings identify
+workload costs. They do not establish the hosted critical path or the effect of the later shard changes.
+
+The replacement binary Event cohort passed its single MariaDB case in 6.224 seconds. The last local invocation
+took 1,167.10 seconds, with Vitest attributing 99% to transforms. The native report records one case and retains the
+focused attempt against both former semantic identities. The wrapper’s stricter watch flag remains false. All 43
+Windows notifications match post-exit source reads, the before/after hashes match, and none of the notified paths
+had a write during the run. The case file had no notification. The owned database and private Vite cache were removed.
+
+The prior populated upgrade and synchronization results used a synthetic predecessor built from current metadata.
+The maintainer confirmed the deliberate Guest migration removal and subsequently chose the post-Guest starting point.
+The released `v0.2.0-rc.6` TypeORM data source produced the predecessor schema with one recorded migration on each
+disposable engine. The MariaDB 10.11 capture produced native UUID columns, including the Guest key. The MySQL
+8.0 capture produced text keys. This evidence derives from the pinned release source and does not describe manual
+changes on an installed database.
+
+The focused ordered upgrade stopped at `AddProfiles1785610467095` on both engines, after the recorded original
+trigger and the next four migrations. MariaDB refused the native Guest reference. MySQL refused the known retiring
+index on `drivers_assignments.user_id`. Neither failure was a test timeout and neither advanced to a later
+migration. The fixture receipts and both focused attempts are retained under `artifacts/permission-review-7a6633d/`.
+
+## 26 November R12P released installation rehearsal
+
+The single approved serial MariaDB and MySQL rehearsal used `v0.2.3-rc.12` commit `3590f85` and pinned TypeORM
+1.1.0. The released `schema:sync` command completed on both engines. The released registry stopped during its own
+`migration:run` on each engine. MariaDB 10.11.14 recorded four migrations before `AddItemOwners` attempted a
+foreign key from `packing_items.guest_id` (`varchar(36)`) to `guests.id` (`uuid`) and received InnoDB errno 150.
+MySQL 8.0.46 recorded five migrations before `AddProfiles` attempted to drop `unique_act_slot_role_map`, still
+required by the foreign key from `activity_slot_role.item_id` to `activity_slots.id` (errno 1553).
+
+The engine fixtures drained and all four containers were removed. The rehearsal never entered the populated
+upgrade, UUID conversion, current schema comparison or retry. The refusals describe the released sync-then-migrate
+route, not an examined rc.12 installation. The native results and cleanup receipts are in
+`artifacts/permission-review-7a6633d/rc12-rehearsal-23ca0870de173226/`. V1 remained unstarted.
+
+The maintainer rejected R12I and clarified that the forward proof starts at the rc.12 checkpoint with the earlier
+migrations outside its scope. Neither refusal establishes whether the post-rc.12 sequence works from that checkpoint.
+
+The captured rc.12 recommendation table ends with tracking timestamps on both engines. The later pairing
+migration appends two fields, whereas the entity places both between `is_manual` and `is_hidden`. No subsequent
+migration repositions them. This source inspection establishes an expected physical schema difference. No new
+rehearsal or migration edit occurred. The pairing migration first appears in `a28dfe3`, after the latest published
+[v0.2.3 release](https://github.com/JulianiusM/Surveyor/releases/tag/v0.2.3), and is absent from both release tags.
+
+A4 corrected the conditional column positions and added a fresh-schema order assertion to the existing pairing
+repeatability case. MariaDB 10.11.14 passed the exact case, its second retained focused attempt, in 312 ms of
+case time and about 24 seconds of framework time. The disposable fixture drained and was removed. The native
+result, admission and cleanup are under `artifacts/permission-review-7a6633d/focused-a4-activity-pairing-mariadb-*`.
+The admission's inherited A3 task label names the wrapper's origin. Its exact test, command and source identify
+the A4 pairing case.
+
+## 26 November R12C checkpoint rehearsal
+
+The approved disposable run began at the populated pinned rc.12 schema and installed its Activity capacity
+trigger as fixture DDL. MariaDB 10.11.14 and MySQL 8.0.46 each restored and matched their disposable backup,
+then applied the six post-rc.12 migrations in native order from an empty ledger. No older migration ran.
+Both native repeats reported zero pending migrations and preserved the full schema, rows, ledger and UUID
+manifest. The subsequent checks found no retained-row differences and passed the policy conversion, default
+and invoice proof backfill, Activity capacity trigger and four role cascades.
+
+The exact DDL witness returned failure on both engines. All 43 application tables are present. The same
+16 tables list 33 ordinary nonunique foreign-key supporting indexes in a different order. The complete index
+definitions, ordered columns and constraints, and application encodings match. The old order is still present
+in the preconversion manifest. The reordered definitions follow the UUID migration's foreign-key restoration
+order. The raw verdict stays recorded. This rehearsal does not describe an installed database or consume V1.
+
+Both engine fixtures and the native and replayable backup bytes were removed after drainage. Execution took
+about 9 minutes 31 seconds including fixture setup and cleanup. The native verdict, separate diagnostic and
+lifecycle are in `artifacts/permission-review-7a6633d/r12c-rehearsal-b1c7e87c5af655b5/`.
+
+R12E rechecked the saved snapshots on both engines. All 43 application tables met the approved comparison:
+each complete eligible backing index declaration and its multiplicity matched, and all other clauses retained
+their exact positions. It also rechecked backup equality, six genuine records, the unchanged rerun and the data
+and behavior receipts. The separate `r12e-adjudication.json` records both results and input hashes. The original
+witness failures remain intact. No schema command or new database execution was needed for this comparison.
+
+The existing populated-upgrade case now uses two physical rc.12 fixture variants built from the captured release
+schema and trigger. They create 37 tables in foreign-key dependency order, use an empty ledger and the native
+post-release sequence, and keep the independent current-sync oracle. The fixtures preserve the exact released
+trigger SQL; MySQL uses the verified inherited collation rendering. Hosted integration now selects and verifies
+the same schema defaults as the local runners. The previous rc.6 case title and its replacement refer to the same
+two retained focused attempts. The standing case has not run again. The exact DDL assertion still reports the
+known declaration-order difference until its prospective comparison contract is resolved.
+
+R12G then applied the index-listing rule only in the populated rc.12 case. The existing exact conversion test
+kept its original comparison, and the corrected case reports the raw index lines. On MySQL 8.0.46 the exact
+focused case passed in 20.068 seconds on attempt three. The former title's two rc.6 failures retain the same
+attempt identity. The framework reported one passed case and 22 out-of-selection cases. The fixture drained,
+and its container and scoped DDL manifest were removed. The focused fixture itself showed no index-order moves.
+An offline exercise of the actual comparison on both retained R12C snapshots accepted the 33 reported moves
+and rejected deliberately changed columns, indexes and foreign keys. The native and cleanup receipts are under
+`artifacts/permission-review-7a6633d/focused-r12g-rc12-mysql-*`.
+
+## 26 November V1 prerequisite failure and ordinary repair
+
+The reviewed, sealed V1 batch started the complete MariaDB runner. The client build refused the new shared
+permission draft recipe module because its exact path was missing from the explicit browser inventory. The
+native verdict was `prerequisite-failed` after 264,896 ms of broad execution. No application tests or MySQL
+stage started. The guarded MariaDB fixture drained and was removed, along with the empty settings file.
+The complete batch took 321,272 ms. The original plan, lifecycle and result are under
+`artifacts/permission-review-7a6633d/v1-reconciliation-*`. The single V1 start is consumed.
+
+The correction adds only the recipe module to the browser inventory. Its sole runtime dependency was already
+admitted. Direct boundary checks admitted the recipe and rejected private server and SSR sources. A1's live API
+and architecture descriptions now reflect the approved Read-first rule. The development checker also identified
+a test-only inline contract. Moving it to its existing declaration owner preserved byte-identical emitted test
+JavaScript. The `r12g-type-only-equivalence.json` receipt binds both source versions to the existing focused proof.
+The corrected full build and test contracts passed in 355,204 ms as ordinary work. No new broad batch started.
+
+The E2E initializer now clears its selected schema once. Previously `synchronize(true)` cleared it again
+after the explicit reset. A native disposable MariaDB setup removed an obsolete saved table, built the
+current schema, seeded one login User/Profile and created no migration history. The fixture drained and
+was removed. The current isolated all runner already builds and generates once. Previous isolated times
+and per-stage observations are planning evidence only. Keep the unsealed V1 draft and admit the existing
+approved batch only after the maintained comparison is resolved.
+
+## 26 November V2 verification and targeted reconciliation
+
+The approved frozen V2 batch completed with both native reports. Build and test contracts passed in 254,850 ms
+and 102,396 ms. The complete MariaDB command took 3,085,267 ms. Vitest passed 3,400 of 3,427 cases, with 18
+five-second timeouts and nine failed assertions. Client Chromium passed 69 of 69, built Chromium passed 164 of
+165, disabled authentication passed one of one, and source Chromium passed three of three. Executable tooling
+passed and all three documentation advisory summaries were clean.
+
+Prepared MySQL passed 68 of 69 cases in 281,234 ms of native execution. Both engines passed the populated
+rc.12 upgrade, the authored fresh-sync path and predecessor conversion. The same receiving-column interruption
+case failed on both engines: its expected DDL kept the fixture's table-level `AUTO_INCREMENT` counter, while
+the result removed that counter. The schema lines otherwise agreed. Both database containers drained and were
+removed, along with the private DDL manifest and settings file. Complete V2 elapsed time was 3,416,550 ms.
+The lifecycle and native reports are referenced by `artifacts/permission-review-7a6633d/v2-reconciliation-result.json`.
+
+The frozen verification exposed stale Access control selectors, and Packing and inspection assertions that
+predated ordinary Read admission. The scoped test corrections retain the actual review and Save requests and
+their privacy and authorization assertions. The DDL comparison now excludes only the allocator on both sides.
+Only the observed timeout cases received longer individual budgets, including individual rows of parameterized
+tests. The corrected mounted Access recovery case passed in 428 ms. The keyboard case initially passed in
+11.2 seconds in isolation and passed again after the test waited for the hidden Permission Links read to settle.
+Both isolated browser fixtures were removed. The original broad browser failure remains in the V2 verdict.
+The corrected Packing authorization witness passed its second focused attempt in 1,768 ms. The complete isolated
+Vitest invocation took 1,182.8 seconds, with the native runner attributing 99 percent to transforms. Its fixture
+drained and was removed.
+
+The slowest integration lane took 1,669,046 ms and paired two permission storage files whose native file spans
+were about 567 and 393 seconds. Measured file costs now inform the existing partitioner without changing case
+selection. Using those costs to model the three lanes yields about 900 seconds each before fixed lane overhead.
+Local built Chromium took 1,370,554 ms. Required tooling took 1,258,086 ms before the advisory and generation
+tail. The revised runner reserves two of its four slots for the exact required tooling selection and releases
+them before the advisory checks. The existing orchestration witness passed its third focused attempt, including
+actual child overlap and drainage after a staged integration failure. The model and focused witness do not
+establish the twenty-minute target. No hosted timing was measured on this candidate.
+
+## 26 November V3 repair verification
+
+Before the conditionally approved full run, eight separate exact cases passed with fresh native reports. These
+covered the four remaining mounted Access failures, the two server Access cases, the revised Event creation and
+duplication scenario, and the combined owner and participant Overview check. The earlier corrected mounted
+recovery, Packing, and browser keyboard results remain in scope. The isolated test fixtures and runtimes drained
+and were removed. The current focused receipts are under
+`artifacts/permission-review-7a6633d/focused-before-v3/`.
+
+The other sixteen deadline failures retained previously passing native case coverage and now have individually
+verified budgets. The receiving-position case exhausted three earlier focused attempts. Instead of repeating it,
+the verified comparison was applied to both actual V2 failure diffs. The counter-only mismatch disappeared on
+both engines, and changed constraints, tracking defaults and column order still failed the comparison. Its
+earlier native case passes and the V2 migration sentinel results remain separate evidence.
+
+## 26 November V3 complete local verdict
+
+The one admitted batch used the frozen candidate after all V2 repair dispositions were verified. It completed
+in 3,304,182 ms and used 3,258,629 ms of broad execution. MariaDB native execution took 2,966,129 ms. All 28
+previously failing MariaDB cases passed, including the browser keyboard case. Vitest passed 3,423 of 3,427.
+The four other failures were framework deadlines in the Finance row-owner, Packing account baseline,
+accent-expanded UUID and held orphan conversion cases. No application assertion failure was reported. Built
+Chromium passed all 165, and client, disabled-login, source browser, required tooling and advisory checks passed.
+
+Prepared MySQL passed all 69 selected cases in 292,500 ms. The receiving-column case, populated rc.12 upgrade,
+fresh-sync preservation and predecessor retirement passed. Both owned containers drained and were removed, along
+with the private MySQL DDL manifest and settings file. The native MySQL command was under five minutes. The
+whole interval from MariaDB cleanup to MySQL cleanup took about 316 seconds, including handoff overhead.
+The run result and lifecycle remain in `artifacts/permission-review-7a6633d/v3-reconciliation-*`. The original
+qualification ledger is retained as `v3-qualification-focused-ledger.json` before later attempt accounting.
+
+The slowest MariaDB integration partition took 1,114,189 ms, down from 1,669,046 ms in V2. Required tooling
+took 634,319 ms, down from 1,258,086 ms. The built browser stage still took 1,382,236 ms, more than the
+complete local target on its own. The complete batch improved by 112,368 ms. Hosted timing was unmeasured.
+
+### Scoped repairs after V3
+
+The Packing account and Guest cases passed their first exact attempts after creating the same private linked
+state directly and reusing the owner Session. The account case took 4,310 ms under a 15-second deadline, and
+the Guest case took 1,112 ms under its existing deadline. The held orphan writer passed its second exact
+attempt in 3,857 ms. Its original O1 execution was restored to the attempt ledger before this launch.
+
+The mounted Finance case passed its first exact attempt after its deadline change. Its isolated fixture emitted
+repeated Vue reactive-component warnings. Supplying the actual component definition without reactive wrapping
+removed those warnings while retaining the row-owner assertions. The exact repeat passed in 2,179 ms, down
+from 3,163 ms in the first invocation. This pair does not establish a full-workload timing gain.
+
+The accent-expanded UUID case now has a 60-second deadline, compared with 30 seconds at the V3 failure.
+Source comparison recovered the identical pre-edit file when reverting only the deadline. The prior complete
+run passed the same case, and three previously consumed focused attempts were retained. This repair has no
+new native verdict. The five post-V3 focused lifecycles and reports are under `focused-after-v3/` in the same
+artifact directory. All of their owned fixtures and runtimes were removed.
+
+## 26 November migration-only implementation and verification
+
+The migration-only continuation introduced a frozen first schema and an ordinary TypeORM command that selects it
+for empty setup. The populated rc.12 route applies the six fixed transitions before it joins that schema. Later
+migrations share the common sequence. The disposable browser setup used the same fresh migration path.
+
+The focused MariaDB bootstrap passed. MySQL's first focused invocation loaded the new selector while its matching
+checkpoint file had not yet been written. The next attempt reached the deliberate DDL interruption, then rejected
+the native ledger's inherited collation rendering. The reviewed ledger comparison now accepts the observed
+native forms on both engines. All three focused attempts and their removed fixtures remain in the attempt ledger.
+
+The one additional complete run passed. MariaDB Vitest passed 3,428 cases, and built Chromium passed all 165.
+The separate prepared MySQL stage passed all 70 selected cases. Both engines passed the populated rc.12 upgrade,
+fresh bootstrap and resume, predecessor conversion and current schema preservation cases. The runner drained and
+removed its disposable fixtures, MySQL DDL manifest and temporary settings. Total batch elapsed time was
+1,938,665 ms. The reviewed receipt and native report identities are under
+`artifacts/permission-review-7a6633d/v4-reconciliation-*`. No installed ledger or hosted run was examined.
+
+## 26 November migration-only investigation
+
+The first native migration installs a trigger on pre-existing Activity tables. No earlier registered definition
+creates those tables. The released v0.2.3 tag at `9cbc4f7` contains 22 migration identities, with six later identities
+in the current registry. That is a source-level suffix inventory. It does not identify the installed ledger or establish
+physical compatibility. TypeORM 1.1.2 determines whether an entry is pending by name and sorts by timestamp, so adding
+an older identity to a global registry can affect a database with later records. A real completed entry remains in the
+native ledger. Mapping a historical state requires the physical schema and live data invariants as well as history.
+
+The destination proved by R12C and R12E is the candidate for a new frozen initial-schema migration. For empty
+setup, create the declared tables in dependency order and the required Activity trigger, and allow a retry only
+from an exact, unpopulated prefix of those statements. For a qualified rc.12 installation, preserve genuine
+history, execute the compatible post-release suffix, then admit the same destination. A current synchronized
+schema requires its own proof of the complete catalog, data state and trigger before adoption. Keep one common
+sequence for future migrations. Older lineages remain outside the C1 direct path.
+
+The pinned TypeORM executor creates a native history table before choosing pending migrations, so qualification
+must happen using read-only catalog and ledger queries before invoking it. A held schema-scoped database lock
+can coordinate the owner and native executor; it does not stop application versions that ignore that lock.
+Keep other writers stopped. Only enable continuation from an independently verified combination of a genuine
+ledger prefix, physical schema, and data postconditions. The current UUID migration's implicit-commit DDL and
+exclusive manifest do not provide universal restartability. U1 still needs reviewable evidence for a design that
+keeps original UUID data temporarily until the canonical reference graph and continued operation are proved.
+No startup path, registry selection or replacement for the UUID recovery guard was implemented.
+
+Independent review found that retiring the last original UUID bytes before the switch is recorded would leave a
+post-DDL interruption without evidence of the original graph. A later native retirement step could require a
+durable switch record and revalidate the final graph before removing the temporary source fields. Those fields
+must be gone before permission conversion verifies exact column sets. Appending a retirement step after the
+whole current suffix would therefore fail. No new lifecycle or synthetic migration record was adopted.
+
+The SQL-only release allowed Guest display names up to 100 characters and stored resource-scoped Guest links. The
+current Guest and Profile columns hold 50 characters, and the current Guest token has a different sign-in scope.
+The retired Guest migration could drop incompatible source columns without copying their values. A missing original
+value cannot be reconstructed from later metadata. These are separate preservation concerns from the rc.6 refusals.
+
+A3 moved only the two audit columns in the unpublished invoice proof table creation. The exact case passed on MariaDB
+10.11.14 and MySQL 8.0.46, including the physical order, saved path case, repeat behavior and refusal to drop a
+populated ledger. Both guarded fixtures were removed after their SQL clients drained. The evidence is under
+`artifacts/permission-review-7a6633d/focused-a3-invoice-proof-*`. V1 was held while the ordered upgrade was blocked.
 
 ## 25 November additional full CI verification preparation
 

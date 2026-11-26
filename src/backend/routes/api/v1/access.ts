@@ -220,7 +220,7 @@ export function createPreparedAccessApiRouter(): Router {
         sendPreparedJson(req, res, prepared);
     }));
 
-    /** Read the authorized projection using the original stored Session, independently from ordinary content Read. */
+    /** Read shared policy Access after ordinary resource Read and current management qualify on the original stored Session. */
     router.get(accessPath, asyncHandler(async function getPreparedAccess(req, res) {
         const admission = captureApiSessionAdmission(req);
         await requireApiContext(req, res, true);

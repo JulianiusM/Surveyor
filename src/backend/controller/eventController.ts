@@ -27,7 +27,7 @@ import type {
     NormalizedPermissionReviewAcknowledgementContract,
 } from '../../types/shared/ApiSchemas';
 
-import type {PermissionAuthorityAction, PermissionCleanupAdmission, SessionLike} from '../../types/server/PermissionTypes';
+import type {PermissionAuthorityAction, SessionLike} from '../../types/server/PermissionTypes';
 import type {EntityDetailView} from '../../types/server/GuestFlowTypes';
 import type {EventChildType, EventRegistrationReviewCommand,
     EventSettingsContext} from '../../types/server/EventTypes';
@@ -41,7 +41,7 @@ import {
 import {hasAccountProfile} from './userController';
 import {contractValidator} from '../modules/api/contracts';
 import {readPermissionParticipantContributions} from '../modules/permissions/delivery/contributions';
-import {permissionAuthorityOwner, permissionAuthorityReadContext, withPermissionOperationAuthority} from '../modules/permissions/management/administration';
+import {permissionAuthorityReadContext} from '../modules/permissions/management/administration';
 import {permissionReadAllows, readPermissionSourceContext} from '../modules/permissions/reading/reading';
 import {requirePermissionEventChildHost} from '../modules/event/reading/reading';
 import {
@@ -56,7 +56,7 @@ import type {EntityManager} from 'typeorm';
 import type {Event} from '../modules/database/entities/event/Event';
 
 import * as eventService from '../modules/database/services/EventService';
-import {deleteRootWithPermissionState} from '../modules/permissions/management/cleanup';
+import {deletePermissionRoot} from '../modules/permissions/management/cleanup';
 import * as activityController from './activityController';
 import * as driversController from './driversController';
 import {deleteEntity as deletePackingEntity} from './packingController';
@@ -66,7 +66,6 @@ import {ValidationError} from '../modules/lib/errors';
 import {removeImage} from '../modules/lib/files/fileCommons';
 import {rewriteISOToZone} from '../modules/lib/calendar';
 import {sameUuid} from '../../common/lib/uuid';
-import {requireSessionProfileId} from '../modules/lib/identity/session';
 
 
 import type {ApiCommandPreparation} from '../../types/shared/ApiTypes';
@@ -158,22 +157,6 @@ export function prepareEventCreationInput(body: Omit<NormalizedEventCreateInputC
     return {...preprocessCreate(formBody), ...(headerPath === undefined ? {} : {headerImg: path.relative(process.cwd(), headerPath)})};
 }
 
-/** Delete the owned Event after independently admitting every cascading tool. */
-async function deleteEntity(eventId: string, session: SessionLike, manager?: EntityManager) {
-    const admitOwnership: PermissionCleanupAdmission = function requireOwnedDeletion(_manager, current) {
-        if (!sameUuid(session.profile?.id, current.ownerId)) throw new ApiProblem('FORBIDDEN');
-    };
-    return deleteRootWithPermissionState({type: 'event', id: eventId},
-        async function removeStoredEvent(manager, current) {
-
-            // The held row supplies both the physical DELETE key and the file
-            // reference to retire only after this record transaction commits.
-            const stored = requireEvent(await eventService.getEventById(current.id, manager));
-            await eventService.deleteEvent(current.id, manager);
-            return stored.headerImg ?? undefined;
-        }, manager, admitOwnership, admitOwnership);
-}
-
 /** Coordinate admitted attendance with its captured actor and explicit token context. */
 export async function registerAttendance(event: Event, body: any, req: EventSettingsContext) {
     const regToken = body.regToken ?? req.resource?.regToken ?? null;
@@ -259,15 +242,22 @@ export async function savePreparedEventRegistrationChange(id: string, admission:
     });
 }
 
-/** Reuse the Event card admission on the child's lifecycle transaction and enforce the actual saved relationship. */
-function admitPreparedEventChild(eventId: string, view: EntityDetailView): PermissionAuthorityAction<void> {
+/** Require the actual saved Event and its requested view under the held lifecycle sources. */
+function admitPreparedEventChildHost(eventId: string, view: EntityDetailView): PermissionAuthorityAction<void> {
 
-    /** Qualify the current Event, requested view and selected child's independent Read under their held sources. */
     return async function admitHeldEventChild(manager, context) {
         const root = requireLockedArchiveRoot(context.write);
         if (!sameUuid(root.eventId, eventId)) throw new ApiProblem('NOT_FOUND');
         const host = await readPermissionSourceContext(manager, {resourceType: 'event', resourceId: root.eventId!}, context.recipient);
         requirePermissionEventChildHost(host, view === 'admin');
+    };
+}
+
+/** Preserve child visibility for hosted archive and scheduling operations. */
+function admitPreparedEventChild(eventId: string, view: EntityDetailView): PermissionAuthorityAction<void> {
+    const admitHost = admitPreparedEventChildHost(eventId, view);
+    return async function admitReadableChild(manager, context) {
+        await admitHost(manager, context);
 
         // A child denied ordinary Read cannot be selected just by knowing its identifier.
         if (!permissionReadAllows(permissionAuthorityReadContext(context), {capability: 'resource.read', responsibility: 'use'})) {
@@ -276,25 +266,18 @@ function admitPreparedEventChild(eventId: string, view: EntityDetailView): Permi
     };
 }
 
-/** Run the child's existing permanent-delete writer after held host and actual ownership admission. */
+/** Run the child's existing permanent-delete writer after held Event and child permission admission. */
 export async function deletePreparedEventChild(eventId: string, entityType: EventChildType, entityId: string,
     input: ApiSessionAdmissionEvidence, view: EntityDetailView = 'detail'): Promise<void> {
-    requireSessionProfileId(input.identity);
-    const admitHost = admitPreparedEventChild(eventId, view);
+    const admitHost = admitPreparedEventChildHost(eventId, view);
     const removeChild = {activity: activityController.deleteEntity, drivers: driversController.deleteEntity, packing: deletePackingEntity};
     let deleting = false;
 
     try {
-        const header = await withPermissionOperationAuthority({resourceType: entityType, resourceId: entityId}, input, [],
-            async function deleteHeldEventChild(manager, context) {
-                await admitHost(manager, context);
-                const root = requireLockedArchiveRoot(context.write);
-                if (!permissionAuthorityOwner(context.authority)) throw new ApiProblem('FORBIDDEN');
-
-                // The native child writer retains its own deletion and file selection on this manager.
+        const header = await removeChild[entityType]({id: entityId}, input, {admit: admitHost, concealUnreadable: true,
+            begin() {
                 deleting = true;
-                return removeChild[entityType](root, context.session, manager);
-            });
+            }});
 
         // Release the stored file only after the child and its permission cleanup have committed.
         if (header) removeImage(header);
@@ -328,13 +311,15 @@ export function setPreparedEventChildAutomaticArchival(eventId: string, entityTy
     return setPermissionAutomaticArchival({type: entityType, id: entityId}, body, input, prepare, admitPreparedEventChild(eventId, view));
 }
 
-/** Admit permanent Event deletion on the original Session and reuse the same ownership and cascade owner. */
+/** Delete an admitted Event and its independently qualified children. Retire its header only after commit. */
 export async function removePreparedEvent(id: string, admission: ApiSessionAdmissionEvidence): Promise<void> {
-    requireSessionProfileId(admission.identity);
-    const header = await withPermissionOperationAuthority({resourceType: 'event', resourceId: id}, admission, [],
-        async function deleteHeldEvent(manager, context) {
-            if (!permissionAuthorityOwner(context.authority)) throw new ApiProblem('FORBIDDEN');
-            return deleteEntity(context.resource.resourceId, context.session, manager);
+    const header = await deletePermissionRoot({type: 'event', id}, admission,
+        async function removeStoredEvent(manager, current) {
+
+            // The held row supplies both the physical key and the saved header reference.
+            const stored = requireEvent(await eventService.getEventById(current.id, manager));
+            await eventService.deleteEvent(current.id, manager);
+            return stored.headerImg ?? undefined;
         });
 
     // The existing file lifecycle starts only after the owning database transaction commits.

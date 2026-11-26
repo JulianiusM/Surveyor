@@ -25,10 +25,10 @@ import type {ApiCommandPreparation} from '../../types/shared/ApiTypes';
  * limitations under the License.
  */
 
-import type {PermissionCleanupAdmission, SessionLike} from '../../types/server/PermissionTypes';
+import type {PermissionRootDeletionOptions, SessionLike} from '../../types/server/PermissionTypes';
+import type {ApiSessionAdmissionEvidence} from '../../types/server/ApiServerTypes';
 import type {DriversItemPosition} from '../../types/server/DriversTypes';
 import {applyListItemPatch, createListItem} from '../modules/lists/management/items';
-import {withListRootLock} from '../modules/database/services/ListService';
 import {applyListMembership} from '../modules/lists/membership';
 import {saveListMetadata} from '../modules/lists/metadata';
 import {normalizeBasicProperties} from './entity/properties';
@@ -43,7 +43,7 @@ import {DriversItem} from '../modules/database/entities/drivers/DriversItem';
 import {DriversList} from '../modules/database/entities/drivers/DriversList';
 
 import * as driverService from '../modules/database/services/DriverService';
-import {deleteRootWithPermissionState} from '../modules/permissions/management/cleanup';
+import {deletePermissionRoot} from '../modules/permissions/management/cleanup';
 
 import {ApiProblem} from '../modules/api/errors';
 import {requireApiProfileId} from '../modules/api/session';
@@ -103,23 +103,19 @@ export async function createEntity(
     );
 }
 
-/** Delete through the common permission-cleanup boundary after current owner and optional parent-scope admission.
- * Return the current stored header for postcommit cleanup; an existing manager keeps the caller's transaction. */
-export async function deleteEntity(list: Pick<DriversList, 'id'>, session: SessionLike, manager?: EntityManager,
-    validateScope?: PermissionCleanupAdmission) {
-    return deleteRootWithPermissionState({type: 'drivers', id: list.id},
+/** Use shared Read/Delete admission and the native Drivers writer. Prepare any receipt in the transaction. */
+export function deleteEntity(list: Pick<DriversList, 'id'>, input: SessionLike | ApiSessionAdmissionEvidence,
+    options?: PermissionRootDeletionOptions, prepare?: ApiCommandPreparation<MutationResultContract>): Promise<string | undefined> {
+    return deletePermissionRoot({type: 'drivers', id: list.id}, input,
         async function removeStoredList(transaction, current) {
 
             // Event-hosted callers enter this hook directly. Return the file
             // selected from the same current row for their postcommit cleanup.
             const stored = requireList(await driverService.getDriversSnapshotRoot(transaction, current.id));
             await driverService.deleteDriversList(current.id, transaction);
+            prepare?.({changed: true});
             return stored.headerImg ?? undefined;
-        }, manager,
-        async function admitCurrentList(transaction, current) {
-            if (!sameUuid(session.profile?.id, current.ownerId)) throw new ApiProblem('FORBIDDEN');
-            await validateScope?.(transaction, current);
-        });
+        }, options);
 }
 
 // ---------- API ----------
@@ -219,25 +215,14 @@ export function requireDriversCreation(session: SessionLike): void {
     if (!hasAccountProfile(session)) throw new ApiProblem('FORBIDDEN');
 }
 
-/** Hard-delete the current owned list through root locking and shared permission cleanup, then retire its stored image.
- * Optional Event scope is rechecked under the lock; archive/restore remains a separate lifecycle command. */
+/** Delete through the same admitted list command and retire its saved image after commit. */
 export async function deleteDriversList(id: string, session: SessionLike, expectedEventId?: string,
     prepare?: ApiCommandPreparation<MutationResultContract>): Promise<MutationResultContract> {
-    requireApiProfileId(session);
-    const oldPath = await withListRootLock('drivers', id, async function removeList(manager, row) {
-        const list = requireList(row);
+    const oldPath = await deleteEntity({id}, session, {async admit(_manager, context) {
 
-        // An Event-hosted command must still address this parent when the existing
-        // root lock is acquired. Ordinary Drivers deletion has no parent condition.
-        if (expectedEventId !== undefined && list.eventId !== expectedEventId) throw new ApiProblem('ENTITY_CONTEXT_CHANGED');
-
-        // Check the locked current owner, independently of account-only creation admission
-        // and administrator grants. Profile ownership also includes an established guest.
-        if (!sameUuid(session.profile?.id, list.ownerId)) throw new ApiProblem('FORBIDDEN');
-        await deleteEntity(list, session, manager);
-        prepare?.({changed: true});
-        return list.headerImg;
-    });
+        // Check the actual saved Event on the held transaction when the caller supplied an expected host.
+        if (expectedEventId !== undefined && !sameUuid(context.write.root!.eventId, expectedEventId)) throw new ApiProblem('ENTITY_CONTEXT_CHANGED');
+    }}, prepare);
     if (oldPath) removeImage(oldPath);
     return {changed: true};
 }

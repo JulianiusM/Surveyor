@@ -956,8 +956,8 @@ Property families expand individually. Access shows one qualified policy target 
 Feature composites remain separate where domain semantics differ. Packing, Event, Drivers, Survey and Activity use
 `EntitySettingsDialog` for matching settings reads, independent drafts and captured tokens. It composes
 `EntityMetadataEditor`, `EntityHeaderEditor` and `EntityLifecycleActions`; Packing, Event, Drivers and Activity additionally
-supply `PermissionAccessEditor` operations. Overview admits a separate Access-only entry for qualified management
-without ordinary Read. Standalone Surveys supply neither Access nor event-association operations.
+supply `PermissionAccessEditor` operations. Overview offers a separate Access shortcut when ordinary Read and current
+permission management authority both qualify. Standalone Surveys supply neither Access nor event-association operations.
 Features inject operations, query families, field policy and native wording; Packing, Drivers and Activity supply their
 `EntityEventEditor` operations. Reka supplies dialog/tab focus behavior.
 Mixed navigation uses the shared disclosure owner without competing Bootstrap DOM ownership. Shared timezone

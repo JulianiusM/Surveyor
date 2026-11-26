@@ -119,7 +119,7 @@ function bindListRootCommands(router: Router, type: ListType): void {
 
         // Prepare the invariant receipt before entering the native list deletion transaction.
         const reply = prepareValidatedJson(req, deleteList, 200, {changed: true});
-        await deletePreparedList(type, String(req.params.listId), admission, type === 'packing' ? deletePacking : deleteDrivers);
+        await deletePreparedList(String(req.params.listId), admission, type === 'packing' ? deletePacking : deleteDrivers);
         sendPreparedJson(req, res, reply);
     }));
     router.get('/:listId/header/edit-baseline', asyncHandler(async function getHeaderBaseline(req, res) {

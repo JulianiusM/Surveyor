@@ -1669,6 +1669,10 @@
       "permissions": {
         "capability": {
           "resource": {
+            "delete": {
+              "label": "Delete resource",
+              "help": "Permanently delete this resource through its existing deletion operation."
+            },
             "read": {
               "label": "Read resource",
               "help": "Open this resource. Protected information and actions require their own permissions."
@@ -1958,6 +1962,20 @@
                 }
               }
             }
+          }
+        },
+        "draftActions": {
+          "task": "Permission task",
+          "bulk": "Bulk change",
+          "stage": "Apply to draft",
+          "included": "Included permissions",
+          "excluded": "Excluded permissions",
+          "blocked": "This preset requires all of its permissions to be editable.",
+          "recipes": {
+            "basic": "Basic reading",
+            "self": "Self-contribution",
+            "own": "Own-item authoring",
+            "coordination": "Assignment coordination"
           }
         },
         "openAccess": "Open Access settings",

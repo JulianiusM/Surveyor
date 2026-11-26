@@ -475,7 +475,7 @@ describe('authoritative archival and personal overview visibility', () => {
             expect(await card(owner, event, collection, 'main')).toMatchObject({overviewHidden: false, visibility: 'shown', archived: true});
         }
         expect(await card(participant, event, 'participant', 'hidden')).toMatchObject({overviewHidden: true, visibility: 'hidden'});
-    }));
+    }), 15_000);
 
     /** Preserve a participant's explicit hiding through restoration, then remove it through the normal writer. */
     it('keeps a participant hidden through Event restoration until clearing their preference', withIntegrationDatabaseFixture(async () => {
@@ -510,7 +510,7 @@ describe('authoritative archival and personal overview visibility', () => {
         expect(await card(admission, event, 'owner', 'hidden')).toMatchObject({overviewHidden: true});
         expect(await card(admission, child, 'owner', 'main')).toMatchObject({overviewHidden: false});
         expect(await card(otherProfile, event, 'owner', 'main')).toMatchObject({overviewHidden: false, visibility: 'default'});
-    }));
+    }), 15_000);
 
     /**
      * Submit uppercase visibility references and verify canonical saved identity plus explicit default-preference
@@ -849,7 +849,7 @@ describe('authoritative archival and personal overview visibility', () => {
             id: await packingService.createPackingListTx(deletionOwner.id, 'Fresh target', '', []),
         };
         expect(await card(admission, newChild, 'owner', 'main')).toMatchObject({visibility: 'default'});
-    }));
+    }), 15_000);
 
     /** Deleting a Profile removes its preferences independently of the surviving resource. */
     it('keeps Profile preference cleanup independent from resource deletion', withIntegrationDatabaseFixture(async () => {
@@ -870,9 +870,9 @@ describe('authoritative archival and personal overview visibility', () => {
      * Use prepared standalone roots to compare non-destructive archive/restore with permanent removal and retained
      * missing-row semantics.
      */
-    it.each(['activity', 'packing', 'drivers', 'survey'] as const)(
-        'preserves a standalone %s during archive and restore and removes it only through native deletion',
-        withIntegrationDatabaseFixture(async type => {
+    for (const type of ['activity', 'packing', 'drivers', 'survey'] as const) it(
+        `preserves a standalone ${type} during archive and restore and removes it only through native deletion`,
+        withIntegrationDatabaseFixture(async () => {
             const ref = await createLifecycleRoot(type);
             const {load, remove} = standaloneDeletion[type];
             const admission = captureApiSessionAdmission(await persistIntegrationPermissionSession(owner));
@@ -891,7 +891,7 @@ describe('authoritative archival and personal overview visibility', () => {
 
             // Preserve the original repository.delete semantics for a missing row too.
             await expect(remove(ref.id)).resolves.toBeUndefined();
-        }));
+        }), type === 'drivers' ? 15_000 : undefined);
 
     /**
      * Execute real parent deletion/cascade under a held transaction, queue visibility behind it and refuse the

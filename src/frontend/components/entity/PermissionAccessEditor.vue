@@ -32,6 +32,9 @@ import PermissionChangeReview from '../permissions/PermissionChangeReview.vue';
 import {usePermissionRemedyReview} from '../../composables/entity/permissionRemedyReview';
 import PermissionRemedyControls from '../permissions/PermissionRemedyControls.vue';
 import PermissionCapabilityText from '../permissions/PermissionCapabilityText.vue';
+import PermissionDraftActions from '../permissions/PermissionDraftActions.vue';
+import type {PermissionAccessDraftValues} from '../../../types/browser/FrontendPermissionTypes';
+import type {NormalizedPermissionLocalValueContract, NormalizedPermissionPairContract} from '../../../types/shared/ApiSchemas';
 
 const props = defineProps<PermissionAccessEditorProps>();
 const emit = defineEmits<Pick<FrontendEditorEmits, 'saved'>>();
@@ -138,6 +141,15 @@ const canChangePolicy = computed(() => fullEditor || presentedPairs.value.some(p
     || !!(state.snapshot.maintenance?.personalEntries || state.snapshot.maintenance?.createGroup));
 const presentedEffective = computed(() => selectedEffective.value?.effective.filter(pair =>
     isPermissionEditorChoiceVisible(resource.resourceType, pair.capability)));
+
+/** Stage the previewed cells in the selected local draft; the existing Save reviews and authorizes them. */
+function stageDraftCells(draft: PermissionAccessDraftValues, pairs: readonly NormalizedPermissionPairContract[],
+    value: NormalizedPermissionLocalValueContract): void {
+    if (blocked.value) return;
+
+    // Leave every omitted cell untouched so the existing draft still builds a sparse patch.
+    for (const pair of pairs) draft[permissionPairKey(pair.capability, pair.responsibility)] = value;
+}
 
 // A distinct draft or localized scope needs its own review. Returning to the previous inputs does not revive it.
 watch([reviewInput, () => context.locale.value, () => state.snapshot, () => frontendDocumentUrl(route.fullPath)], () => {
@@ -561,6 +573,9 @@ defineExpose({dirty: retainedDraft, awaitingAuthority: retainedComparison, recei
                     </li>
                 </ul>
                 <template v-if="group.policy">
+                    <PermissionDraftActions v-if="groupQualified" :key="groupKey" :resource-type="resource.resourceType"
+                        :pairs="presentedPairs" :labels="labels" :disabled="blocked"
+                        @apply="(pairs, value) => stageDraftCells(group!.policy!.values, pairs, value)" />
                     <label v-for="pair in presentedPairs" :key="permissionPairKey(pair.capability, pair.responsibility)">
                         <PermissionCapabilityText :capability="pair.capability" :resource-type="resource.resourceType"
                             :responsibility-label="labels.responsibilities[pair.responsibility]" />
@@ -617,6 +632,9 @@ defineExpose({dirty: retainedDraft, awaitingAuthority: retainedComparison, recei
             </template>
             <p v-if="row.entry.memberCount !== null">{{ labels.memberCount(row.entry.memberCount) }}</p>
             <p v-if="!row.present" role="status">{{ labels.removed }}</p>
+            <PermissionDraftActions v-if="row.present && state.entries[selected] !== 'remove' && !state.groups[selected]?.remove"
+                :key="selected" :resource-type="resource.resourceType" :pairs="presentedPairs" :labels="labels"
+                :disabled="blocked" @apply="(pairs, value) => stageDraftCells(row!.draft.values, pairs, value)" />
             <details v-for="responsibility in responsibilities" :key="responsibility" :open="responsibility === 'use'">
                 <summary>{{ labels.responsibilities[responsibility] }}</summary>
                 <div v-for="pair in presentedPairs.filter(pair => pair.responsibility === responsibility)"

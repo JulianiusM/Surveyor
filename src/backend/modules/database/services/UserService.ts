@@ -1011,8 +1011,8 @@ function overviewSearchPattern(text: string): string {
 }
 
 /**
- * Read one bounded manager-only navigation panel without changing ordinary Overview membership or totals.
- * The supplied read and management relations already share validated current sources. Apply their
+ * Read bounded Access shortcuts without changing ordinary Overview membership or totals.
+ * The supplied Read and management relations share validated current sources. Apply their
  * intersection with actual managed collection eligibility before any title search or page boundary.
  * Return only an exact resource reference and title with one-row lookahead for the separate pager.
  * The Access read independently rechecks entry.
@@ -1029,10 +1029,8 @@ async function readOverviewAccessEntries(manager: EntityManager, profileId: stri
         query.select(`${root}.id`, 'id').addSelect(`${root}.title`, 'title')
             .addSelect(':overviewAccessType', 'type').setParameter('overviewAccessType', type);
 
-        // A manager who already has ordinary Read uses the ordinary card, not a duplicate Access-only entry.
-        query.innerJoin(composedSubquery(query, permissions.access[type], 'discoveryAccess'), 'accessAdmitted', `accessAdmitted.id = ${root}.id`)
-            .leftJoin(composedSubquery(query, permissions.read[type], 'discoveryRead'), 'ordinaryAdmitted', `ordinaryAdmitted.id = ${root}.id`)
-            .andWhere('ordinaryAdmitted.id IS NULL');
+        query.innerJoin(composedSubquery(query, permissions.read[type], 'discoveryRead'), 'ordinaryAdmitted', `ordinaryAdmitted.id = ${root}.id`)
+            .innerJoin(composedSubquery(query, permissions.access[type], 'discoveryAccess'), 'accessAdmitted', `accessAdmitted.id = ${root}.id`);
         if (input.q) {
             query.andWhere(`LOWER(CONVERT(${root}.title USING utf8mb4)) COLLATE utf8mb4_bin LIKE :overviewAccessTitle ESCAPE '!'`,
                 {overviewAccessTitle: overviewSearchPattern(input.q)});

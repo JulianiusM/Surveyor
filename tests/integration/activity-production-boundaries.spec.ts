@@ -72,7 +72,7 @@ describe('Activity production boundaries',
 
         /**
          * Persist a genuine legacy reassignment row, remove only the pairing columns and run the actual upgrade twice.
-         * Require that saved operation to remain pairing-unknown with no inferred swap group.
+         * Require the synchronized column order and keep the saved operation pairing-unknown with no inferred swap group.
          * Then save known reviewed intent and require downgrade refusal before either column disappears;
          * finally restore the upgrade and release the owned QueryRunner even after a failure.
          */
@@ -94,11 +94,20 @@ describe('Activity production boundaries',
             const migration = new AddActivityRecommendationPairing1793232000000();
             try {
 
+                // Read the synchronized layout from the actual database before removing the pairing fields.
+                const selectColumnOrder = `SELECT COLUMN_NAME AS name FROM information_schema.COLUMNS
+                    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'activity_assignment_recommendations'
+                    ORDER BY ORDINAL_POSITION`;
+                const synchronizedColumns = await runner.query(selectColumnOrder);
+
                 // Remove only the new columns on the guarded disposable schema,
                 // reproducing a real pre-upgrade recommendation table with saved data.
                 await migration.down(runner);
                 await migration.up(runner);
                 await migration.up(runner);
+
+                // The repeated upgrade must restore the same complete column order and keep the legacy intent unknown.
+                expect(await runner.query(selectColumnOrder)).toEqual(synchronizedColumns);
                 expect(await repository.findOneByOrFail({id: legacy.id})).toMatchObject({
                     id: legacy.id, pairingKnown: false, swapGroup: null, operation: 'REASSIGN', status: 'PENDING', manual: true,
                 });

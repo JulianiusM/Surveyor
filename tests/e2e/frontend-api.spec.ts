@@ -9,6 +9,7 @@ import type {
     EntityAdministratorProfileOptionsContract,
     EntityDescriptionBaselineContract,
     EntityHeaderBaselineContract,
+    EntityResourceEntryContract,
     IdentityResultContract,
     ListOrderBaselineContract,
     ListSettingsContract,
@@ -331,6 +332,30 @@ test('checks attached Packing Read, Duplicate and account-only creation independ
         await registerGuestForE2E(guestContext.request, 'packing-lists', list.id, {username: `HTML guest ${randomUUID().slice(0, 8)}`, email: null});
         const guest = await bootstrap(guestContext.request);
         const resource = {resourceType: 'packing', resourceId: list.id} as const;
+        const documentPath = `/packing/${list.id}`;
+        const detailPath = `/api/v1/packing-lists/${list.id}`;
+        const entryPath = `${detailPath}/entry?view=detail`;
+        const deniedEntry = {entry: {kind: 'denied', status: 403, messageKey: 'api:errors.FORBIDDEN'}, guest: null};
+
+        /** Read the ordinary document response without following a redirect or disclosing list content through its shell. */
+        async function readPackingShell(): Promise<number> {
+            const response = await guestContext.request.get(documentPath, {maxRedirects: 0});
+            const html = await response.text();
+
+            // The cached entry decision can allow an empty shell before fresh detail authorizes any list content.
+            expect([200, 403]).toContain(response.status());
+            expect(html).not.toContain(list.title);
+            expect(html).not.toContain('Two person tent');
+            return response.status();
+        }
+
+        /** Read this same Session's typed page-entry receipt independently from the fresh detail request. */
+        async function readPackingEntry(): Promise<EntityResourceEntryContract> {
+            const response = await guestContext.request.get(entryPath, {headers: headersFor(guest)});
+            expect(response.status()).toBe(200);
+            return response.json();
+        }
+
         expect(await saveResourceAssociationForE2E(page.request, resource, {eventId: event.id, expectedEventId: null}))
             .toEqual({changed: true, eventId: event.id});
         await saveResourcePoliciesForE2E(page.request, resource, [{target: {kind: 'audience', audience: 'profile'},
@@ -345,26 +370,27 @@ test('checks attached Packing Read, Duplicate and account-only creation independ
         expect(deniedHtml).toContain('Du hast keine Berechtigung für diese Aktion.');
         expect(deniedHtml).not.toContain(list.title);
         expect(deniedHtml).not.toContain('Two person tent');
-        const entryPath = `/api/v1/packing-lists/${list.id}/entry?view=detail`;
-        expect(await (await guestContext.request.get(entryPath, {headers: headersFor(guest)})).json())
-            .toEqual({entry: {kind: 'denied', status: 403, messageKey: 'api:errors.FORBIDDEN'}, guest: null});
+        expect(await readPackingEntry()).toEqual(deniedEntry);
 
         // This owner keeps independent Read. A guest's explicitly allowed Read still grants no Duplicate Use.
-        expect((await page.request.get(`/packing/${list.id}`)).status()).toBe(200);
+        expect((await page.request.get(documentPath)).status()).toBe(200);
         const target = {kind: 'audience', audience: 'guest'} as const;
         await saveResourcePoliciesForE2E(page.request, resource, [{target,
             changes: [{capability: 'resource.read', responsibility: 'use', value: 'allow'}]}]);
-        expect((await guestContext.request.get(`/packing/${list.id}`)).status()).toBe(200);
-        expect(await (await guestContext.request.get(entryPath, {headers: headersFor(guest)})).json())
-            .toEqual({entry: {kind: 'render'}, guest: null});
+        await expect.poll(readPackingShell).toBe(200);
+        await expect.poll(readPackingEntry).toEqual({entry: {kind: 'render'}, guest: null});
         await expectDuplicateEntry(guestContext.request, list.id, list.title, false);
 
         await saveResourcePoliciesForE2E(page.request, resource, [{target, changes: [
             {capability: 'resource.read', responsibility: 'use', value: 'inherit'},
             {capability: 'resource.duplicate', responsibility: 'use', value: 'allow'},
         ]}]);
-        expect((await guestContext.request.get(`/packing/${list.id}`)).status()).toBe(403);
+        // Fresh data and copy admission deny immediately. The document and typed entry may still hold the earlier lease.
+        await expectProblem(await guestContext.request.get(detailPath, {headers: headersFor(guest)}), 403, 'FORBIDDEN');
+        await readPackingShell();
         await expectDuplicateEntry(guestContext.request, list.id, list.title, false);
+        await expect.poll(readPackingShell).toBe(403);
+        await expect.poll(readPackingEntry).toEqual(deniedEntry);
         await saveResourcePoliciesForE2E(page.request, resource, [{target,
             changes: [{capability: 'resource.read', responsibility: 'use', value: 'allow'}]}]);
         await expectDuplicateEntry(guestContext.request, list.id, list.title, true);
@@ -378,7 +404,6 @@ test('checks attached Packing Read, Duplicate and account-only creation independ
         }), 403, 'FORBIDDEN');
 
         // An independently readable child keeps both its own detail and the viewer's distinct Event disclosure boundary.
-        const detailPath = `/api/v1/packing-lists/${list.id}`;
         const eventPath = `/api/v1/events/${event.id}`;
         const ownerHeaders = await commandHeadersForE2E(page.request);
         await expectProblem(await guestContext.request.get(eventPath, {headers: headersFor(guest)}), 403, 'FORBIDDEN');

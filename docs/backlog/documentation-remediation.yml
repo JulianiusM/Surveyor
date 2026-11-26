@@ -29,6 +29,32 @@ implementation_defects:
     disposition: Outside the approved permission implementation delta; retain the failed MySQL evidence
       and passing MariaDB result. No persistence remedy is authorized or implemented by this record.
 findings:
+  - id: HISTORICAL-GUEST-UPGRADE-AND-AUTOMATIC-SETUP
+    status: open
+    discovered_on: 2026-11-26
+    severity: high
+    category: migration
+    owner: Database migration maintainers
+    title: Investigate migration-only setup and lossless upgrades, including historical Guest states
+    implementation_evidence:
+      - docs/permission-rework/AUTHORIZATION.md
+      - docs/UPGRADING.md
+      - migrationDataSource.ts
+      - src/backend/migrations/1794787200000-CanonicalUuidPermissionStorage.ts
+    evidence:
+      - The shipped Guest migration was deliberately retired after the production installation was upgraded,
+        partly manually. C1 sets v0.2.3-rc.12 as the new direct-upgrade floor, subject to schema and history proof.
+      - An older schema uses integer Guest keys and resource-scoped guest links. The current application uses
+        UUID Guest keys and a different credential scope.
+    closes_when:
+      - Identify feasible native setup and ordered upgrade paths without schema synchronization.
+      - Retain the earlier Guest identity and credential incompatibilities as historical evidence.
+      - Define setup for an empty database and safe continuation for qualified partial and completed
+        rc.12 states on MariaDB and MySQL.
+      - Present separately reviewable options and verification needs before changing any startup or migration
+        behavior. Preserve existing data and shipped migration identities.
+    disposition: Scheduled for this reconciliation as investigation and design. Startup integration,
+      migration registry changes and installed execution retain their separate approval boundaries.
   - id: PERMISSION-EVENT-REWORK-DEFAULTS
     status: open
     discovered_on: 2026-11-18

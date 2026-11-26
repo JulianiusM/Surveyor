@@ -173,7 +173,7 @@ for (const directory of ['contracts/api/v1', 'src/common/locales']) {
 }
 
 // Watch each exact authored generator input through its parent so atomic saves keep working.
-for (const relative of ['src/backend/modules/lib/permissions.ts', 'src/backend/modules/permissions/catalogue/capabilities.ts',
+for (const relative of ['src/backend/modules/permissions/catalogue/capabilities.ts',
     'src/backend/modules/invoice/locales/en.ts', 'src/common/lib/utf8.ts']) {
     const file = path.basename(relative);
     watchers.push(watch(path.join(root, path.dirname(relative)), function observeAuthoredFile(_event, filename) {

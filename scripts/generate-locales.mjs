@@ -87,44 +87,6 @@ async function retireCompiledPermissionSiblings() {
 }
 
 /**
- * Parse PERM and DEFAULT_PERM keys from their actual authored source without importing executable permission helpers.
- * Accept the existing literal/factory-return structure, hash its bytes into catalog versioning and return unique
- * sorted keys. Unsupported or empty registry syntax throws rather than maintaining a parallel frontend inventory.
- */
-async function permissionRegistryKeys() {
-
-    // Parse the authoritative declarations without importing their executable
-    // business helpers. Registry bytes also participate in the catalog version.
-    const source = await fs.readFile(path.join(root, 'src/backend/modules/lib/permissions.ts'), 'utf8');
-    sourceHash.update(source);
-    const tree = ts.createSourceFile('permissions.ts', source, ts.ScriptTarget.Latest, true);
-    const names = [];
-
-    // PERM is an object declaration; DEFAULT_PERM returns its object from a local
-    // factory. Collect only those existing shapes, never a guessed second registry.
-    for (const statement of tree.statements) {
-        if (!ts.isVariableStatement(statement)) continue;
-        for (const declaration of statement.declarationList.declarations) {
-            if (!['PERM', 'DEFAULT_PERM'].includes(declaration.name.getText(tree))) continue;
-            let value = unwrapRegistryExpression(declaration.initializer);
-            if (ts.isCallExpression(value)) {
-                const factory = unwrapRegistryExpression(value.expression);
-                const returned = factory.body.statements.find(ts.isReturnStatement);
-                value = unwrapRegistryExpression(returned.expression);
-            }
-            if (!ts.isObjectLiteralExpression(value)) throw new Error('Unsupported permission registry declaration');
-            for (const property of value.properties) {
-                if (!property.name || !ts.isIdentifier(property.name)) throw new Error('Unsupported permission registry key');
-                names.push(property.name.text);
-            }
-        }
-    }
-    if (!names.length) throw new Error('Permission registry is empty');
-    return [...new Set(names)].sort();
-}
-const permissionKeys = await permissionRegistryKeys();
-
-/**
  * Strip transparent as/satisfies/parenthesized wrappers from an authored registry or invoice expression.
  * Return the underlying syntax node without evaluating it; each caller still enforces its permitted literal shape.
  */
@@ -410,7 +372,6 @@ for (const key of keys) {
 }
 const problemByKey = new Map(api.problems.map(problem => [problem.messageKey, problem]));
 for (const key of problemByKey.keys()) if (!english.groups[key]) throw new Error(`Missing contracted API message: ${key}`);
-for (const key of permissionKeys) if (!english.groups[`permissions.${key}`]) throw new Error(`Missing permission message: ${key}`);
 for (const key of Object.keys(english.uiContracts ?? {})) {
     if (!english.groups[key] || problemByKey.has(key)) throw new Error(`Invalid or duplicated UI contract: ${key}`);
 }
@@ -502,13 +463,11 @@ function messageParameterShape(properties) {
 const localeDefinitions = [];
 const helpSources = [];
 const resourceEntries = [];
-const permissionMessages = [];
 for (const {locale, nativeName, direction, help, resources} of catalogs) {
     localeDefinitions.push({locale, nativeName, direction});
     helpSources.push([locale, help.directory]);
     resourceEntries.push([locale, resources]);
 }
-for (const key of permissionKeys) permissionMessages.push([key, `permissions.${key}`]);
 const manifest = {version: sourceHash.digest('hex'), locales: localeDefinitions,
     helpSources: Object.fromEntries(helpSources), messages: messageContracts};
 const resources = Object.fromEntries(resourceEntries);
@@ -535,7 +494,6 @@ const output = new Map([
     ['src/common/localization/generated/manifest.json', `${JSON.stringify(manifest, null, 2)}\n`],
     ['src/common/localization/generated/permissions.ts', '// Generated from permission registry and locale catalogs; do not edit.\n'
         + "import type {MessageKey} from '../../../types/shared/LocalizationTypes';\n"
-        + `export const permissionMessageKeys = ${JSON.stringify(Object.fromEntries(permissionMessages), null, 2)} as const satisfies Record<string, MessageKey>;\n`
         + `export const normalizedPermissionWording = ${JSON.stringify(permissionWording, null, 2)} as const;\n`],
 ]);
 await retireCompiledPermissionSiblings();

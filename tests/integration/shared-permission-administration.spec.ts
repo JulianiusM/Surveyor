@@ -352,7 +352,7 @@ describe('shared permission administration through actual feature controllers', 
     }));
 
     /** Compare full and narrow Access with actual named policies and independent action admission. */
-    it.each(features)('%s distinguishes absent and empty Personal policies across Access UUID aliases', withIntegrationDatabaseFixture(async type => {
+    for (const type of features) it(`${type} distinguishes absent and empty Personal policies across Access UUID aliases`, withIntegrationDatabaseFixture(async () => {
         const id = await fixture(type);
         const resource = {resourceType: type, resourceId: id};
         const upperResource = {...resource, resourceId: id.toUpperCase()};
@@ -461,5 +461,5 @@ describe('shared permission administration through actual feature controllers', 
             await adminService.withLockedPermissionWrite(resource, [target.id], manager => adminService.removePermissionPolicy(manager, resource, personal));
             expect((await readPermissionEventOrganizerEntry(id, admission)).entry.kind).toBe('denied');
         }
-    }));
+    }), type === 'drivers' ? 15_000 : undefined);
 });

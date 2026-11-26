@@ -14,6 +14,9 @@ activation-scope: shared permission rework, permission conversion and migration 
 
 ## Current authorized work
 
+Apply the [migration-only implementation and full-run amendment](AUTHORIZATION.md#operative-amendment-migration-only-implementation-and-one-further-full-run--2026-11-26).
+The twenty-minute goal guides development. It does not gate this verification.
+
 Apply the [native migration replacement](AUTHORIZATION.md#operative-amendment-native-permission-migration-replacement--2026-11-25)
 and the [R1–R4 reconciliation decisions](AUTHORIZATION.md#operative-amendment-reconciliation-decisions-r1r4--2026-11-24).
 Apply [R9–R11](AUTHORIZATION.md#operative-amendment-migration-utilities-fresh-sync-and-activity-role-limits--2026-11-25)
@@ -25,8 +28,18 @@ business data and ownership and preserve refusal for invalid references.
 Apply the [R13 and independent review amendment](AUTHORIZATION.md#operative-amendment-r13-and-baseline-to-current-independent-review--2026-11-25)
 to the review of every substantive change against its authority. The [R14](AUTHORIZATION.md#operative-amendment-r14-continuation--2026-11-25)
 full run has finished. Preserve the consumed R13 and R14 receipts and focused attempt counts.
-Apply the [R15 clarification](AUTHORIZATION.md#operative-clarification-r15-rejected--2026-11-25) to root deletion:
-use the complete permission evaluator's protected-owner result for authorization.
+Apply the [shared Delete and ordered migration amendment](AUTHORIZATION.md#operative-amendment-shared-delete-and-ordered-migration-proof--2026-11-26)
+and the [Access Read and post-Guest baseline amendment](AUTHORIZATION.md#operative-amendment-access-read-and-post-guest-upgrade-baseline--2026-11-26).
+Shared Delete supersedes the earlier R15 owner-only admission for normalized resources. Retain native Survey
+exceptions, explicit inheritance and generic Permission Link eligibility.
+
+Apply the [C1 direct-upgrade floor](AUTHORIZATION.md#operative-amendment-c1-direct-upgrade-floor--2026-11-26)
+to the new sequence. Qualify `v0.2.3-rc.12` against its released schema and real migration history. Earlier
+lineages remain historical evidence under the existing migration and data-preservation boundaries.
+Apply the [migration-only investigation and local timing amendment](AUTHORIZATION.md#operative-amendment-migration-only-investigation-and-local-timing--2026-11-26).
+Investigate migration-only setup and upgrade paths while preserving shipped definitions and installed data.
+Startup integration and installed execution retain their separate authority. Complete local and hosted execution
+share the twenty-minute target, with the separate five-minute MySQL target.
 Preserve the native Activity cutoff and separately guarded coordinator workflow. Event v054 supplies permission
 inputs only. Use the shared cache boundary with the freshness modes selected in the permission concept. Keep
 predecessor evidence and frozen migration definitions within their approved cutover scope.
@@ -48,9 +61,9 @@ settles editor choice visibility and distinguishes unavailable actions from unme
 visibility under their existing rules, and policy identities and command authority independent of display.
 
 The [MC3 startup deferral](AUTHORIZATION.md#operative-amendment-mc3-startup-migration-deferred--2026-11-24)
-stops startup migration design and implementation until the maintainer expressly reopens it. TypeORM owns
-migration application and tracking. MC1's abort-consistency requirement remains applicable when migration work is
-reopened. Continue CT1 release-source work under its own authority.
+continues to govern startup integration. The migration-only amendment reopens investigation of the schema and
+upgrade sequence within its stated scope. TypeORM owns migration application and tracking. MC1's abort-consistency
+requirement governs this investigation. Continue CT1 release-source work under its own authority.
 Apply the [R5 clarification](AUTHORIZATION.md#operative-clarification-r5-migration-target-and-verification--2026-11-24).
 The production target is the configured installed database. Migrations must be idempotent and automatically
 verified on prepared disposable test databases. Reuse existing tests where they already prove the requirement.

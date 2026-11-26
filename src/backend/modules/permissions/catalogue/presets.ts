@@ -7,7 +7,6 @@
  */
 
 import type {
-    PermissionCapabilityId,
     PermissionLocalValue,
     PermissionPair,
     PermissionPairValidationOptions,
@@ -27,8 +26,8 @@ import {assertPermissionPairs, samePermissionPair, samePermissionPolicyTarget} f
 import {PERMISSION_AUDIENCES, PERMISSION_RESPONSIBILITIES, PERMISSION_LOCAL_VALUES} from './values';
 import {isEntityType} from '../../../../common/lib/entityIdentity';
 import {sameUuid} from '../../../../common/lib/uuid';
+import {partitionPermissionDraftPairs, permissionTaskCapabilities} from '../../../../common/lib/permissionTaskRecipes';
 
-const basicReading: readonly PermissionCapabilityId[] = ['resource.read', 'description.read'];
 const draftPairValidationOptions: PermissionPairValidationOptions = {
     invalid: 'The permission cell does not apply to this resource.',
     repeated: 'The permission selection contains a repeated cell.',
@@ -80,28 +79,7 @@ function assertDraft(draft: PermissionPolicyDraft): void {
  */
 export function getPermissionTaskPreset(resourceType: PermissionResourceType,
     id: PermissionTaskPresetId): PermissionTaskPreset {
-    if (resourceType !== 'packing' && resourceType !== 'drivers' && resourceType !== 'activity' && resourceType !== 'event') {
-        throw new RangeError('Manual permission task presets are not defined for this resource.');
-    }
-
-    // Every task includes the same finite reading basis. Activity additionally reads shared text.
-    const capabilities = [...basicReading];
-    if (resourceType === 'activity') capabilities.push('activity.sharedText.read');
-    switch (id) {
-        case 'basic-reading': break;
-        case 'self-contribution':
-            capabilities.push(resourceType === 'activity' ? 'activity.assignments.own.manage' : 'self.contribute');
-            break;
-        case 'own-item-authoring':
-            if (resourceType === 'event') throw new RangeError('Event has no own-item authoring preset.');
-            capabilities.push('items.add', 'items.own.manage');
-            break;
-        case 'assignment-coordination':
-            capabilities.push('participants.read', 'assignments.others.manage');
-            break;
-        default: throw new RangeError('The permission task preset is invalid.');
-    }
-    return {id, capabilities};
+    return {id, capabilities: permissionTaskCapabilities(resourceType, id)};
 }
 
 /**
@@ -123,7 +101,7 @@ export function preparePermissionTaskPreset(draft: PermissionPolicyDraft, id: Pe
 
     // A fixed task remains understandable even for a partial manager: expose every unavailable
     // declared cell and return no partial patch which could silently redefine the task.
-    const blocked = requested.filter(pair => !editable.some(allowed => samePermissionPair(allowed, pair)));
+    const {excluded: blocked} = partitionPermissionDraftPairs(requested, editable);
     if (blocked.length) return {status: 'blocked', blocked};
     const changes: PermissionCell[] = requested.map(pair => ({...pair, value: 'allow'}));
     return {status: 'ready', patch: {resourceType: draft.resourceType, resourceId: draft.resourceId,
@@ -144,16 +122,9 @@ export function preparePermissionBulkChange(draft: PermissionPolicyDraft, respon
     if (!PERMISSION_RESPONSIBILITIES.includes(responsibility) || !PERMISSION_LOCAL_VALUES.includes(value)) {
         throw new RangeError('The bulk permission value or responsibility is invalid.');
     }
-    const changes: PermissionCell[] = [];
-    const excluded: PermissionPair[] = [];
-
-    // Enumerate the complete applicable responsibility independently from what a view currently
-    // renders. Only explicitly editable cells become changes; all others retain their values.
-    for (const pair of getPermissionPairs(draft.resourceType)) {
-        if (pair.responsibility !== responsibility) continue;
-        if (editable.some(allowed => samePermissionPair(allowed, pair))) changes.push({...pair, value});
-        else excluded.push(pair);
-    }
+    const {included, excluded} = partitionPermissionDraftPairs(getPermissionPairs(draft.resourceType)
+        .filter(pair => pair.responsibility === responsibility), editable);
+    const changes = included.map(pair => ({...pair, value}));
     return {patch: {resourceType: draft.resourceType, resourceId: draft.resourceId,
         target: {...draft.target}, changes}, excluded};
 }

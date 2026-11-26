@@ -327,7 +327,7 @@ async function readPermissionConversionSources(runner: QueryRunner): Promise<Per
 }
 
 /** Admit the physical permission sources and the seven exact owning tables consulted by O1. */
-async function admitLegacySchema(runner: QueryRunner, sourceTables: readonly string[] = predecessorTables): Promise<void> {
+export async function admitLegacySchema(runner: QueryRunner, sourceTables: readonly string[] = predecessorTables): Promise<void> {
     const owningTables = [...Object.values(rootTables), ...Object.values(legacyItemTables).map(item => item.table)];
     const names = [...owningTables, 'profiles', ...sourceTables];
     const engines = await getMigrationTableEngines(runner, names);
@@ -1056,17 +1056,41 @@ async function drainPredecessorRows(runner: QueryRunner, plan: PermissionConvers
     }
 }
 
-/** Atomically write and reconcile normalized permissions and drain both predecessor families. */
+/**
+ * Write and reconcile normalized permissions, then drain both predecessor families in the same transaction.
+ * The held SQL connection uses UTC for every timestamp read, bound write and comparison so a repeated
+ * local clock time cannot collapse two different saved instants. Restore that connection's original zone.
+ */
 async function convertPredecessorRows(runner: QueryRunner): Promise<void> {
+    const [session] = await runner.query('SELECT @@session.time_zone AS timeZone');
+    const timeZone: unknown = session?.timeZone;
+    if (typeof timeZone !== 'string') refuse('could not identify the migration session time zone');
+
+    let conversionError: unknown;
     try {
+
+        // A driver Date setting cannot control the SQL session that formats and reinterprets saved timestamps.
+        await runner.query('SET SESSION time_zone = ?', ['+00:00']);
         await runner.startTransaction();
         const initial = await preflightLegacyPermissionConversion(runner);
         await writeLegacyPermissionConversion(runner, initial);
+
+        // Target writes and both source drains survive together even if the commit acknowledgement is lost.
         await drainPredecessorRows(runner, initial.plan);
         await runner.commitTransaction();
     } catch (error) {
+        conversionError = error;
         if (runner.isTransactionActive) await runner.rollbackTransaction().catch(() => undefined);
         throw error;
+    } finally {
+
+        // The executor may reuse this runner for another migration or return its connection to the pool.
+        try {
+            await runner.query('SET SESSION time_zone = ?', [timeZone]);
+        } catch (error) {
+            if (conversionError === undefined) throw error;
+            throw new AggregateError([conversionError, error], 'Permission conversion and SQL session time zone restoration failed');
+        }
     }
 }
 
@@ -1078,7 +1102,7 @@ async function assertNoUnconvertedTargetState(runner: QueryRunner): Promise<void
 }
 
 /** Check the least possible completed conversion for each actual predecessor root. */
-async function assertDrainedRootPolicies(runner: QueryRunner): Promise<void> {
+export async function assertDrainedRootPolicies(runner: QueryRunner): Promise<void> {
     const policies = await readPolicies(runner, false);
     const profilePolicies = new Map(policies.filter(policy => policy.subject === 'profile')
         .map(policy => [rootKey(policy.resourceType, policy.resourceId), policy]));
@@ -1138,12 +1162,17 @@ export class ConvertPermissions1795564800000 implements MigrationInterface {
         const columnCorrections = await planReceivingColumnPositions(runner, definitions);
         const sourceTables = await readPredecessorTables(runner);
 
-        // Admit all surviving metadata before mutating any data. A previous DROP may have left one empty table.
-        if (sourceTables.length) {
-            await admitPredecessorRetirement(runner);
-            await admitLegacySchema(runner, sourceTables);
-            if (await needsPredecessorConversion(runner, sourceTables)) await convertPredecessorRows(runner);
+        // Current synchronization and a retry after the last DROP already have exact receiving columns.
+        // With no predecessor left, TypeORM records completion without any application mutation.
+        if (!sourceTables.length) {
+            if (columnCorrections.length) refuseTarget('unexpected receiving column positions without predecessor tables');
+            return;
         }
+
+        // Admit all surviving metadata before mutating any data. A previous DROP may have left one empty table.
+        await admitPredecessorRetirement(runner);
+        await admitLegacySchema(runner, sourceTables);
+        if (await needsPredecessorConversion(runner, sourceTables)) await convertPredecessorRows(runner);
 
         // Only positions move here. A retry admits the data and plans only the remaining positional changes.
         for (const statement of columnCorrections) await runner.query(statement);

@@ -389,11 +389,10 @@ describe('staged normalized overview discovery',
         }), 10_000);
 
         /**
-         * Show Access-only navigation for a genuine Group manager without ordinary Read. A Group without
-         * management qualifies for neither this entry nor an ordinary card. Ordinary search and counts
-         * must remain independent, and the title-only entry supplies no other saved content.
+         * Require ordinary Read before a Group manager receives an Access shortcut. The shortcut uses
+         * the same readable root while leaving card counts and ordinary search unchanged.
          */
-        it('prepares bounded Access-only Overview entries without widening ordinary cards', withIntegrationDatabaseFixture(async () => {
+        it('prepares bounded Overview Access shortcuts for readable Group managers', withIntegrationDatabaseFixture(async () => {
             const owner = await persistIntegrationProfile();
             const manager = await persistIntegrationProfile();
             const managementOnly = await root(owner, 'Qualified permission manager');
@@ -405,13 +404,14 @@ describe('staged normalized overview discovery',
             await group(unqualified, manager, []);
             const session = actor(manager);
 
-            // The ordinary result contains only the readable card. The Access panel has the exact manager candidate.
+            // Both entry points resolve to the only readable resource; the shortcut additionally requires management.
             const [overview] = await readPermissionOverviewViews({session, queries: [navigation()]});
             expect(contractValidator('OverviewRegion')(overview)).toBe(true);
             expect(overview).toMatchObject({totalEntities: 1, totalCards: 1,
                 accessPagination: {page: 1, hasPrevious: false, hasNext: false},
-                accessEntries: [{resource: managementOnly, title: 'Qualified permission manager'}]});
+                accessEntries: [{resource: ordinary, title: 'Ordinary content'}]});
             expect(overview!.items.map(item => item.id)).toEqual([ordinary.resourceId]);
+            expect(JSON.stringify(overview)).not.toContain(managementOnly.resourceId);
             expect(JSON.stringify(overview)).not.toContain(unqualified.resourceId);
 
             // Unreadable descriptions do not grant a search hit in either result.
@@ -421,40 +421,43 @@ describe('staged normalized overview discovery',
 
         /**
          * Traverse repeated titles on an independent bounded Access pager. A literal exact-title search
-         * cannot separate these fixtures. Public ordinary Read and a named management Deny exclude
-         * their respective control roots before the Access page offset and one-row lookahead.
+         * cannot separate these fixtures. Read-only, management-only and explicitly denied roots stay
+         * outside the Access result before its page offset and one-row lookahead.
          */
-        it('pages Access-only entries across duplicate titles without counting ordinary or denied roots', withIntegrationDatabaseFixture(async () => {
+        it('pages Overview Access shortcuts across duplicate titles with Read and management', withIntegrationDatabaseFixture(async () => {
             const owner = await persistIntegrationProfile();
             const manager = await persistIntegrationProfile();
             const title = 'An identical title';
             const eligible = Array.from({length: 26}, () => randomUUID()).sort();
             const denied = randomUUID();
             const publicRoot = randomUUID();
+            const managementOnly = randomUUID();
 
             // Batch fixture writes retain real personal policies, public audience Read and stable physical rows.
-            await getRootRepository(AppDataSource.manager, 'packing').insert([...eligible, denied, publicRoot]
+            await getRootRepository(AppDataSource.manager, 'packing').insert([...eligible, denied, publicRoot, managementOnly]
                 .map(id => ({id, title, owner: {id: owner.id}})));
             const share = {capability: 'resource.read', responsibility: 'share'} as const;
-            await AppDataSource.getRepository(PermissionPersonalPolicy).insert([...eligible, denied, publicRoot].map(resourceId => ({
+            await AppDataSource.getRepository(PermissionPersonalPolicy).insert([...eligible, denied, publicRoot, managementOnly].map(resourceId => ({
                 resourceType: 'packing', resourceId, profile: {id: manager.id},
-                policyData: inlinePolicyData('packing', [{...share, value: resourceId === denied ? 'deny' : 'allow'}]),
+                policyData: inlinePolicyData('packing', [
+                    ...(resourceId === managementOnly || resourceId === publicRoot ? [] : [reading]),
+                    {...share, value: resourceId === denied || resourceId === publicRoot ? 'deny' : 'allow'},
+                ]),
             })));
             await AppDataSource.getRepository(PermissionAudiencePolicy).insert({resourceType: 'packing', resourceId: publicRoot,
                 audience: 'everyone', policyData: inlinePolicyData('packing', [reading])});
 
-            // Ordinary cards independently clamp at one page. Access changes only its own offset, entries and navigation facts.
+            // Access paging keeps the selected ordinary page and its counts intact.
             const session = actor(manager);
             const queries = [navigation({type: 'packing', q: title})];
             const [first] = await readPermissionOverviewViews({session, queries});
             const [second] = await readPermissionOverviewViews({session, queries, accessPage: 2});
             expect(contractValidator('OverviewRegion')(first)).toBe(true);
             expect(contractValidator('OverviewRegion')(second)).toBe(true);
-            expect(first).toMatchObject({page: 1, totalEntities: 1, totalCards: 1, hasNext: false,
+            expect(first).toMatchObject({page: 1, totalEntities: 28, totalCards: 28, hasNext: true,
                 accessPagination: {page: 1, hasPrevious: false, hasNext: true}});
-            expect(second).toMatchObject({page: 1, totalEntities: 1, totalCards: 1, hasNext: false,
+            expect(second).toMatchObject({page: 1, totalEntities: 28, totalCards: 28, hasNext: true,
                 accessPagination: {page: 2, hasPrevious: true, hasNext: false}});
-            expect(first!.items.map(item => item.id)).toEqual([publicRoot]);
             expect(second!.items).toEqual(first!.items);
             expect(first!.accessEntries!.map(entry => entry.resource.resourceId)).toEqual(eligible.slice(0, 24));
             expect(second!.accessEntries!.map(entry => entry.resource.resourceId)).toEqual(eligible.slice(24));

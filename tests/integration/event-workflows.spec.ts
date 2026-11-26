@@ -148,7 +148,7 @@ describe('event user stories', () => {
         expect(await policies.findOneByOrFail({id: delegate.id})).toEqual(delegate);
 
         // The independent owner can use native Delete. The Event owner can then cascade only through the remaining owned tools.
-        await deletePreparedList('packing', packingId, packingOwner, deletePacking);
+        await deletePreparedList(packingId, packingOwner, deletePacking);
         expect(await policies.existsBy({id: delegate.id})).toBe(false);
         await removePreparedEvent(eventId, organizer);
         expect(await eventService.getEventById(eventId)).toBeNull();

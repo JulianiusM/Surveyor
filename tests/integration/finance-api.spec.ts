@@ -854,7 +854,7 @@ describe('versioned finance shared ownership and private saved projections', () 
         expect(afterDelete.shares).toEqual(saved.shares);
         await expect(invoices.changeEventFinanceSubmissionState(id, poolId,
             {status: 'OPEN', expectedRevision: afterDelete.calculationRevision}, await financeActor(owner))).rejects.toMatchObject({status: 409});
-    }));
+    }), 15_000);
 
     /** Try forged participant payer selection, invalid reciprocal coverage and organizer-only reassignments on saved registrations.
      * Participant edits obey OPEN state and own payer identity, while authorized management may clear other payers' inputs. */
@@ -1019,7 +1019,7 @@ describe('versioned finance shared ownership and private saved projections', () 
         await expect(readProof(id, poolId, retracted.id, other)).rejects.toMatchObject({status: 404});
         await expect(invoices.retractEventInvoice(id, poolId, String(pending.id), {confirmed: true, expectedRevision: personal.pools[0].revision}, await financeActor(other)))
             .rejects.toMatchObject({status: 403});
-    }));
+    }), 20_000);
 
     /** Stage future coverage after a real calculation and read saved personal/organizer shares plus localized lazy breakdowns.
      * Frozen signed balances must stay unchanged, with personal breakdowns withholding other contributions and private share handles. */

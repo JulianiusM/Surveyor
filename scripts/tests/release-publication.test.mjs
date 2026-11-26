@@ -75,7 +75,7 @@ after(() => {
  * Repoint the copied remote locally, provide only synthetic CI/version identities and retain cleanup in finally.
  * Verify the resolved fixture remains a single named temporary-root child before removing its tree on every exit.
  */
-function fixture(run) {
+async function fixture(run) {
     const prepared = publicationBaseline();
     const directory = fs.mkdtempSync(path.join(temporaryRoot, 'surveyor-release-publication-'));
     try {
@@ -131,7 +131,7 @@ function fixture(run) {
             assert.equal(git(origin, 'rev-parse', 'refs/heads/main'), revision);
             assert.equal(git(origin, 'tag', '--list', 'v1.0.1'), '');
         }
-        run({directory, working, origin, revision, environment, invoke, bump, archive, remoteUnchanged});
+        await run({directory, working, origin, revision, environment, invoke, bump, archive, remoteUnchanged});
     } finally {
 
         // Verify the resolved task directory remains a single child of the
@@ -161,40 +161,39 @@ test('pins detached checkout to tested input and rejects branch advancement', ()
 }));
 
 /**
- * Prepare a valid local version bump without a release archive and attempt publication.
- * Assert the explicit archive failure and both unchanged remote refs, matching a build that never produced its output.
+ * Follow one version-only commit from missing archive through stale receipt to verified publication.
+ * Keep each native outcome visible as its own subtest, while unchanged refs permit reuse of the same
+ * private working tree, archive slot and local origin.
  */
-test('build failure or missing archive leaves both remote references unpublished', () => fixture(({invoke, bump, remoteUnchanged}) => {
+test('verifies archive evidence for one isolated version-only release', t => fixture(async ({working, origin, invoke, bump, archive, remoteUnchanged}) => {
     bump();
-    const result = invoke('publish');
-    assert.equal(result.status, 1);
-    assert.match(result.stderr, /archive is required/u);
-    remoteUnchanged();
-}));
 
-/**
- * Publish a valid version-only commit with the real CLI's receipt inside an actual archive.
- * Require successful native output/hash evidence and exact branch/tag resolution to that built commit.
- */
-test('publishes only a version-only commit with its exact archived source receipt', () => fixture(({working, origin, invoke, bump, archive}) => {
-    bump();
-    archive();
-    const result = invoke('publish');
-    assert.equal(result.status, 0, result.stderr);
-    assert.match(result.stdout, /archive SHA-256 [a-f0-9]{64}/u);
-    assert.equal(git(origin, 'rev-parse', 'refs/heads/main'), git(working, 'rev-parse', 'HEAD'));
-    assert.equal(git(origin, 'rev-parse', 'refs/tags/v1.0.1^{commit}'), git(working, 'rev-parse', 'HEAD'));
-}));
+    /** Require the absent archive to leave both remote references unchanged. */
+    await t.test('build failure or missing archive leaves both remote references unpublished', () => {
+        const result = invoke('publish');
+        assert.equal(result.status, 1);
+        assert.match(result.stderr, /archive is required/u);
+        remoteUnchanged();
+    });
 
-/**
- * Supply an archive whose receipt names the wrong tested/build revisions after valid local preparation.
- * Publication must fail while leaving the actual remote branch and tag untouched.
- */
-test('rejects stale archives without publishing branch or tag', () => fixture(({invoke, bump, archive, remoteUnchanged}) => {
-    bump();
-    archive({version: '1.0.1', testedRevision: 'wrong', buildRevision: 'wrong'});
-    assert.equal(invoke('publish').status, 1);
-    remoteUnchanged();
+    /** Replace missing evidence with a real archive that names the wrong revisions. */
+    await t.test('rejects stale archives without publishing branch or tag', () => {
+        remoteUnchanged();
+        archive({version: '1.0.1', testedRevision: 'wrong', buildRevision: 'wrong'});
+        assert.equal(invoke('publish').status, 1);
+        remoteUnchanged();
+    });
+
+    /** Publish the same still-unpublished commit once its real archive contains the exact CLI receipt. */
+    await t.test('publishes only a version-only commit with its exact archived source receipt', () => {
+        remoteUnchanged();
+        archive();
+        const result = invoke('publish');
+        assert.equal(result.status, 0, result.stderr);
+        assert.match(result.stdout, /archive SHA-256 [a-f0-9]{64}/u);
+        assert.equal(git(origin, 'rev-parse', 'refs/heads/main'), git(working, 'rev-parse', 'HEAD'));
+        assert.equal(git(origin, 'rev-parse', 'refs/tags/v1.0.1^{commit}'), git(working, 'rev-parse', 'HEAD'));
+    });
 }));
 
 /**

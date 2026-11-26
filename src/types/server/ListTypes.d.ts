@@ -25,7 +25,6 @@ import type {EntityBase} from './UserTypes';
 import type {SessionLike, PermissionListContent} from './PermissionTypes';
 import type {ApiCommandPreparation} from '../shared/ApiTypes';
 import type {ApiSessionAdmissionEvidence} from './ApiServerTypes';
-import type {ArchiveTarget} from './ArchiveTypes';
 import type {Request} from 'express';
 
 import type {EntityManager} from 'typeorm';
@@ -52,7 +51,7 @@ export type PreparedListMutationExecution = (request: Request, admission: ApiSes
     prepare: ApiCommandPreparation<MutationResultContract>) => Promise<MutationResultContract>;
 
 /** A native list deletion returns its prior image only after using the caller's held manager. */
-export type PreparedListDeletion = (root: ArchiveTarget, session: SessionLike, manager: EntityManager) => Promise<string | undefined>;
+export type PreparedListDeletion = (root: Pick<ListRoot, 'id'>, admission: ApiSessionAdmissionEvidence) => Promise<string | undefined>;
 
 /**
  * Select the actual generated full list-view contract for the supplied finite feature family.

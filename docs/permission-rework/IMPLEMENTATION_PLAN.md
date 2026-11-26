@@ -19,15 +19,15 @@ Apply [R1–R4](AUTHORIZATION.md#operative-amendment-reconciliation-decisions-r1
 [R9–R11](AUTHORIZATION.md#operative-amendment-migration-utilities-fresh-sync-and-activity-role-limits--2026-11-25), and
 [R12](AUTHORIZATION.md#operative-amendment-r12-verified-live-item-permission-disposition--2026-11-25) through the
 [native migration](AUTHORIZATION.md#operative-amendment-native-permission-migration-replacement--2026-11-25).
-The predecessor adapters and entity registrations have been retired. The populated upgrade and fresh synchronization
-cases passed against the complete production registry on MariaDB and MySQL. Integrated acceptance remains open.
-The [phase contracts](FUTURE_PHASE_CONTRACTS.md) own requirements. [History](history/HISTORY.md#25-november-r16-isolated-verification)
-preserves the completed R16 verification and cleanup. [R17](AUTHORIZATION.md#operative-amendment-r17-single-integration-lane--2026-11-25)
-completed with two test timeouts. The [reviewed exact repairs](history/HISTORY.md#25-november-r17-test-design-review)
-passed against the preserved application candidate. The [additional full verification](AUTHORIZATION.md#operative-amendment-r18-rejected-and-one-more-full-verification--2026-11-25)
-passed the MySQL and browser stages and recorded one full-run archival timeout. Its reviewed focused repair
-passed. A passing full CI verdict remains required for integrated acceptance.
-Installed execution and activation require their own authority.
+The [shared Delete and ordered migration amendment](AUTHORIZATION.md#operative-amendment-shared-delete-and-ordered-migration-proof--2026-11-26)
+and [Access Read and post-Guest baseline amendment](AUTHORIZATION.md#operative-amendment-access-read-and-post-guest-upgrade-baseline--2026-11-26)
+govern the current reconciliation. The [C1 amendment](AUTHORIZATION.md#operative-amendment-c1-direct-upgrade-floor--2026-11-26)
+sets `v0.2.3-rc.12` as the direct-upgrade floor. [V3](AUTHORIZATION.md#operative-amendment-v3-verification-after-verified-repairs--2026-11-26)
+passed the V2 repairs and both migration paths. Four other MariaDB cases timed out. The subsequent migration-only
+candidate passed its single complete local MariaDB and prepared MySQL batch, including built browser setup.
+Elapsed time is development evidence. Hosted verification and installed execution have separate evidence.
+[Phase contracts](FUTURE_PHASE_CONTRACTS.md) own requirements, and [history](history/HISTORY.md) retains verdicts.
+Installed execution and activation require separate authority.
 
 ## Planned phases
 
@@ -52,6 +52,17 @@ cover native registration, Event-side association and Activity coordination. Ver
 against denied access, stale comparison and uncertainty recovery. Any later authorized migration
 must resolve the supported starting states and prove refusal, rollback and absence of extra application migration
 history on both engines. Admit a frozen candidate only with the applicable migration and verification authority.
+
+### Step 22 — Establish migration-only setup and ordered upgrades
+
+Use the verified rc.12 upgrade destination as the frozen empty-install baseline. Admit the qualified rc.12 path
+through the existing six transitions, preserve its native history, and converge with fresh installs before later
+migrations. Verify this through the ordinary migration command and disposable browser bootstrap. Preserve the UUID
+recovery workflow for the upgrade. Startup integration and installed operations retain their separate authority.
+
+Status: implemented and verified on both disposable engines. The rc.12 fixture proves the populated physical
+checkpoint and the native suffix records. It starts with an empty ledger. Existing earlier records are preserved
+by the selector, but a captured installed ledger was outside this proof.
 
 ### Step 11 — Permission improvement: baseline failures
 
@@ -229,14 +240,14 @@ loader and Git behavior; include advisory suites in the complete workload withou
 
 ### Step 6 — Complete orchestration and measure the whole workload
 
-Status: the normal-load batch took 26 minutes 46.737 seconds; functional corrections are verified. The approved timing diagnostic is complete; optimization, below-twenty-minute and hosted timing acceptance remain open.
+Status: local baseline timing is recorded in history. Complete execution below twenty minutes locally and in hosted
+CI, MySQL below five minutes and a passing full candidate verdict remain open.
 Prepare the complete MySQL union, including both historical-migration suites, and the full MariaDB all-runner
 selection. Reconcile actual discovery with the complete case ledger and retained feature bundles.
 Distinguish required CI and additional nightly representations without hiding unique failures. Generate/build once,
 coordinate bounded workers and serialized schema owners, and include every runner, setup, reporting and cleanup in an investigated
-batch after focused repairs, independent review and current batch admission. Target complete CI
-below twenty minutes. Relative allowance starts at actual broad execution; admitted work finishes
-naturally. Keep receipts separately and only current status here.
+batch after focused repairs, independent review and current batch admission. The relative allowance starts at actual
+broad execution and the admitted batch finishes naturally. Keep receipts in history.
 
 ### P0 — [Inventories and approved scope](P0_STATUS.md)
 
@@ -268,10 +279,10 @@ P7 owns browser draft recovery, and P9 owns consequence and notice qualification
 
 ### P5 — [Admission, discovery and information delivery](FUTURE_PHASE_CONTRACTS.md#p5--ordinary-admission-discovery-and-protected-information-delivery)
 
-Status: Overview uses independently bounded ordinary discovery and Access-only discovery, including private-parent
-placement. Release resource pages and APIs use qualified ordinary admission. Preserve independent children,
-canonical calculations and separate Survey and Finance contexts. Installed normalized activation and acceptance
-retain their P10 and P11 prerequisites.
+Status: Overview bounds ordinary discovery and Access shortcuts separately. Access shortcuts require ordinary Read
+and current permission management authority. Release resource pages and APIs use qualified ordinary admission.
+Preserve private-parent placement, independent children, canonical calculations and separate Survey and Finance
+contexts. Installed normalized activation and acceptance retain their P10 and P11 prerequisites.
 
 ### P6 — [Finite domain actions](FUTURE_PHASE_CONTRACTS.md#p6--finite-domain-action-adoption)
 

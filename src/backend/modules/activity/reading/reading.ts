@@ -46,7 +46,7 @@ import {mayReadActivityRequirementWorkspace} from '../management/requirements';
 import settings from '../../settings';
 
 /** Use finite current action decisions for the plan's existing Settings and schedule controls. */
-function activityActionCapabilities(context: PermissionReadContext, plan: ActivityContentPresentation['source']['plan']) {
+function activityActionCapabilities(context: PermissionReadContext) {
     const title = permissionOperationAllowed(context, 'resource.title.edit');
     const description = permissionOperationAllowed(context, 'resource.description.edit');
     const dates = permissionOperationAllowed(context, 'activity.dates.edit');
@@ -57,7 +57,7 @@ function activityActionCapabilities(context: PermissionReadContext, plan: Activi
     const linkEvent = context.recipient.profileId !== null
         && permissionReadAllows(context, {capability: 'connections.read', responsibility: 'use'})
         && permissionReadAllows(context, {capability: 'connections.manage', responsibility: 'use'});
-    const remove = sameUuid(plan.ownerId, context.recipient.profileId);
+    const remove = permissionOperationAllowed(context, 'resource.delete');
     const manageText = permissionOperationAllowed(context, 'activity.sharedText.manage');
     const roleCreationAdmission = permissionOperationAllowed(context, 'activity.roles.create');
     const addSlot = permissionOperationAllowed(context, 'items.add');
@@ -76,7 +76,7 @@ function activityActionCapabilities(context: PermissionReadContext, plan: Activi
 /** Deliver the native drawer's finite controls, with current Event context owned by its independent association read. */
 export function readPermissionActivitySettings(id: string, admission: ApiSessionAdmissionEvidence): Promise<ActivitySettingsContract> {
     return withPermissionActivityAction(id, admission, async function readSettings(manager, {plan, read, session}) {
-        const {editFields, editHeader, linkEvent, manageArchive, duplicateRequiresAccount, capabilities} = activityActionCapabilities(read, plan);
+        const {editFields, editHeader, linkEvent, manageArchive, duplicateRequiresAccount, capabilities} = activityActionCapabilities(read);
         if (!capabilities.manageSettings) throw new ApiProblem('FORBIDDEN');
         const {currentEvent, parentReadable} = await readPermissionChildSettingsEvent(manager, plan, read, linkEvent);
         const reference = {type: 'activity' as const, id: plan.id};
@@ -253,7 +253,7 @@ export function readPermissionActivitySlotActionView(id: string, session: Permis
         const plan = source.source.plan;
         const canSelfAssign = maySetPermissionActivitySelfAssignment(plan, context);
         const blockedActions = permissionActivityBlockedActions(context, plan);
-        const {capabilities: currentActions} = activityActionCapabilities(context, plan);
+        const {capabilities: currentActions} = activityActionCapabilities(context);
         const manageRequirements = mayReadActivityRequirementWorkspace(context, source.source.eventAccess);
         const manageRecommendations = Boolean(plan.eventId) && permissionOperationAllowed(context, 'assignments.others.manage');
         const capabilities = {...currentActions, manageRequirements, manageRecommendations,

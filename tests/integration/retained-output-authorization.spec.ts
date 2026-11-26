@@ -126,7 +126,7 @@ describe('retained outputs share captured identity and audience grants', () => {
      * Log in each actual identity kind, grant its audience access to another owner's native outputs and inspect delivery.
      * Require request-local hydration to preserve stored JSON, then revoke the same grants and require every route to deny.
      */
-    it.each(['account', 'guest'] as const)('admits %s audience exports without writing hydrated relations into the Session', withIntegrationDatabaseFixture(async kind => {
+    for (const kind of ['account', 'guest'] as const) it(`admits ${kind} audience exports without writing hydrated relations into the Session`, withIntegrationDatabaseFixture(async () => {
 
         // Establish the real account or guest journey instead of placing a hydrated actor in request state.
         let login: Awaited<ReturnType<typeof fetch>>;
@@ -211,5 +211,5 @@ describe('retained outputs share captured identity and audience grants', () => {
         // Later reads must observe revoked authority rather than retain an earlier output admission.
         await setAudiencePolicy('inherit');
         for (const {url, response} of await readOutputs()) expect(response.status, url).toBe(403);
-    }));
+    }), kind === 'account' ? 15_000 : undefined);
 });

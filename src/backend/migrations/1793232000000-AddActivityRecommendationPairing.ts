@@ -20,7 +20,7 @@ export class AddActivityRecommendationPairing1793232000000 implements MigrationI
     name = 'AddActivityRecommendationPairing1793232000000';
 
     /**
-     * Add unknown-by-default pairing and a nullable binary-collated swap group on an existing recommendation table.
+     * Add unknown-by-default pairing and a nullable binary-collated swap group in synchronized column order.
      * The supplied runner returns when the table is absent and conditionally adds each field without editing
      * legacy rows into known independent moves or swaps. No assignment is moved or reciprocal IDs interpreted;
      * column inspection/addition errors propagate with the actual partial schema left by the database.
@@ -28,11 +28,13 @@ export class AddActivityRecommendationPairing1793232000000 implements MigrationI
     public async up(queryRunner: QueryRunner): Promise<void> {
         if (!await tableExists(queryRunner, 'activity_assignment_recommendations')) return;
 
-        // Default false deliberately keeps every existing row unresolved. Only
-        // an organizer decision or newly generated independent operation sets it.
-        await addColumnIfNotExists(queryRunner, 'activity_assignment_recommendations', 'pairing_known', 'tinyint', 'NOT NULL DEFAULT 0');
+        // Match the entity's column order. Default false keeps existing recommendations unresolved.
+        await addColumnIfNotExists(queryRunner, 'activity_assignment_recommendations', 'pairing_known', 'tinyint',
+            'NOT NULL DEFAULT 0 AFTER `is_manual`');
+
+        // Keep the nullable group next to the pairing flag, including when a prior attempt added only the flag.
         await addColumnIfNotExists(queryRunner, 'activity_assignment_recommendations', 'swap_group',
-            'varchar(128) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin', 'NULL');
+            'varchar(128) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin', 'NULL AFTER `pairing_known`');
     }
 
     /**

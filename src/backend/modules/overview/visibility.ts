@@ -37,8 +37,7 @@ export function setPermissionOverviewVisibility(reference: ArchiveReference, inp
         : withPermissionAuthority(resource, session, [], async (manager, context) => {
             const root = requireLockedArchiveRoot(context.write);
 
-            // The saved choice applies only to a currently discoverable ordinary card. A qualified
-            // Access-only entry has no ordinary placement, even if it can edit permission policies.
+            // The saved choice applies only to a currently discoverable ordinary card.
             if (!permissionAuthorityAllows(context.authority, {capability: 'resource.read', responsibility: 'use'})) {
                 throw new ApiProblem('FORBIDDEN');
             }

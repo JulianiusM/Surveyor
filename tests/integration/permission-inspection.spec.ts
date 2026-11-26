@@ -102,12 +102,12 @@ describe('guarded permission inspection', () => {
         });
 
     /**
-     * Grant local permission administration without underlying content Use and prepare named/empty personal and Group policies.
+     * Start with a local management grant and prepare named and empty Personal and Group policies.
      * Inspection must expose every authorized local header/decision and exact member total with limited attribution.
      * Hidden member identity and account/Guest secrets remain absent, and even an empty Group roster requires
      * its independent qualification; visible metadata is not general roster or private-content authority.
      */
-    it('shows every local header and exact Group totals to an AD manager without Use while withholding roster and private fields', withIntegrationDatabaseFixture(async () => {
+    it('requires ordinary Read before showing full local policy and Group totals to a qualified manager', withIntegrationDatabaseFixture(async () => {
         const owner = await persistIntegrationProfile();
         const manager = await persistIntegrationProfile();
         const denied = await persistIntegrationProfile();
@@ -139,11 +139,13 @@ describe('guarded permission inspection', () => {
                 await policies.createPermissionGroup(writer, resource, 'Empty group');
             });
 
-        // Inspect as the Share-only manager; local policy metadata must not disclose underlying content or Group identities.
+        // A management grant alone cannot open Access. Read admits the existing bounded inspection.
         const request = {resource, recipient: viewer(manager.id)};
+        await expect(inspectPermissionAccess(request)).rejects.toMatchObject({status: 403});
+        await write(resource, {kind: 'personal', profileId: manager.id}, [{...reading, value: 'allow'}]);
         const inspection = await inspectPermissionAccess(request);
         expect(inspection.effective.find(result => result.capability === reading.capability && result.responsibility === 'use'))
-            .toMatchObject({effectiveValue: 'unavailable', attribution: {status: 'visible', sources: []}});
+            .toMatchObject({effectiveValue: 'allow'});
         expect(new Set(inspection.personal.map(policy => policy.target.profileId))).toEqual(new Set([manager.id, denied.id, guestProfile.id]));
         expect(inspection.personal.find(policy => policy.target.profileId === guestProfile.id))
             .toEqual({target: {kind: 'personal', profileId: guestProfile.id}, name: guestProfile.name, decisions: []});
@@ -165,7 +167,9 @@ describe('guarded permission inspection', () => {
                 {origin: 'local', policy: {kind: 'personal', profileId: manager.id}},
             ]}});
         await expect(inspectPermissionGroupMembers(request, populated.id)).rejects.toMatchObject({status: 403});
-        await expect(inspectPermissionGroupMembers(request, empty.id)).rejects.toMatchObject({status: 403});
+
+        // Read plus Share on that same capability qualifies maintenance of the Group with no carried decisions.
+        await expect(inspectPermissionGroupMembers(request, empty.id)).resolves.toEqual({groupId: empty.id, members: []});
     }));
 
     /**

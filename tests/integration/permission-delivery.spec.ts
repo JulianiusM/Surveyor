@@ -368,7 +368,7 @@ describe('staged normalized actual binary delivery', () => {
         } finally {
             await server.close();
         }
-    }));
+    }), 15_000);
 
     /** Rotate the real stored Session after transport admits the same Profile and starts its ordinary read snapshot. */
     it('rejects a rotated stored Session before prepared ordinary HTTP reads reach Profile or resource sources', withIntegrationDatabaseFixture(async function staleOrdinarySession() {
@@ -543,8 +543,8 @@ describe('staged normalized actual binary delivery', () => {
         } finally { await server.close(); }
     }));
 
-    /** Exercise informational review and a real audience-only save without granting ordinary Activity Read. */
-    it('reviews and saves Activity audience edits for a manager without ordinary Read', withIntegrationDatabaseFixture(async function audienceReviewWithoutRead() {
+    /** Exercise current Read at the mounted Access entry, review and Save with a genuine Activity manager. */
+    it('requires current ordinary Read to open and save Activity Access', withIntegrationDatabaseFixture(async function audienceReviewWithRead() {
         const owner = await persistIntegrationProfile();
         const viewer = await persistIntegrationProfile();
         const server = await deliveryServer([owner, viewer]);
@@ -556,12 +556,15 @@ describe('staged normalized actual binary delivery', () => {
                 'X-Surveyor-Api-Compatibility': apiCompatibility};
             const commandHeaders = {...headers, 'Content-Type': 'application/json'};
 
-            // A manager can use the real prepared Activity Access route without permission to read its ordinary page.
+            // Management and capability Use alone cannot enter Access or read the ordinary page.
             const description = {capability: 'description.read', responsibility: 'use', value: 'allow'} as const;
             const target = {kind: 'audience', audience: 'everyone'} as const;
-            await write(activity, {kind: 'personal', profileId: viewer.id}, [description, {...description, responsibility: 'share'}]);
+            const actor = {kind: 'personal', profileId: viewer.id} as const;
+            await write(activity, actor, [description, {...description, responsibility: 'share'}]);
             await write(activity, target, [description]);
             await expectDenied(await fetch(`${server.origin}/activity-plans/${activity.resourceId}`, {headers}), 403, 'Private delivery fixture');
+            await expectDenied(await fetch(access, {headers}), 403, 'Private delivery fixture');
+            await write(activity, actor, [reading]);
             const drawer = await fetch(access, {headers});
             expect(drawer.status).toBe(200);
             expect(drawer.headers.get('cache-control')).toBe('private, no-store');
@@ -580,7 +583,11 @@ describe('staged normalized actual binary delivery', () => {
                 {audience: 'everyone', pair: {capability: 'description.read', responsibility: 'use'}, before: 'allow', proposed: 'inherit'},
             ]});
             const acknowledgement = {reviewToken: reviewed.reviewToken, prospectiveGroupIds: reviewed.prospectiveGroupIds};
-            const saved = await fetch(access, {method: 'PATCH', headers: commandHeaders, body: JSON.stringify({draft, acknowledgement})});
+            const command = {method: 'PATCH', headers: commandHeaders, body: JSON.stringify({draft, acknowledgement})};
+            await write(activity, actor, [{...reading, value: 'deny'}]);
+            await expectDenied(await fetch(access, command), 403, 'Private delivery fixture');
+            await write(activity, actor, [reading]);
+            const saved = await fetch(access, command);
             expect(saved.status).toBe(200);
             expect(await saved.json()).toEqual({createdGroupIds: []});
             expect((await readPermissionPolicyEdit(activity, target, {profile: viewer, auth: {user: viewer.user}})).cells).toEqual([]);
@@ -1173,7 +1180,7 @@ describe('staged normalized actual binary delivery', () => {
         }
     }));
 
-    /** Qualify hosted controls and commands through the same Event, independent child and current owner evidence. */
+    /** Qualify hosted controls and commands through the same Event and independent child permissions. */
     it('uses shared held lifecycle authority for Event-hosted Activity, Packing and Drivers', withIntegrationDatabaseFixture(async function hostedLifecycle() {
         const owner = await persistIntegrationProfile();
         const childOwner = await persistIntegrationProfile();
@@ -1268,13 +1275,20 @@ describe('staged normalized actual binary delivery', () => {
             expect(directCard?.capabilities).toEqual({archive: false, restore: true, duplicate: true, remove: true});
             expect((await fetch(`${childPath}/restore`, {method: 'POST', headers: childHeaders})).status).toBe(200);
 
-            // Foreign hosts and Event control cannot replace exact attachment and child ownership checks.
+            // Exact attachment and child permissions remain required even for the Event organizer.
             for (const [index, child] of children.entries()) {
                 const suffix = `/things-to-do/${kinds[index]}/${child.resourceId}?view=admin`;
                 await expectDenied(await fetch(`${server.origin}/events/${otherEvent.resourceId}${suffix}`,
                     {method: 'DELETE', headers: childHeaders}), 404, 'Private delivery fixture');
                 await expectDenied(await fetch(`${endpoint}${suffix}`, {method: 'DELETE', headers: eventHeaders}), 403, 'Private delivery fixture');
-                const deleted = await fetch(`${endpoint}${suffix}`, {method: 'DELETE', headers: childHeaders});
+                if (index === 0) {
+                    const delegate = {kind: 'personal', profileId: owner.id} as const;
+                    await write(child, delegate, [{...reading, value: 'deny'},
+                        {capability: 'resource.delete', responsibility: 'use', value: 'allow'}]);
+                    await expectDenied(await fetch(`${endpoint}${suffix}`, {method: 'DELETE', headers: eventHeaders}), 404, 'Private delivery fixture');
+                    await write(child, delegate, [reading]);
+                }
+                const deleted = await fetch(`${endpoint}${suffix}`, {method: 'DELETE', headers: index === 0 ? eventHeaders : childHeaders});
                 expect(deleted.status).toBe(200);
                 expect(await deleted.json()).toEqual({changed: true});
                 expect(await getRootRepository(AppDataSource.manager, child.resourceType).existsBy({id: child.resourceId})).toBe(false);

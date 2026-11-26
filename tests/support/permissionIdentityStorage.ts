@@ -37,12 +37,13 @@ function retainUnreadableUuidFixtureManifest(error: unknown): boolean {
 }
 
 /**
- * Convert an explicitly prepared historical fixture once through the actual consolidated migration.
+ * Supply exclusive disposable recovery evidence to a native UUID migration invocation.
  * Require the caller's already admitted test runner, retain inherited operator environment, and allocate
  * one exclusive manifest path with a disposable-fixture backup attestation. Rejection propagates unchanged;
  * callers own source snapshots, expected refusals and any subsequent deliberate fixture preparation.
  */
-export async function migratePermissionIdentityFixture(runner: QueryRunner): Promise<void> {
+export async function withPermissionIdentityMigrationEvidence<Result>(runner: QueryRunner,
+    action: TestValueFactory<Promise<Result>>): Promise<Result> {
     const database = process.env.TEST_DB_NAME ?? '';
     if (!/test/i.test(database) || await runner.getCurrentDatabase() !== database) {
         throw new Error('Permission identity conversion requires the selected disposable integration database');
@@ -55,8 +56,9 @@ export async function migratePermissionIdentityFixture(runner: QueryRunner): Pro
     try {
         process.env.SURVEYOR_UUID_MANIFEST = manifest;
         process.env.SURVEYOR_UUID_BACKUP_REFERENCE = 'guarded-disposable-identity-fixture';
-        await new CanonicalUuidPermissionStorage1794787200000().up(runner);
+        const result = await action();
         completed = true;
+        return result;
     } catch (error) {
         const table = error instanceof Error
             ? /^UUID migration unchanged-schema reconciliation failed for ([a-z0-9_]+);/u.exec(error.message)?.[1] : undefined;
@@ -81,6 +83,11 @@ export async function migratePermissionIdentityFixture(runner: QueryRunner): Pro
         if (retained) process.stderr.write(`UUID fixture recovery manifest retained: ${manifest}\n`);
         else await rm(directory, {recursive: true, force: true});
     }
+}
+
+/** Convert explicitly prepared historical rows through the same native migration used by the ordinary registry. */
+export async function migratePermissionIdentityFixture(runner: QueryRunner): Promise<void> {
+    await withPermissionIdentityMigrationEvidence(runner, () => new CanonicalUuidPermissionStorage1794787200000().up(runner));
 }
 
 /** Require real preflight refusal without a write, retaining every source row, definition and trigger even if the expected error differs. */

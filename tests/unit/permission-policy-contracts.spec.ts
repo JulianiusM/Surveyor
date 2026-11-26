@@ -560,7 +560,7 @@ describe('approved local creation defaults', () => {
             expect(allowed.every(cell => cell.responsibility === 'use')).toBe(true);
             expect(policy.cells.some(cell => cell.value === 'deny')).toBe(false);
             expect(policy.cells.filter(cell => cell.responsibility !== 'use').every(cell => cell.value === 'inherit')).toBe(true);
-            for (const capability of ['resource.header.edit', 'connections.read', 'connections.manage'] as const) {
+            for (const capability of ['resource.header.edit', 'connections.read', 'connections.manage', 'resource.delete'] as const) {
                 expect(explicitCell(policy, capability)?.value).toBe('inherit');
             }
         }
@@ -569,7 +569,7 @@ describe('approved local creation defaults', () => {
     /** Check every Event declaration and responsibility against the selected registration starter. */
     it('starts Event with four audience Use Allows and exposes unselected catalogue pairs', () => {
         const result = createPermissionCreationDefaults('event');
-        const expectedPairs = eventCapabilities.flatMap(capability =>
+        const expectedPairs = [...eventCapabilities, 'resource.delete' as const].flatMap(capability =>
             (['use', 'share', 'appoint', 'pass'] as const).map(responsibility => pairKey({capability, responsibility})));
         expect(result.completeness).toBe('partial');
         expect(result.unresolved).toEqual(getPermissionPairs('event').filter(pair => !expectedPairs.includes(pairKey(pair))));

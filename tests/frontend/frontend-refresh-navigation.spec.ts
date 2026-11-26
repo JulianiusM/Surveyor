@@ -208,7 +208,7 @@ describe('Overview Packing lifecycle actions', () => {
         let current = session;
         let requestedGuestManaged = false;
 
-        /** Deliver separate ordinary cards and an Access-only row from the current Session and exact collection. */
+        /** Deliver ordinary cards and a readable Access shortcut from the current Session and exact collection. */
         async function readDuplicateAvailability(request: Request): Promise<Response> {
             const actor = current;
             const url = new URL(request.url);
@@ -227,8 +227,8 @@ describe('Overview Packing lifecycle actions', () => {
                     availableTypes: managed ? ['packing', 'activity'] : ['packing'], pageSize: 24,
                     totalEntities: items.length, regionEntities: items.length, matchingEntities: items.length,
                     totalCards: items.length, hasNext: false, items,
-                    ...(managed && isGuest ? {accessEntries: [{title: 'Access-only rides',
-                        resource: {resourceType: 'drivers' as const, resourceId: profileId}}]} : {})};
+                    ...(managed && isGuest ? {accessEntries: [{title: schedule.title,
+                        resource: {resourceType: 'activity' as const, resourceId: schedule.id}}]} : {})};
             }
             return new Response(JSON.stringify(projection), {headers: {'Content-Type': 'application/json',
                 'X-Surveyor-Context': actor.context}});
@@ -261,7 +261,7 @@ describe('Overview Packing lifecycle actions', () => {
         expect(blocked.get(`#${blocked.attributes('aria-describedby')}`).text()).toBe(reason);
         expect(managed().get('article[data-type="activity"]').find(duplicateAction).exists()).toBe(false);
         expect(wrapper.get('[data-collection="participant"] article').find(duplicateAction).exists()).toBe(false);
-        expect(managed().get('li.list-group-item').text()).toContain('Access-only rides');
+        expect(managed().get('li.list-group-item').text()).toContain(schedule.title);
         expect(managed().get('li.list-group-item').find(duplicateAction).exists()).toBe(false);
         expect(wrapper.find(duplicateLink).exists()).toBe(false);
         await blocked.trigger('click');

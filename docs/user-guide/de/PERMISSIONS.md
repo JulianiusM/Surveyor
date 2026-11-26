@@ -34,7 +34,7 @@ Mit **Profile suchen**, **Profil auswählen** und **Person hinzufügen** kannst 
 2. Wähle in der Liste **Zugriff** eine Zielgruppe, eine Person oder eine Gruppe aus. Ändere die verfügbaren Werte unter **Lokale Einstellung**.
 3. Wähle **Änderungen prüfen**, prüfe die Auswirkungen und wähle dann **Speichern**. Wenn sich die Einstellungen inzwischen geändert haben, löse den Konflikt und prüfe deine Änderungen erneut.
 
-Wenn in deiner Übersicht beim Eintrag **Zugriffseinstellungen öffnen** angeboten wird, kannst du dort die verfügbaren Berechtigungen verwalten, auch wenn du den Inhalt nicht öffnen kannst.
+Du brauchst die Berechtigung, den Eintrag zu öffnen, bevor du seine Zugriffseinstellungen verwalten kannst.
 
 ## Eine Zielgruppe einstellen
 
@@ -49,6 +49,8 @@ Wähle unter **Zugriff** eine Zielgruppe aus und ändere die Berechtigung im pas
 **Lokale Einstellung** zeigt den Wert für die ausgewählte Zielgruppe, Person oder Gruppe. **Ihre wirksame Berechtigung** zeigt das Ergebnis für dein aktives Profil unter Berücksichtigung aller passenden Einstellungen. Die beiden Werte können sich unterscheiden.
 
 Beim Wechsel zwischen Zielgruppen, Personen und Gruppen bleiben ungespeicherte Änderungen erhalten. Mit **Änderungen prüfen** siehst du vor dem Speichern die Auswirkungen deines Entwurfs. Änderungen an einer Zielgruppe lassen gespeicherte Anmeldungen, Zuordnungen und Rechnungen bestehen.
+
+Mit **Berechtigungsvorlage** bereitest du Berechtigungen für eine bestimmte Aufgabe vor. Mit **Sammeländerung** wählst du eine Einstellung für alle bearbeitbaren Berechtigungen im gewählten Abschnitt. Prüfe die Vorschau, übernimm sie in den Entwurf und prüfe und speichere den Entwurf wie gewohnt.
 
 ## Rechte für eine Person oder Gruppe festlegen
 

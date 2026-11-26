@@ -647,11 +647,10 @@ const markers = process.env.PARALLEL_FIXTURE_MARKERS;
 const record = (label, event, details = {}) => fs.appendFileSync(process.env.PARALLEL_FIXTURE_LOG,
     JSON.stringify({label, event, ...details}) + '\\n');
 const flag = name => fs.writeFileSync(path.join(markers, name), 'ready');
-async function initialBarrier() {
-    const required = ['database-free', 'surveyor_lane_test_0', 'surveyor_lane_test_1'];
+async function waitForMarkers(required = ['database-free', 'surveyor_lane_test_0', 'surveyor_lane_test_1']) {
     const began = Date.now();
     while (!required.every(name => fs.existsSync(path.join(markers, name)))) {
-        if (Date.now() - began > 5000) throw new Error('The actual runner did not overlap its initial admitted lanes');
+        if (Date.now() - began > 5000) throw new Error('The actual runner did not overlap admitted lanes: ' + required.join(', '));
         await new Promise(resolve => setTimeout(resolve, 5));
     }
 }
@@ -701,7 +700,7 @@ if (replay) {
         moduleCacheMode: args.find(value => value.startsWith('--fsModuleCache=')) ?? null,
         ownershipPersisted: aggregate.ownedRuntimeDirectories.includes(runtime)});
     flag(label);
-    await initialBarrier();
+    await waitForMarkers();
     const blob = args.find(value => value.startsWith('--outputFile.blob=')).slice('--outputFile.blob='.length);
     fs.writeFileSync(blob, '{}');
     if (label === 'surveyor_lane_test_1') {
@@ -721,7 +720,7 @@ record(config, 'start', {workers: args.filter(value => value.startsWith('--worke
     output: args[args.indexOf('--output') + 1]});
 if (config === 'playwright.frontend.config.ts') {
     flag('client-browser');
-    await initialBarrier();
+    await waitForMarkers();
 }
 record(config, 'finish');
 `);
@@ -729,9 +728,16 @@ record(config, 'finish');
 record('tooling', 'start', {database: process.env.TEST_DB_NAME,
     allTargetsLeaked: process.env.SURVEYOR_TEST_DATABASES_JSON !== undefined});
 flag('tooling');
-await initialBarrier();
+await waitForMarkers(['tooling', 'tooling-peer']);
 await recordedFailure();
 record('tooling', 'finish', {failureRecorded: true});
+`);
+    writeFixture(directory, 'scripts/tests/tooling-peer.test.mjs', common + `
+record('tooling-peer', 'start', {database: process.env.TEST_DB_NAME,
+    allTargetsLeaked: process.env.SURVEYOR_TEST_DATABASES_JSON !== undefined});
+flag('tooling-peer');
+await waitForMarkers(['tooling', 'tooling-peer']);
+record('tooling-peer', 'finish');
 `);
     writeFixture(directory, 'scripts/report-documentation.mjs', common + `
 const mode = args[0];
@@ -819,9 +825,18 @@ record(mode, 'finish');
     assert.equal(generation.workers, '--maxWorkers=2');
     assert.equal(generation.ownershipPersisted, true);
     const generationStart = events.indexOf(generation);
-    for (const label of ['database-free', ...targets.map(target => target.database), 'tooling', '--tool-tests', '--content']) {
+    for (const label of ['database-free', ...targets.map(target => target.database), 'tooling', 'tooling-peer', '--tool-tests', '--content']) {
         assert.ok(generationStart > events.findIndex(event => event.label === label && event.event === 'finish'),
             'The generator must wait for the naturally completed dependency: ' + label);
+    }
+    const advisoryStart = events.findIndex(event => event.label === '--tool-tests' && event.event === 'start');
+    for (const label of ['tooling', 'tooling-peer']) {
+        const start = events.findIndex(event => event.label === label && event.event === 'start');
+        const finish = events.findIndex(event => event.label === label && event.event === 'finish');
+        const sibling = label === 'tooling' ? 'tooling-peer' : 'tooling';
+        assert.ok(start >= 0 && finish > start && finish < advisoryStart);
+        assert.ok(finish > events.findIndex(event => event.label === sibling && event.event === 'start'));
+        assert.equal(events[start].database, 'surveyor_unconnected_test');
     }
     assert.ok(events.every(event => event.allTargetsLeaked !== true));
     const browserStarts = events.filter(event => event.event === 'start' && event.label.startsWith('playwright'));
@@ -849,7 +864,7 @@ record(mode, 'finish');
     assert.ok(cacheOwners.every(event => event.viteCache.includes(path.join('vitest-cache', event.label === 'replay'
         ? 'replay' : event.project === 'database-free' ? event.label : 'integration-'))));
     for (const name of ['database-free', 'database-free-generation', ...targets.map(target => target.database),
-        'tooling', '--tool-tests', '--content', '--browser']) {
+        'tooling', 'tooling-peer', '--tool-tests', '--content', '--browser']) {
         assert.equal(events.filter(event => event.label === name && event.event === 'finish').length, 1, name);
     }
     for (const label of ['database-free', 'surveyor_lane_test_0', 'surveyor_lane_test_2', 'tooling']) {
@@ -865,10 +880,17 @@ record(mode, 'finish');
     assert.equal(report.applicationStatus, 'failed');
     assert.equal(report.advisoryStatus, 'clean');
     assert.equal(report.maximumFrameworkWorkers, 4);
-    assert.deepEqual(report.lanes.map(lane => lane.label).filter(label => label === 'database-free'
-        || label.startsWith('integration-') || label === 'tooling and advisory content' || label === 'browsers'),
-        ['database-free', 'integration-0', 'integration-1', 'integration-2', 'tooling and advisory content', 'browsers']);
-    assert.ok(report.stages.find(stage => stage.label === 'application tooling').command.includes('--test-concurrency=1'));
+    const laneWeights = Object.fromEntries(report.lanes.map(lane => [lane.label, lane.workers]));
+    assert.deepEqual(laneWeights, {'database-free': 2, 'database-free-generation': 2, 'integration-0': 1, 'integration-1': 1,
+        'integration-2': 1, 'application tooling': 2, 'advisory Node and content': 1, browsers: 1, 'Vitest report replay': 1});
+    for (const {startedAt} of report.lanes) {
+        const active = report.lanes.filter(lane => lane.startedAt <= startedAt && startedAt < lane.finishedAt);
+        assert.ok(active.reduce((count, lane) => count + lane.workers, 0) <= report.maximumFrameworkWorkers);
+    }
+    const toolingCommand = report.stages.find(stage => stage.label === 'application tooling').command;
+    assert.ok(toolingCommand.includes('--test-concurrency=2'));
+    assert.deepEqual(toolingCommand.filter(argument => argument.endsWith('.test.mjs')),
+        ['scripts/tests/test-suites.test.mjs', 'scripts/tests/tooling-peer.test.mjs']);
     assert.equal(report.lanes.every(lane => lane.finishedAt && lane.status !== 'running'), true);
     assert.equal(report.ownedRuntimeDirectories.length, 5);
     assert.ok(report.ownedRuntimeDirectories.every(owner => fs.existsSync(owner)));
@@ -886,7 +908,7 @@ record(mode, 'finish');
         .filter(entry => ['database-free', 'integration'].includes(entry.layer)).map(entry => entry.path).sort());
     assert.deepEqual(report.vitestAssignments.find(assignment => assignment.label === 'database-free-generation'), {
         label: 'database-free-generation', files: ['tests/unit/frontend-generation.spec.ts'],
-        after: ['database-free', 'integration-0', 'integration-1', 'integration-2', 'tooling and advisory content'],
+        after: ['database-free', 'integration-0', 'integration-1', 'integration-2', 'application tooling', 'advisory Node and content'],
     });
     assert.equal(report.frameworkReports.filter(item => item.role === 'merged').length, 1);
     const completedLog = fs.readFileSync(log, 'utf8');

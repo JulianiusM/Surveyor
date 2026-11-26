@@ -101,6 +101,8 @@ export const PERMISSION_CAPABILITIES = Object.freeze({
         operations: defineOperations(adoptedRootOperations, ordinary, ordinaryRead)}),
     'resource.archive.manage': defineCapability({owner: 'common', kind: 'action',
         operations: defineOperations(adoptedRootOperations, ordinary, ordinaryRead)}),
+    'resource.delete': defineCapability({owner: 'common', kind: 'action', initialAudienceValue: 'inherit',
+        operations: defineOperations(adoptedRootOperations, ordinary, ordinaryRead, {requiredActor: 'profile'})}),
     'resource.duplicate': defineCapability({owner: 'common', kind: 'action',
         operations: defineOperations(adoptedRootOperations, ordinary, ordinaryRead, {requiredActor: 'fullAccount'})}),
     'resource.export': defineCapability({owner: 'common', kind: 'action',

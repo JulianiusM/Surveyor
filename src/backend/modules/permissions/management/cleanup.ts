@@ -8,8 +8,10 @@
  */
 
 import type {EntityManager} from 'typeorm';
-import type {ArchiveReference, ArchiveTarget, LockedArchiveContext} from '../../../../types/server/ArchiveTypes';
-import type {PermissionCleanupAdmission, PermissionCleanupDeletion, PermissionCleanupReference, PermissionCleanupResult} from '../../../../types/server/PermissionTypes';
+import type {ArchiveReference, ArchiveTarget, LockedArchiveContext, PermissionArchiveReference} from '../../../../types/server/ArchiveTypes';
+import type {ApiSessionAdmissionEvidence} from '../../../../types/server/ApiServerTypes';
+import type {PermissionCleanupAdmission, PermissionCleanupChildAdmission, PermissionCleanupDeletion,
+    PermissionCleanupReference, PermissionCleanupResult, PermissionRootDeletionOptions, SessionLike} from '../../../../types/server/PermissionTypes';
 import * as lifecycle from '../../database/services/EntityLifecycleService';
 import {RootIdentityScopeError} from '../../database/errors';
 import * as storage from '../../database/services/PermissionStorageService';
@@ -17,8 +19,48 @@ import {isEntityType} from '../../../../common/lib/entityIdentity';
 import {createHourlyJob} from '../../lib/jobs';
 import {isUuidIdentity, sameUuid, uuidKey} from '../../../../common/lib/uuid';
 import settings from '../../settings';
+import {ApiProblem} from '../../api/errors';
+import {loadPermissionAuthority, permissionAuthorityReadContext, withPermissionOperationAuthority} from './administration';
+import {permissionOperationAllowed, permissionOperationBlockedReason, permissionOperationGrantDenial} from '../reading/reading';
 
 let running: Promise<PermissionCleanupResult> | undefined;
+
+/**
+ * Authorize a permanent normalized deletion on the existing Session, Profile and root transaction.
+ * The host can qualify its own saved association before the shared Read and Delete check. For Event
+ * cascades, every actual child must independently allow local Delete and current ordinary Read before
+ * the existing lifecycle writer clears any records. The returned result is committed before delivery.
+ */
+export function deletePermissionRoot<Result>(reference: PermissionArchiveReference, input: SessionLike | ApiSessionAdmissionEvidence,
+    remove: PermissionCleanupDeletion<Result>, options?: PermissionRootDeletionOptions): Promise<Result | undefined> {
+    const resource = {resourceType: reference.type, resourceId: reference.id} as const;
+    const admit = options?.admit;
+    const concealUnreadable = options?.concealUnreadable;
+    const begin = options?.begin;
+    return withPermissionOperationAuthority(resource, input, [], async function deleteHeldRoot(manager, context) {
+
+        // Preserve any host-specific context before selecting the root's catalogue operation.
+        await admit?.(manager, context);
+        const rootRead = permissionAuthorityReadContext(context);
+        const denial = permissionOperationGrantDenial(rootRead, 'resource.delete');
+        if (denial === 'read' && concealUnreadable) throw new ApiProblem('NOT_FOUND');
+        if (denial || permissionOperationBlockedReason(rootRead, 'resource.delete')) throw new ApiProblem('FORBIDDEN');
+
+        /** Check ordinary child Read and only local Delete from the same complete, held source. */
+        async function admitChild(childManager: EntityManager, current: ArchiveTarget, child: ArchiveReference): Promise<void> {
+            const childResource = {resourceType: child.type, resourceId: current.id};
+            const authority = await loadPermissionAuthority(childManager, childResource, context.recipient,
+                [{capability: 'resource.delete', responsibility: 'use'}]);
+            const read = permissionAuthorityReadContext({...context, resource: childResource, authority});
+            if (!permissionOperationAllowed(read, 'resource.delete')) throw new ApiProblem('FORBIDDEN');
+        }
+
+        // The domain and cleanup writers use the exact same held manager and physical root.
+        begin?.();
+        return deleteRootWithPermissionState({type: reference.type, id: context.resource.resourceId}, remove,
+            manager, undefined, admitChild, context.write.root!);
+    });
+}
 
 /**
  * Remove permission state together with an admitted actual permanent domain deletion.
@@ -29,7 +71,8 @@ let running: Promise<PermissionCleanupResult> | undefined;
  * transaction's caller must await its own commit before external completion such as file removal.
  */
 export async function deleteRootWithPermissionState<Result = void>(reference: ArchiveReference, remove: PermissionCleanupDeletion<Result>,
-    manager?: EntityManager, admit?: PermissionCleanupAdmission, admitEventChild?: PermissionCleanupAdmission): Promise<Result | undefined> {
+    manager?: EntityManager, admit?: PermissionCleanupAdmission, admitEventChild?: PermissionCleanupChildAdmission,
+    lockedRoot?: ArchiveTarget): Promise<Result | undefined> {
     if (!reference || !isEntityType(reference.type) || !isUuidIdentity(reference.id)) throw new TypeError('An exact root identity is required');
 
     /**
@@ -41,8 +84,7 @@ export async function deleteRootWithPermissionState<Result = void>(reference: Ar
      */
     async function removeLocked(transaction: EntityManager, prepared?: ArchiveTarget | null): Promise<Result | undefined> {
 
-        // Existing Packing/Drivers commands already hold a child-only root lock.
-        // Reuse that manager and never acquire its Event afterward.
+        // A normalized command supplies its already held root. Other callers acquire the same row here.
         const current = prepared === undefined ? await lifecycle.lockTarget(transaction, reference) : prepared;
 
         // Only this held root can authorize deleting the reference's permission state.
@@ -80,7 +122,7 @@ export async function deleteRootWithPermissionState<Result = void>(reference: Ar
                 // permission evidence instead of losing it with this child.
                 await lifecycle.resolveRootIdentityIds(childManager, child.type, [child.id]);
                 if (!admitEventChild) throw new Error('Event cascade requires explicit child deletion admission');
-                await admitEventChild(childManager, root);
+                await admitEventChild(childManager, root, child);
                 children.push(child);
             }
             await lifecycle.forEachLockedEventChild(transaction, eventId, admitCurrentChild);
@@ -105,7 +147,7 @@ export async function deleteRootWithPermissionState<Result = void>(reference: Ar
         }
         return result;
     }
-    if (manager?.queryRunner?.isTransactionActive) return removeLocked(manager);
+    if (manager?.queryRunner?.isTransactionActive) return removeLocked(manager, lockedRoot);
 
     /**
      * Adapt the lifecycle owner's already held root context to the shared composed deletion path.

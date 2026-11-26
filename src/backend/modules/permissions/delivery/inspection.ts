@@ -42,7 +42,7 @@ import {PERMISSION_MAX_COMPILED_BYTES} from '../evaluation/compilation';
 import {readStoredPermissionPairs} from '../catalogue/catalogue';
 import {capturePermissionRecipient} from '../evaluation/resolution';
 import {explainPermissionResult} from '../evaluation/evaluation';
-import {loadPermissionAuthority, qualifiesPermissionInspection, qualifiesPermissionMaintenance,
+import {loadPermissionAuthority, qualifiesPermissionInspection, qualifiesPermissionMaintenance, requirePermissionAccessRead,
     validatePermissionAccess} from '../management/administration';
 import {readCurrentPermissionDecisions} from '../management/policies';
 import {withPermissionActorRead} from '../reading/reading';
@@ -62,12 +62,11 @@ function captureInspection(request: PermissionInspectionRequest): PermissionInsp
 }
 
 /**
- * Require current local inspection qualification from the supplied evaluated management results.
- * Inspection can be admitted independently of ordinary business Use. Failure throws APIError
- * 403 before broader Access policy or subject headers are disclosed; the predicate neither
- * changes policy nor authenticates a session on behalf of its caller.
+ * Require ordinary Read and a current management result before local policy or subject headers
+ * can be disclosed. Inspection still needs no Use of the individual capability under inspection.
  */
 function requireInspection(authority: readonly PermissionPairResult[]): void {
+    requirePermissionAccessRead(authority);
     if (!qualifiesPermissionInspection(authority)) throw new APIError('Permission inspection not allowed', {}, 403);
 }
 

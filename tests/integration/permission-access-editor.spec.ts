@@ -78,7 +78,14 @@ describe('prepared normalized common Access editor', () => {
             {operation: 'create', name: 'Visible policy, protected roster', members: [subject.id, manager.id], changes: [{...read, value: 'deny'}]},
         ]});
 
-        // A manager lacking all underlying Use can inspect exact Deny/Allow values and totals, without ordinary Read or roster admission.
+        // Ordinary Read is required before delegation qualifies Access or permits its review.
+        await expect(readPreparedEntityAccess(resource, readAdmission(manager))).rejects.toMatchObject({status: 403});
+        const before = await readPreparedPermissionPolicy(resource, readAdmission(owner), {kind: 'personal', profileId: subject.id});
+        await expect(reviewPreparedEntityAccess(resource, admission, {policies: [{target: before.target,
+            changes: [{...description, value: 'inherit'}], editToken: before.editToken}]})).rejects.toMatchObject({status: 403});
+        await grant(resource, manager, [{...read, value: 'allow'}]);
+
+        // Read and Share qualify inspection of exact decisions and totals. Editing still requires Use for the affected cell.
         let editor = await readPreparedEntityAccess(resource, readAdmission(manager));
         expect(editor.pairs.every(pair => !pair.editable)).toBe(true);
         const selected = editor.policies.find(entry => entry.baseline.target.kind === 'personal'
@@ -93,14 +100,13 @@ describe('prepared normalized common Access editor', () => {
         expect(editor.effective.find(pair => pair.capability === description.capability && pair.responsibility === 'share'))
             .toMatchObject({value: 'allow', attribution: {status: 'visible', sources: [{kind: 'personal'}]}});
         expect(editor.effective.find(pair => pair.capability === read.capability && pair.responsibility === 'use'))
-            .toMatchObject({value: 'unavailable', attribution: {status: 'limited'}});
+            .toMatchObject({value: 'allow'});
         await expect(reviewPreparedEntityAccess(resource, admission, {policies: [{target: selected.baseline.target,
             changes: [{...description, value: 'inherit'}], editToken: selected.baseline.editToken}]})).rejects.toMatchObject({status: 403});
 
-        // Current underlying description Use plus Share permits its local edit even while ordinary resource Read stays unavailable.
+        // Description Use plus Share now permits its local edit.
         await grant(resource, manager, [{...description, value: 'allow'}]);
         editor = await readPreparedEntityAccess(resource, readAdmission(manager));
-        expect(editor.effective.find(pair => pair.capability === read.capability && pair.responsibility === read.responsibility)?.value).toBe('unavailable');
         expect(editor.pairs.find(pair => pair.capability === description.capability && pair.responsibility === description.responsibility)?.editable).toBe(true);
         const current = editor.policies.find(entry => entry.baseline.target.kind === 'personal'
             && entry.baseline.target.profileId === subject.id)!;
@@ -155,7 +161,7 @@ describe('prepared normalized common Access editor', () => {
         const id = randomUUID();
         await getRootRepository(AppDataSource.manager, 'survey').insert({id, owner: {id: owner.id}, title: 'Qualified identities'});
         const resource: PermissionResourceReference = {resourceType: 'survey', resourceId: id};
-        await grant(resource, manager, [{...description, responsibility: 'share', value: 'allow'}]);
+        await grant(resource, manager, [{...read, value: 'allow'}, {...description, responsibility: 'share', value: 'allow'}]);
         let editor = await readPreparedEntityAccess(resource, readAdmission(manager));
         expect(editor.maintenance).toEqual({personalEntries: false, createGroup: false});
         await expect(searchPreparedPermissionProfiles(resource, readAdmission(manager), {kind: 'personalAdd'}, '')).rejects.toMatchObject({status: 403});
@@ -231,7 +237,7 @@ describe('prepared normalized common Access editor', () => {
         expect(JSON.stringify(effective)).not.toMatch(/userId|guestId|email|winning|sources|members/);
 
         await grant(resource, subject, [{...read, value: 'deny'}]);
-        await grant(resource, manager, [{...description, value: 'allow'}, {...description, responsibility: 'share', value: 'allow'}]);
+        await grant(resource, manager, [{...read, value: 'allow'}, {...description, value: 'allow'}, {...description, responsibility: 'share', value: 'allow'}]);
         baseline = await readPreparedPermissionPolicy(resource, readAdmission(manager), selected);
         await expect(saveMaintenance(resource, manager, {policies: [{profileId: subject.id, entry: 'remove', changes: [],
             editToken: baseline.editToken}], groups: []})).rejects.toMatchObject({status: 403});

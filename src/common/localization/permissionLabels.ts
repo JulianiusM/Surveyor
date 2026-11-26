@@ -5,20 +5,9 @@
  * provides display text rather than validating a permission declaration or granting access.
  */
 
-import {normalizedPermissionWording, permissionMessageKeys} from './generated/permissions';
+import {normalizedPermissionWording} from './generated/permissions';
 import type {NormalizedPermissionEditorPairContract, PermissionOperationBlockedReasonContract} from '../../types/shared/ApiSchemas';
 import type {MessageKey, Translator} from '../../types/shared/LocalizationTypes';
-
-/**
- * Translate an exact permission registry key through the supplied caller-bound translator.
- * Own-key membership is required before looking up the generated message key. Unknown keys,
- * including keys newer than a loaded editor, return common.error rather than arbitrary server
- * text; the helper neither mutates the catalogue nor authorizes the represented capability.
- */
-export function permissionLabel(key: string, translate: Translator): string {
-    if (!Object.hasOwn(permissionMessageKeys, key)) return translate('common.error');
-    return translate(permissionMessageKeys[key as keyof typeof permissionMessageKeys]);
-}
 
 /** Resolve normalized permission text. A host override applies only when the caller knows that resource type. */
 export function permissionText(capability: string, translate: Translator, resourceType?: string):

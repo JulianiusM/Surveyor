@@ -31,8 +31,6 @@ export class AddInvoiceProofFiles1793059200000 implements MigrationInterface {
         if (!await queryRunner.hasTable('invoice_proof_files')) {
             await queryRunner.query(`CREATE TABLE \`invoice_proof_files\` (
                 \`id\` char(64) NOT NULL,
-                \`created_at\` timestamp(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
-                \`updated_at\` timestamp(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6),
                 \`path\` varchar(255) NOT NULL,
                 \`state\` varchar(16) NOT NULL DEFAULT 'STAGED',
                 \`owner_token\` char(36) NULL,
@@ -41,6 +39,8 @@ export class AddInvoiceProofFiles1793059200000 implements MigrationInterface {
                 \`quarantine_path\` varchar(255) NULL,
                 \`manifest_id\` char(64) NULL,
                 \`quarantined_at\` datetime NULL,
+                \`created_at\` timestamp(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+                \`updated_at\` timestamp(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6),
                 INDEX \`idx_invoice_proof_files_scan\` (\`state\`, \`retry_at\`),
                 PRIMARY KEY (\`id\`)
             ) ENGINE=InnoDB`);

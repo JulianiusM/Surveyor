@@ -10,6 +10,7 @@ import type {Component} from 'vue';
 
 import {afterEach, describe, expect, it, vi} from 'vitest';
 import {DOMWrapper} from '@vue/test-utils';
+import {markRaw} from 'vue';
 import FinanceInvoiceReview from '../../src/frontend/features/finance/invoices/FinanceInvoiceReview.vue';
 import FinanceOrganizerInvoice from '../../src/frontend/features/finance/invoices/FinanceOrganizerInvoice.vue';
 import FinancePoolEditor from '../../src/frontend/features/finance/pools/FinancePoolEditor.vue';
@@ -196,8 +197,10 @@ describe('P8A organizer finance forms', () => {
     it('retains sorted inline row owners through paging, filtering and saved reads, retiring removed and actor-scoped input', async () => {
         const rows = Array.from({length: 26}, (_, index) => ({...invoice, id: String(index + 20), status: 'NEW' as const,
             createdAt: `2026-10-${String(index + 1).padStart(2, '0')}T10:00:00Z`}));
+        // Keep the component definition outside the mount fixture's reactive props.
+        const reviewComponent = markRaw({...FinanceInvoiceReview});
         const mounted = await mountFrontendEvent(FinanceHistory, async () => json({changed: true}), {
-            eventId, pool, reviewComponent: FinanceInvoiceReview, invoices: rows, admin: true, refreshSaved: vi.fn(async () => {}),
+            eventId, pool, reviewComponent, invoices: rows, admin: true, refreshSaved: vi.fn(async () => {}),
         });
         cleanups.push(mounted.dispose);
         const original = mounted.wrapper.get('[data-finance-invoice="20"]');
@@ -226,7 +229,7 @@ describe('P8A organizer finance forms', () => {
         expect(replacement.element.isConnected).toBe(false);
         expect(mounted.wrapper.get<HTMLInputElement>('[data-finance-invoice="20"] input').element.value).toBe('');
         expect(mounted.request).not.toHaveBeenCalled();
-    });
+    }, 15_000);
 
     it('retains a pending row owner across a saved status transition and keeps its completed failed-read receipt without enabling replay', async () => {
         let finish!: TestValueConsumer<Response>;

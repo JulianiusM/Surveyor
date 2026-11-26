@@ -51,7 +51,7 @@ import type {
     ActivitySlotCreationInput, ActivityCreationFormInput,
 } from '../../types/server/ActivityTypes';
 import type {
-    PermissionCleanupAdmission, SessionLike,
+    PermissionRootDeletionOptions, SessionLike,
 } from '../../types/server/PermissionTypes';
 import {assertEntityPropertyContext} from '../modules/event/linkage';
 
@@ -66,7 +66,6 @@ import {ApiProblem} from '../modules/api/errors';
 import {requireApiProfileId} from '../modules/api/session';
 import type {ApiSessionAdmissionEvidence} from '../../types/server/ApiServerTypes';
 import type {MutationResultContract} from '../../types/shared/ApiSchemas';
-import {permissionAuthorityOwner, withPermissionOperationAuthority} from '../modules/permissions/management/administration';
 import {withPermissionActivityAction} from '../modules/activity/management/authority';
 import {requireActivityRequirementsWorkspace} from '../modules/activity/management/requirements';
 import {removeImage} from '../modules/lib/files/fileCommons';
@@ -86,7 +85,7 @@ import {ActivityPlan} from '../modules/database/entities/activity/ActivityPlan';
 import {ActivitySlot} from '../modules/database/entities/activity/ActivitySlot';
 import * as activityService from '../modules/database/services/ActivityService';
 
-import {deleteRootWithPermissionState} from '../modules/permissions/management/cleanup';
+import {deletePermissionRoot} from '../modules/permissions/management/cleanup';
 import {ProfileReferenceScopeError} from '../modules/database/errors';
 import * as eventService from '../modules/database/services/EventService';
 
@@ -321,13 +320,11 @@ export async function fetchForView(plan: ActivityPlan, req: Request, includeName
 }
 
 /**
- * Delete the held current plan through shared permission cleanup after owner and optional scope rechecks.
- * The feature deletion uses that same manager; return its stored header for the caller's postcommit file cleanup.
+ * Use shared Read/Delete admission and the native Activity writer. Return the saved header after commit.
  */
-
-export async function deleteEntity(plan: Pick<ActivityPlan, 'id'>, session: SessionLike, manager?: EntityManager,
-    validateScope?: PermissionCleanupAdmission) {
-    return deleteRootWithPermissionState({type: 'activity', id: plan.id},
+export function deleteEntity(plan: Pick<ActivityPlan, 'id'>, input: SessionLike | ApiSessionAdmissionEvidence,
+    options?: PermissionRootDeletionOptions): Promise<string | undefined> {
+    return deletePermissionRoot({type: 'activity', id: plan.id}, input,
         async function removeStoredPlan(manager, current) {
 
             // Read the feature's own projection on this held source; the returned
@@ -335,10 +332,7 @@ export async function deleteEntity(plan: Pick<ActivityPlan, 'id'>, session: Sess
             const stored = await requireActivityPlan(current.id, manager);
             await activityService.deleteActivityPlan(current.id, manager);
             return stored.headerImg ?? undefined;
-        }, manager, async function admitCurrentPlan(manager, current) {
-            if (!sameUuid(session.profile?.id, current.ownerId)) throw new ApiProblem('FORBIDDEN');
-            await validateScope?.(manager, current);
-        });
+        }, options);
 }
 
 // ---------- API ----------
@@ -404,14 +398,9 @@ export function prepareActivityCreationInput(body: ActivityCreationFormInput, ev
     return parsed;
 }
 
-/** Recheck original Session control and protected ownership in the held deletion transaction. */
+/** Delete the currently admitted plan and retire its saved image only after commit. */
 export async function removePermissionActivityPlan(id: string, admission: ApiSessionAdmissionEvidence): Promise<void> {
-    requireApiProfileId(admission.identity);
-    const header = await withPermissionOperationAuthority({resourceType: 'activity', resourceId: id}, admission, [],
-        async function deleteHeldActivity(manager, context) {
-            if (!permissionAuthorityOwner(context.authority)) throw new ApiProblem('FORBIDDEN');
-            return deleteEntity({id: context.resource.resourceId}, context.session, manager);
-        });
+    const header = await deleteEntity({id}, admission);
     if (header) removeImage(header);
 }
 

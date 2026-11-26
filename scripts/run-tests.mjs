@@ -85,11 +85,39 @@ export function selectTests({tier = 'full', feature, group, layers, complete = f
     if (!testTiers.has(tier)) throw new RangeError('Test tier must be ci or full');
     if (feature && !Object.hasOwn(suitePolicy.features, feature)) throw new RangeError('Unknown test feature: ' + feature);
     if (group && !Object.hasOwn(suitePolicy.groups, group)) throw new RangeError('Unknown test group: ' + group);
-    const features = feature ? [feature] : group ? suitePolicy.groups[group] : undefined;
     return (complete ? completeTestInventory() : testInventory()).filter(entry => (tier === 'full' || entry.ci)
-        && (!features || features.includes(entry.feature)
-            || feature && suitePolicy.sharedFeatureFiles?.[entry.path]?.includes(feature))
+        && matchesRequestedScope(entry)
         && (!layers || layers.includes(entry.layer)));
+
+    /** Preserve feature queries while letting a measured heavyweight file own a separate CI group. */
+    function matchesRequestedScope(entry) {
+        if (feature) return entry.feature === feature || suitePolicy.sharedFeatureFiles?.[entry.path]?.includes(feature);
+        if (!group) return true;
+        const override = suitePolicy.groupOverrides?.[entry.path];
+        return override ? override === group : suitePolicy.groups[group].includes(entry.feature);
+    }
+}
+
+/**
+ * Select the required Node files from one complete tier inventory, and optionally assign one hosted shard.
+ * Stable inventory positions give every file exactly one owner regardless of its feature or path. An individual
+ * shard may be empty as the inventory changes. A sharded selection requires real executable tooling overall.
+ */
+export function selectToolingTests(selection, shard) {
+    const tooling = selection.filter(entry => entry.layer === 'node-tooling' && !entry.advisory);
+    if (shard === undefined) return tooling;
+
+    // Validate the complete partition before interpreting the shard's one-based position.
+    const match = /^([1-9]\d*)\/([1-9]\d*)$/u.exec(shard);
+    const index = Number(match?.[1]);
+    const count = Number(match?.[2]);
+    if (!Number.isSafeInteger(index) || !Number.isSafeInteger(count) || index > count) {
+        throw new Error('Tooling shard must be a one-based index and count, such as 1/4');
+    }
+    if (!tooling.length) throw new Error('No executable tooling files selected for sharding');
+
+    // Discovery sorts the inventory by path, so isolated jobs agree on ownership without sharing state.
+    return tooling.filter((_, position) => position % count === index - 1);
 }
 
 /**
@@ -211,10 +239,11 @@ function parseArguments(arguments_) {
 
         // Consume only the orchestrator vocabulary, keeping runner-specific arguments together.
         const argument = arguments_[index];
-        if (['--tier', '--feature', '--group'].includes(argument)) {
+        if (['--tier', '--feature', '--group', '--tooling-shard'].includes(argument)) {
             const value = arguments_[++index];
             if (!value || value.startsWith('--')) throw new Error('Missing value for ' + argument);
-            options[argument.slice(2)] = value;
+            if (argument === '--tooling-shard') options.toolingShard = value;
+            else options[argument.slice(2)] = value;
         } else if (argument === '--prepared') options.prepared = true;
         else if (argument === '--') {
             options.forward.push(...arguments_.slice(index + 1));
@@ -459,7 +488,8 @@ async function runBrowserLayer(options, mode, selection, environment, execution,
         results.push(await runNode(mode, ['node_modules/@playwright/test/cli.js', 'test', '--config', configuration,
             ...files.map(entry => entry.path), ...browserArguments(options, mode)], browserEnvironment, execution));
     }
-    if (mode === 'e2e' && selection.some(entry => entry.path.endsWith('/frontend-authentication-disabled.spec.ts'))) {
+    const disabledOptions = unshardedAuthenticationOptions(options);
+    if (mode === 'e2e' && disabledOptions && selection.some(entry => entry.path.endsWith('/frontend-authentication-disabled.spec.ts'))) {
         const disabledEnvironment = {...browserEnvironment};
         if (browserEnvironment.PLAYWRIGHT_JUNIT_OUTPUT) disabledEnvironment.PLAYWRIGHT_JUNIT_OUTPUT
             = browserEnvironment.PLAYWRIGHT_JUNIT_OUTPUT.replace(/(\.xml)?$/, '-authentication-disabled.xml');
@@ -470,9 +500,25 @@ async function runBrowserLayer(options, mode, selection, environment, execution,
             execution.frameworkReports.push({runner: 'authentication-disabled', report: disabledEnvironment.PLAYWRIGHT_JSON_OUTPUT_FILE});
         }
         results.push(await runNode('disabled authentication', ['node_modules/@playwright/test/cli.js', 'test',
-            '--config', 'playwright.authentication-disabled.config.ts', ...browserArguments(options, 'authentication-disabled')], disabledEnvironment, execution));
+            '--config', 'playwright.authentication-disabled.config.ts', ...browserArguments(disabledOptions, 'authentication-disabled')], disabledEnvironment, execution));
     }
     return results;
+}
+
+/**
+ * Give the independent disabled-login configuration to the first built-browser shard.
+ * Its own configuration must receive the whole selection so Playwright runs its single case exactly once.
+ */
+function unshardedAuthenticationOptions(options) {
+    const index = options.forward.findIndex(argument => argument === '--shard' || argument.startsWith('--shard='));
+    if (index < 0) return options;
+
+    // Handle both forms of Playwright's shard flag without carrying either into the separate configuration.
+    const argument = options.forward[index];
+    const inline = argument.startsWith('--shard=');
+    const shard = inline ? argument.slice('--shard='.length) : options.forward[index + 1];
+    if (!/^1\/[1-9][0-9]*$/.test(shard ?? '')) return null;
+    return {...options, forward: options.forward.filter((_, position) => position !== index && (inline || position !== index + 1))};
 }
 
 /**
@@ -538,6 +584,12 @@ async function runCompleteExecution(options, selection, environment, execution, 
     const generationFiles = freeFiles.filter(file => file.path === 'tests/unit/frontend-generation.spec.ts');
     const ordinaryFreeFiles = freeFiles.filter(file => file.path !== 'tests/unit/frontend-generation.spec.ts');
     const partitions = integrationPartitions(vitest.filter(entry => entry.layer === 'integration'), targets?.length ?? 1);
+    const toolingFiles = selectToolingTests(selection).map(entry => entry.path);
+    const toolingWorkers = Math.min(toolingFiles.length, 2);
+    const advisoryLayers = new Set(selection.filter(entry => entry.advisory).map(entry => entry.layer));
+    const hasContentAdvisory = advisoryLayers.has('node-tooling') || advisoryLayers.has('documentation-vitest');
+    const applicationToolingLabel = 'application tooling';
+    const contentAdvisoryLabel = 'advisory Node and content';
     const blobDirectory = path.join(reportDirectory, 'vitest-blobs');
     fs.mkdirSync(blobDirectory, {recursive: true});
     execution.lanes = []; execution.maximumFrameworkWorkers = maximumFrameworkWorkers;
@@ -550,13 +602,13 @@ async function runCompleteExecution(options, selection, environment, execution, 
     const inlineWindowsModules = process.platform === 'win32';
     execution.nativeModuleCacheEnabled = !inlineWindowsModules;
     execution.integrationIsolation = targets ? 'declared-separate-targets' : 'serialized-before-browser-resetters';
-    execution.schedulingCostBasis = 'Historical Vitest JSON case/hook durations and an explicit fallback for unknown files; collection/transform cost is unresolved. These sums do not predict wall time.';
+    execution.schedulingCostBasis = suitePolicy.integrationSchedulingCostBasis;
     execution.vitestAssignments = [{label: 'database-free', files: ordinaryFreeFiles.map(file => file.path)},
         ...partitions.map(partition => ({label: 'integration-' + partition.index, estimatedCaseHookMs: partition.caseHookMs,
             files: partition.files.map(file => file.path)})),
         ...(generationFiles.length ? [{label: 'database-free-generation', files: generationFiles.map(file => file.path),
             after: ['database-free', ...partitions.map(partition => 'integration-' + partition.index),
-                'tooling and advisory content']}] : [])];
+                ...(toolingWorkers ? [applicationToolingLabel] : []), ...(hasContentAdvisory ? [contentAdvisoryLabel] : [])]}] : [])];
     const isolated = runtimeEnvironment(safeEnvironment, reportDirectory, 'database-free', execution);
     Object.assign(isolated, {NODE_ENV: 'test', DB_HOST: '127.0.0.1', DB_PORT: '1', DB_USER: 'unconnected_fixture',
         DB_PASSWORD: 'unconnected_fixture', DB_NAME: 'surveyor_unconnected_test', TEST_DB_HOST: '127.0.0.1', TEST_DB_PORT: '1',
@@ -564,7 +616,6 @@ async function runCompleteExecution(options, selection, environment, execution, 
         E2E_DB_HOST: '127.0.0.1', E2E_DB_PORT: '1', E2E_DB_USER: 'unconnected_fixture',
         E2E_DB_PASSWORD: 'unconnected_fixture', E2E_DB_NAME: 'surveyor_unconnected_test'});
     const reportRoot = path.join(path.dirname(execution.reportFile), path.basename(execution.reportFile, '.json') + '-advisory');
-    const advisoryLayers = new Set(selection.filter(entry => entry.advisory).map(entry => entry.layer));
 
     /**
      * Reserve weight workers for action, record label/lifetime and retain the reservation until the whole action settles.
@@ -641,27 +692,35 @@ async function runCompleteExecution(options, selection, environment, execution, 
         });
     const otherVitestFinished = Promise.allSettled([databaseFree, ...integration]);
 
-    // Keep required and advisory Node/content work in one reserved lane. Source
-    // serving still waits for every cache writer, including these children.
-    const tooling = lane('tooling and advisory content', 1,
+    // Reserve all required Node workers together until the native parent closes.
+    const requiredTooling = toolingWorkers ? lane(applicationToolingLabel, toolingWorkers,
 
         /**
-         * Run required Node tooling followed by selected advisory tooling/content under one retained worker reservation.
-         * Required native status determines this lane's application verdict; advisory summaries retain their separate
-         * review outcome. All children finish before source-serving browser work may share their transform environment.
+         * Run the complete selected Node tooling inventory with native per-file isolation and one report owner.
+         * The Node concurrency matches the scheduler reservation through the native parent's terminal verdict.
          */
-        async function executeToolingAndContent() {
-            let passed = true;
-            const files = selection.filter(entry => entry.layer === 'node-tooling' && !entry.advisory).map(entry => entry.path);
-            if (files.length) {
-                const report = path.join(reportDirectory, 'tooling.xml');
-                execution.frameworkReports.push({runner: 'node-tooling', report});
-                passed = await runNode('application tooling', ['--test', '--test-concurrency=1', '--test-reporter=tap',
-                    '--test-reporter-destination=stdout', '--test-reporter=junit', '--test-reporter-destination=' + report, ...files], isolated, execution);
-            }
-            if (advisoryLayers.has('node-tooling')) await runAdvisoryMode('--tool-tests', reportRoot, isolated, execution);
-            if (advisoryLayers.has('documentation-vitest')) await runAdvisoryMode('--content', reportRoot, isolated, execution);
-            return passed;
+        function executeRequiredTooling() {
+            const report = path.join(reportDirectory, 'tooling.xml');
+            execution.frameworkReports.push({runner: 'node-tooling', report});
+            return runNode(applicationToolingLabel, ['--test', '--test-concurrency=' + toolingWorkers, '--test-reporter=tap',
+                '--test-reporter-destination=stdout', '--test-reporter=junit', '--test-reporter-destination=' + report, ...toolingFiles], isolated, execution);
+        }) : Promise.resolve(true);
+
+    // Advisory work follows native closure even after test failures and uses only one reservation.
+    const tooling = requiredTooling.then(
+
+        /**
+         * Run the selected advisory content checks after required Node workers release their reservation.
+         * Keep one completion fence for generator and source-browser work, and retain separate advisory verdicts.
+         */
+        async function completeTooling(applicationPassed) {
+            if (!hasContentAdvisory) return applicationPassed;
+            const advisoryCompleted = await lane(contentAdvisoryLabel, 1, async () => {
+                if (advisoryLayers.has('node-tooling')) await runAdvisoryMode('--tool-tests', reportRoot, isolated, execution);
+                if (advisoryLayers.has('documentation-vitest')) await runAdvisoryMode('--content', reportRoot, isolated, execution);
+                return true;
+            });
+            return applicationPassed && advisoryCompleted;
         });
 
     // The generator's real compiler children start after other Vitest and tooling
@@ -746,12 +805,16 @@ async function runCompleteExecution(options, selection, environment, execution, 
 async function main(arguments_) {
     const options = parseArguments(arguments_);
     if (!testTiers.has(options.tier)) throw new RangeError('Test tier must be ci or full');
+    if (options.toolingShard !== undefined && (options.mode !== 'tooling' || options.feature || options.group || options.forward.length)) {
+        throw new Error('Tooling shards require the complete tooling selection for one tier');
+    }
 
     // A complete run cannot inherit or explicitly select a smaller CI tier.
     if (options.mode === 'all') options.tier = 'full';
-    const selection = selectTests({...options, complete: ['list', 'all', 'feature', 'tooling'].includes(options.mode)})
+    const inventory = selectTests({...options, complete: ['list', 'all', 'feature', 'tooling'].includes(options.mode)})
         .filter(entry => options.mode !== 'mysql' || entry.layer === 'integration'
             && fs.readFileSync(path.join(repository, entry.path), 'utf8').includes('[mysql]'));
+    const selection = options.mode === 'tooling' ? selectToolingTests(inventory, options.toolingShard) : inventory;
     if (options.mode === 'mysql' && process.env.DB_TYPE !== 'mysql') {
         throw new Error('MySQL compatibility requires explicit DB_TYPE=mysql');
     }
@@ -812,6 +875,7 @@ async function main(arguments_) {
     const needsRenderer = vitest.some(entry => /frontend-profile-(administration|workflows)\.spec\.ts$/.test(entry.path));
     const featureBrowsers = options.mode === 'feature' && projects.length === 0;
     const execution = {mode: options.mode, tier: options.tier, status: 'running', startedAt: new Date().toISOString(),
+        ...(options.toolingShard ? {toolingShard: options.toolingShard} : {}),
         monotonicStart: performance.now(), reportFile: path.join(repository, 'artifacts', 'test-runs', `${options.mode}-${randomUUID()}.json`),
         selectedFiles: selection.map(entry => ({path: entry.path, layer: entry.layer, advisory: entry.advisory === true})), stages: [], frameworkReports: []};
     const reportDirectory = path.join(path.dirname(execution.reportFile), path.basename(execution.reportFile, '.json'));
@@ -871,7 +935,7 @@ async function main(arguments_) {
         results.push(...await runBrowserLayer(options, mode, selection, environment, execution, reportDirectory));
     }
     if (['tooling', 'all'].includes(options.mode) || featureBrowsers) {
-        const files = selection.filter(entry => entry.layer === 'node-tooling' && !entry.advisory).map(entry => entry.path);
+        const files = selectToolingTests(selection).map(entry => entry.path);
         if (files.length) {
             const report = path.join(reportDirectory, 'tooling.xml');
             execution.frameworkReports.push({runner: 'node-tooling', report});

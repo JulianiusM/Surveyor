@@ -188,11 +188,6 @@ export interface PermissionConversionPreflight {
 /** Literal per-host legacy bit meanings used by the prepared migration only. */
 export type PermissionConversionBitMap = Readonly<Record<number, readonly PermissionCapabilityId[]>>;
 
-/** Raw FK-name row used by the historical Activity role action conversion. */
-export type ActivityRoleConstraintName = {
-    name: string;
-};
-
 /** The two deletion actions deliberately compared by the historical Activity role migration. */
 export type ActivityRoleDeletionRule = 'CASCADE' | 'RESTRICT';
 
@@ -415,3 +410,47 @@ export interface UuidMigrationDigestRow {
 
 /** One raw migration SQL statement with each shared UUID grammar occurrence bound as a value. */
 export type UuidMigrationStatement = [query: string, parameters: string[]];
+
+/** Read-only qualification of the first schema owned by the migration-only sequence. */
+export type CurrentSchemaState = 'empty' | 'prefix' | 'current-without-trigger' | 'current' | 'other';
+
+/** State and exact table count used when restarting a partially committed initial migration. */
+export interface CurrentSchemaProgress {
+    state: CurrentSchemaState;
+    tableCount: number;
+}
+
+/** Physical trigger identity and stored behavior required by the migration-only checkpoint. */
+export interface MigrationCapacityTrigger {
+    name: string;
+    tableName: string;
+    event: string;
+    timing: string;
+    orientation: string;
+    statement: string;
+}
+
+/** Existing native TypeORM record, read in insertion order before selecting a migration sequence. */
+export interface MigrationHistoryRow {
+    id: number;
+    timestamp: string | number;
+    name: string;
+}
+
+/** Operator flags supplied by the TypeORM run and revert commands. */
+export interface MigrationRunOptions {
+    transaction?: 'all' | 'none' | 'each';
+    fake?: boolean;
+}
+
+/** Metadata row used to distinguish actual base tables from views during upgrade admission. */
+export interface MigrationCatalogTable {
+    name: string;
+    kind: string;
+}
+
+/** Database engines with frozen schema definitions and native migration support. */
+export type MigrationSqlEngine = 'mariadb' | 'mysql';
+
+/** Execute one native command after the selected ledger and schema have been admitted. */
+export type SelectedMigrationCommand<T> = (executor: import('typeorm').MigrationExecutor, history: MigrationHistoryRow[]) => Promise<T>;

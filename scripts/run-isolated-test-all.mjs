@@ -165,7 +165,7 @@ try {
         E2E_DB_HOST: browser.host, E2E_DB_PORT: String(browser.port),
         E2E_DB_USER: browser.user, E2E_DB_PASSWORD: browser.password, E2E_DB_NAME: browser.database,
         APP_PORT: appPort, E2E_APP_PORT: appPort, ROOT_URL: rootUrl, E2E_ROOT_URL: rootUrl,
-        SESSION_SECRET: randomBytes(32).toString('hex'), E2E_RUN_MIGRATIONS: 'false',
+        SESSION_SECRET: randomBytes(32).toString('hex'),
         E2E_LOCAL_LOGIN_ENABLED: 'true', E2E_OIDC_ENABLED: 'false',
         LOCAL_LOGIN_ENABLED: 'true', OIDC_ENABLED: 'false', AUTO_ARCHIVE_ENABLED: 'false',
         SMTP_HOST: '127.0.0.1', SMTP_PORT: '1', SMTP_SECURE: 'false', SMTP_POOL: 'false',

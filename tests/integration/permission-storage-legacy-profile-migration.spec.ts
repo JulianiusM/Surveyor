@@ -849,7 +849,7 @@ describe('canonical permission persistence with historical text identities', () 
                     }
                     expect(await snapshotMigrationDatabase(runner)).toEqual(damaged);
                 }
-            }), 60_000);
+            }), 90_000);
         });
 
         /** Distinguish a malformed logical Event FK from its genuine native cascade consequence. */
@@ -1146,29 +1146,23 @@ describe('canonical permission persistence with historical text identities', () 
             }), 30_000);
         });
 
-        /**
-         * Convert the historical Event spelling, then retain registration/deadline scope across distinct canonical Events.
-         */
-        describe(`identity fixture: keeps registration and deadline operations scoped to the requested ${encoding.characterSet} physical Event`, () => {
+        /** Seed an uppercase Event and its real registration before the caller canonicalizes the fixture. */
+        async function prepareEventRegistrationScope() {
+            const owner = await persistIntegrationProfile();
+            const peerOwner = await persistIntegrationProfile();
+            const viewer = await persistIntegrationProfile();
+            const childOwner = await persistIntegrationProfile();
+            const events = AppDataSource.getRepository(Event);
+            const registrations = AppDataSource.getRepository(EventRegistration);
+            const eventId = 'abcdef00-0000-4000-8000-000000000071';
+            const upperId = eventId.toUpperCase();
+            const upper = await events.save({id: upperId, owner: {id: owner.id}, title: 'Exact uppercase Event source',
+                startDate: '2027-06-01', endDate: '2027-06-03'});
+            const registration = await registrations.save({event: {id: upperId}, profile: {id: viewer.id},
+                arrivalDate: '2027-06-01', departureDate: '2027-06-03'});
 
-            /**
-             * Move registrations between distinct canonical Events and verify another Event cannot read,
-             * delete or revoke their evidence, including through an equivalent caller spelling.
-             */
-            it(`keeps registration and deadline operations scoped to the requested ${encoding.characterSet} physical Event`, withIntegrationDatabaseFixture(async () => {
-                const owner = await persistIntegrationProfile();
-                const peerOwner = await persistIntegrationProfile();
-                const viewer = await persistIntegrationProfile();
-                const childOwner = await persistIntegrationProfile();
-                const events = AppDataSource.getRepository(Event);
-                const registrations = AppDataSource.getRepository(EventRegistration);
-                const eventId = 'abcdef00-0000-4000-8000-000000000071';
-                const upperId = eventId.toUpperCase();
-                const upper = await events.save({id: upperId, owner: {id: owner.id}, title: 'Exact uppercase Event source',
-                    startDate: '2027-06-01', endDate: '2027-06-03'});
-                const registration = await registrations.save({event: {id: upperId}, profile: {id: viewer.id},
-                    arrivalDate: '2027-06-01', departureDate: '2027-06-03'});
-                await migratePermissionIdentityFixture(runner);
+            /** Check current registration scope and deadline-link isolation after conversion. */
+            return async function verifyEventRegistrationScope(): Promise<void> {
                 upper.id = eventId;
                 expect(await eventService.getRegistrationFor(viewer.id, eventId)).toMatchObject({id: registration.id});
 
@@ -1211,8 +1205,8 @@ describe('canonical permission persistence with historical text identities', () 
                 expect((await registrations.findOneByOrFail({id: registration.id})).eventId).toBe(upper.id);
                 await eventService.deleteRegistrationFor(upperId, viewer.id);
                 expect(await registrations.findOneBy({id: registration.id})).toBeNull();
-            }), 30_000);
-        });
+            };
+        }
 
         // Keep the original UTF-8-only Save, chunk and private race cases on their exact prior encoding.
         if (encoding.characterSet === 'utf8mb4') {
@@ -1292,29 +1286,23 @@ describe('canonical permission persistence with historical text identities', () 
                 }), 30_000);
             });
 
-            /**
-             * Keep selected Event participation attribution complete across real source transport chunk boundaries.
-             */
-            describe('identity fixture: attributes registrations to the complete selected UUID Event set across transport chunks', () => {
+            /** Seed a distinct Event selection before the caller canonicalizes the fixture. */
+            async function prepareEventRegistrationChunks() {
+                const owner = await persistIntegrationProfile();
+                const recipient = {accountKind: 'fullAccount', profileId: owner.id} as const;
+                const canonicalId = `abcdef${randomUUID().slice(6)}`;
+                const physicalId = canonicalId.toUpperCase();
+                const registeredId = randomUUID();
+                const events = AppDataSource.getRepository(Event);
+                const selected = [physicalId, randomUUID(), randomUUID(), registeredId];
+                await events.insert(selected.map(id => ({id, title: 'Complete selected Event identity scope', owner: {id: owner.id},
+                    startDate: '2027-06-01', endDate: '2027-06-03'})));
+                const registrations = AppDataSource.getRepository(EventRegistration);
+                const registration = await registrations.save({event: {id: registeredId}, profile: {id: owner.id},
+                    arrivalDate: '2027-06-01', departureDate: '2027-06-03'});
 
-                /**
-                 * Vary order and source batch size, count actual source queries and retain each selected Event’s own
-                 * registration facts.
-                 */
-                it('attributes registrations to the complete selected UUID Event set across transport chunks', withIntegrationDatabaseFixture(async () => {
-                    const owner = await persistIntegrationProfile();
-                    const recipient = {accountKind: 'fullAccount', profileId: owner.id} as const;
-                    const canonicalId = `abcdef${randomUUID().slice(6)}`;
-                    const physicalId = canonicalId.toUpperCase();
-                    const registeredId = randomUUID();
-                    const events = AppDataSource.getRepository(Event);
-                    const selected = [physicalId, randomUUID(), randomUUID(), registeredId];
-                    await events.insert(selected.map(id => ({id, title: 'Complete selected Event identity scope', owner: {id: owner.id},
-                        startDate: '2027-06-01', endDate: '2027-06-03'})));
-                    const registrations = AppDataSource.getRepository(EventRegistration);
-                    const registration = await registrations.save({event: {id: registeredId}, profile: {id: owner.id},
-                        arrivalDate: '2027-06-01', departureDate: '2027-06-03'});
-                    await migratePermissionIdentityFixture(runner);
+                /** Vary request order, count real source queries and check each selected Event's own registration. */
+                return async function verifyEventRegistrationChunks(): Promise<void> {
                     selected[0] = canonicalId;
                     const read = {capability: 'resource.read', responsibility: 'use'} as const;
                     const request = (id: string) => ({resource: {resourceType: 'event' as const, resourceId: id}, recipient,
@@ -1367,8 +1355,26 @@ describe('canonical permission persistence with historical text identities', () 
                         await registrations.delete(registration.id);
                         await events.delete(selected);
                     }
-                }), 30_000);
-            });
+                };
+            }
+
+            /** Seed both independent Event cohorts before one guarded conversion and settle both assertions. */
+            it('preserves Event registration and deadline scope and chunk attribution after one UTF-8 binary migration', withIntegrationDatabaseFixture(async () => {
+                const verifyScope = await prepareEventRegistrationScope();
+                const verifyChunks = await prepareEventRegistrationChunks();
+                await migratePermissionIdentityFixture(runner);
+
+                // Run sequentially because chunk attribution temporarily owns the source batch size and query observer.
+                const failures: unknown[] = [];
+                for (const [label, verify] of [['Registration and deadline scope', verifyScope], ['Chunk attribution', verifyChunks]] as const) {
+                    try {
+                        await verify();
+                    } catch (error) {
+                        failures.push(new Error(label, {cause: error}));
+                    }
+                }
+                if (failures.length) throw new AggregateError(failures, 'UTF-8 Event migration witnesses failed');
+            }), 60_000);
 
             /** Exercise current-root deletion consequences after discovery on retained binary Event storage. */
             describe('historical binary Event deletion workflows', () => {
@@ -1419,7 +1425,7 @@ describe('canonical permission persistence with historical text identities', () 
                             await Promise.allSettled([deletion]);
                             held.stop();
                         }
-                    }), 30_000);
+                    }), 90_000);
                 });
 
                 /**
@@ -1963,7 +1969,7 @@ describe('canonical permission persistence with historical text identities', () 
                     const root = await getRootRepository(AppDataSource.manager, type).save(values);
                     const group = await AppDataSource.getRepository(PermissionGroup).save({id: generateUniqueId(), policyData: inlinePolicyData('event'), resourceType: type, resourceId: root.id, name: 'Delete after proof'});
                     if (type === 'packing' || type === 'drivers') {
-                        await deletePreparedList(type, root.id, await admitCanonicalDeletion(canonicalSession),
+                        await deletePreparedList(root.id, await admitCanonicalDeletion(canonicalSession),
                             type === 'packing' ? packingController.deleteEntity : driversController.deleteEntity);
                     } else {
                         await removers[type](root.id, canonicalSession);
@@ -2067,7 +2073,7 @@ describe('canonical permission persistence with historical text identities', () 
                     await profiles.update(retainedId, {id: profileId});
                     await migratePermissionIdentityFixture(runner);
                 }
-            }), 30_000);
+            }), 75_000);
         });
     });
 

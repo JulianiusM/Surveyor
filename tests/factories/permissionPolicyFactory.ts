@@ -16,7 +16,7 @@ export const expectedCommonPermissionCapabilities = [
     'resource.read', 'description.read', 'participants.read', 'self.contribute', 'items.add', 'items.title.edit',
     'items.description.edit', 'items.remove', 'items.own.manage', 'assignments.others.manage', 'resource.title.edit',
     'resource.description.edit', 'resource.header.edit', 'resource.archive.manage', 'resource.duplicate',
-    'resource.export', 'connections.read', 'connections.manage',
+    'resource.export', 'connections.read', 'connections.manage', 'resource.delete',
 ] as const satisfies readonly PermissionCapabilityId[];
 
 /** Shared policy validity alone selects neither a new host operation nor its creation Use input. */

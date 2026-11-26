@@ -400,7 +400,7 @@ schemas:
                         name: {type: string}
     unevaluatedProperties: false
   NormalizedPermissionAccessEditor:
-    description: One session-admitted local Access snapshot, independent of ordinary resource Read.
+    description: Local Access snapshot for a session with ordinary resource Read and current permission management authority.
     type: object
     additionalProperties: false
     required: [resource, pairs, policies, effective]

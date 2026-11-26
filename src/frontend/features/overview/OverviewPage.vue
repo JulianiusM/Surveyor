@@ -83,7 +83,7 @@ const access = usePreparedAccessSettings(() => selectedAccess.value);
 const accessCommand = useCommand(() => access.readAfterCommand(context.capture(), accessEditor),
     false, {dirty: () => !!accessEditor.value?.dirty, unknownMessage: 'draft.leaveUnknown'});
 
-/** Open the common Access editor independently of the resource's ordinary content. */
+/** Open the common Access editor for an admitted Overview shortcut. */
 const openAccess: NonNullable<FrontendOverviewRegionProps['openPreparedAccess']> = (resource) => {
     if (resource.resourceType === 'survey' || selectedAccess.value && !accessCommand.mayLeave()) return;
     selectedAccess.value = {...resource, resourceType: resource.resourceType};

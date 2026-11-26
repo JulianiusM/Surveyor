@@ -112,7 +112,6 @@ The generated TypeORM index is not committed, so generate it before invoking the
 
 ```bash
 npm run generate
-npm run typeorm:sync
 npm run typeorm:migrate
 ```
 

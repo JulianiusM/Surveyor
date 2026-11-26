@@ -714,23 +714,27 @@ describe('prepared permission change assessment', () => {
         expect((await readPermissionPolicyEdit(resource, target, session)).cells).toContainEqual(reading);
         expect((await reviewPermissionAdministrationSave(input)).accessChanges[0]?.pairs[0]?.proposed.value).toBe('unavailable');
 
-        // Access still qualifies this already listed Profile's exact named policy values when
-        // ordinary Read, its routing identifier and its owner referral are unavailable.
+        // Losing ordinary Read closes Access before the remaining delegation can be considered.
         const description = {capability: 'description.read', responsibility: 'use', value: 'allow'} as const;
         await grant(resource, subject!, [description]);
         await grant(resource, viewer!, [{...reading, value: 'deny'}, description, {...description, responsibility: 'share'}]);
+        await expect(readPermissionPolicyEdit(resource, target, session)).rejects.toMatchObject({status: 403});
+        await expect(reviewPermissionAdministrationSave(input)).rejects.toMatchObject({status: 403});
+        await grant(resource, viewer!, [reading]);
+
+        // A readable root does not authorize disclosure of private Group attribution in named policy review.
         const groupDescription = await readPermissionPolicyEdit(resource, groupTarget, ownerSession);
         await savePermissionAdministration({resource, session: ownerSession, groups: [],
             policies: [{target: groupTarget, changes: [description], editToken: groupDescription.editToken}]});
         const latest = await readPermissionPolicyEdit(resource, target, session);
         const named = await reviewPermissionAdministrationSave({...input, policies: [{target,
             changes: [{...description, value: 'inherit'}], editToken: latest.editToken}]});
-        expect(named.accessChanges).toMatchObject([{context: {mayOpen: false, ownerName: null}, subjectName: subject!.name,
+        expect(named.accessChanges).toMatchObject([{context: {resource, mayOpen: true, ownerName: owner!.name}, subjectName: subject!.name,
             pairs: [{pair: {capability: 'description.read', responsibility: 'use'},
                 before: {value: 'allow', attribution: 'limited'}, proposed: {value: 'allow', attribution: 'limited'}}]}]);
-        expect(named.accessChanges[0]?.context).not.toHaveProperty('resource');
         expect(named.contributions).toEqual([]);
         expect(JSON.stringify(named)).not.toContain(groupId!);
+        expect(JSON.stringify(named)).not.toContain(groupName);
 
         // The same explicit before/after applies on the first edit of an admitted account candidate.
         const newPerson = await persistIntegrationProfile({name: 'First Personal entry'});
@@ -1022,8 +1026,8 @@ describe('prepared permission change assessment', () => {
         const description: PermissionCell = {capability: 'description.read', responsibility: 'use', value: 'allow'};
         await withLockedPermissionWrite(resource, [], manager => writePermissionDecisions(manager, resource, target, [description]));
 
-        // The editor can change description policy without ordinary list or roster access and keeps a personal Allow.
-        await grant(resource, viewer!, [description, {...description, responsibility: 'share'}]);
+        // Ordinary list Read and description delegation qualify Access without granting roster inspection.
+        await grant(resource, viewer!, [reading, description, {...description, responsibility: 'share'}]);
         const baseline = await readPermissionPolicyEdit(resource, target, actor(viewer!));
         const input: PermissionAdministrationSave = {resource, session: actor(viewer!), groups: [],
             policies: [{target, editToken: baseline.editToken, changes: [{...description, value: 'deny'}]}]};

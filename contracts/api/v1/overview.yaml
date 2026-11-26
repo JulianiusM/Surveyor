@@ -47,7 +47,7 @@ schemas:
         type: array
         items: {$ref: '#/schemas/OverviewCard'}
       accessEntries:
-        description: Bounded prepared navigation for qualified permission managers without ordinary Read.
+        description: Bounded prepared navigation for permission managers with ordinary Read.
         type: array
         maxItems: 24
         items:

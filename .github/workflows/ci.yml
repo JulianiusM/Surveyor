@@ -95,6 +95,8 @@ jobs:
       matrix:
         project: [database-free, integration]
         group: [permissions, migrations, domains, web]
+        include:
+          - {project: integration, group: permission-history}
     services:
       mariadb:
 
@@ -133,6 +135,7 @@ jobs:
           set -e
           mysql -h 127.0.0.1 -uroot -proot <<'SQL'
           CREATE DATABASE IF NOT EXISTS surveyor_test;
+          ALTER DATABASE surveyor_test CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
           CREATE DATABASE IF NOT EXISTS surveyor_e2e;
           REVOKE ALL PRIVILEGES, GRANT OPTION FROM 'surveyor'@'%';
           GRANT ALL PRIVILEGES ON `surveyor\_test`.* TO 'surveyor'@'%';
@@ -141,6 +144,8 @@ jobs:
           CREATE DATABASE surveyorXe2e;
           SQL
           trap 'mysql -h 127.0.0.1 -uroot -proot -e "DROP DATABASE IF EXISTS surveyorXtest; DROP DATABASE IF EXISTS surveyorXe2e;"' EXIT
+          # Service initialization can precede this step. Verify the same schema defaults as the local test runner.
+          test "$(mysql -h 127.0.0.1 -usurveyor -psurveyor --database=surveyor_test -BN -e "SELECT CONCAT(@@character_set_database, '/', @@collation_database)")" = "utf8mb4/utf8mb4_unicode_ci"
           for database in surveyor_test surveyor_e2e; do
             mysql -h 127.0.0.1 -usurveyor -psurveyor --database="$database" -e 'SELECT 1;' >/dev/null
           done
@@ -213,13 +218,19 @@ jobs:
 
   # Client, built-server and source-runtime browser checks keep separate lifetimes, configurations and diagnostics.
   browser:
-    name: Verify browser (${{ matrix.layer }})
+    name: Verify browser (${{ matrix.report }})
     needs: build
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        layer: [client, e2e, source]
+        include:
+          - {layer: client, report: frontend}
+          - {layer: e2e, report: e2e-1, shard: 1}
+          - {layer: e2e, report: e2e-2, shard: 2}
+          - {layer: e2e, report: e2e-3, shard: 3}
+          - {layer: e2e, report: e2e-4, shard: 4}
+          - {layer: source, report: source}
     services:
       mariadb: &browser-database
         image: ${{ matrix.layer != 'client' && 'mariadb:10.11' || '' }}
@@ -268,13 +279,13 @@ jobs:
         # Independent system checks still execute after a client assertion failure.
         if: ${{ !cancelled() && matrix.layer == 'e2e' && (steps.playwright-cache.outputs.cache-hit == 'true' || steps.playwright-install.outcome == 'success') }}
         env:
-          PLAYWRIGHT_JUNIT_OUTPUT: artifacts/junit-playwright.xml
-          PLAYWRIGHT_HTML_OUTPUT_DIR: artifacts/playwright-report
+          PLAYWRIGHT_JUNIT_OUTPUT: artifacts/junit-playwright-${{ matrix.report }}.xml
+          PLAYWRIGHT_HTML_OUTPUT_DIR: artifacts/playwright-report-${{ matrix.report }}
         shell: bash
         run: |
           suite_runner=e2e:ci
           if [ "$SURVEYOR_TEST_TIER" = full ]; then suite_runner=e2e:full; fi
-          npm run "$suite_runner" -- --prepared --workers=2 --retries=0
+          npm run "$suite_runner" -- --prepared --workers=2 --retries=0 --shard=${{ matrix.shard }}/4 --output=test-results/${{ matrix.report }}
       - name: Run source-runtime browser integration
         if: ${{ !cancelled() && matrix.layer == 'source' && (steps.playwright-cache.outputs.cache-hit == 'true' || steps.playwright-install.outcome == 'success') }}
         env:
@@ -285,15 +296,15 @@ jobs:
         if: always()
         run: |
           mkdir -p artifacts test-results
-          tar -cf "test-reports-browser-${{ matrix.layer }}.tar" artifacts test-results
+          tar -cf "test-reports-browser-${{ matrix.report }}.tar" artifacts test-results
       - name: Upload browser diagnostics
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: test-reports-browser-${{ matrix.layer }}
+          name: test-reports-browser-${{ matrix.report }}
           retention-days: 7
           if-no-files-found: warn
-          path: test-reports-browser-${{ matrix.layer }}.tar
+          path: test-reports-browser-${{ matrix.report }}.tar
 
   # The second SQL driver runs only retained engine-sensitive witnesses after consuming the same built source.
   mysql:
@@ -358,32 +369,40 @@ jobs:
           retention-days: 7
           path: test-reports-mysql.tar
 
-  # Node tooling tests need locked dependencies and their own source fixtures, independently of application build success.
+  # Run the required Node tooling inventory on isolated runners, independently of application build success.
   tooling:
-    name: Verify executable tooling
+    name: Verify executable tooling (shard ${{ matrix.shard }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    env:
+      TOOLING_SHARD: ${{ matrix.shard }}
+      TOOLING_SHARD_COUNT: ${{ strategy.job-total }}
     steps:
       - *checkout
       - *setup-node
       - *install-dependencies
-      - name: Run release publication and test selection contracts
+      - name: Run this shard of executable tooling contracts
         shell: bash
         run: |
           mkdir -p artifacts
           suite_runner=test:tooling
           if [ "$SURVEYOR_TEST_TIER" = full ]; then suite_runner=test:tooling:full; fi
-          npm run "$suite_runner" | tee artifacts/executable-tooling.log
+          npm run "$suite_runner" -- --tooling-shard "$TOOLING_SHARD/$TOOLING_SHARD_COUNT" \
+            2>&1 | tee "artifacts/executable-tooling-$TOOLING_SHARD.log"
       - name: Archive tooling diagnostics with repository-relative paths
         if: always()
         run: |
           mkdir -p artifacts
-          tar -cf test-reports-tooling.tar artifacts
+          tar -cf "test-reports-tooling-$TOOLING_SHARD.tar" artifacts
       - name: Upload tooling diagnostics
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: test-reports-tooling
-          path: test-reports-tooling.tar
+          name: test-reports-tooling-${{ matrix.shard }}
+          path: test-reports-tooling-${{ matrix.shard }}.tar
           retention-days: 7
 
   advisory:
@@ -462,6 +481,7 @@ jobs:
               test -f "artifacts/vitest-blobs/$project-$group.json"
             done
           done
+          test -f artifacts/vitest-blobs/integration-permission-history.json
       - name: Replay results and full-run coverage without executing tests
         if: ${{ always() && needs.build.result == 'success' && hashFiles('artifacts/vitest-blobs/*.json') != '' }}
         shell: bash
@@ -500,7 +520,7 @@ jobs:
         with:
           args: >-
             -Dsonar.projectVersion=${{ steps.package.outputs.version }}
-            -Dsonar.junit.reportPaths=artifacts/junit-vitest.xml,artifacts/junit-playwright.xml,artifacts/junit-playwright-frontend.xml,artifacts/junit-playwright-authentication-disabled.xml
+            -Dsonar.junit.reportPaths=artifacts/junit-vitest.xml,artifacts/junit-playwright-e2e-1.xml,artifacts/junit-playwright-e2e-2.xml,artifacts/junit-playwright-e2e-3.xml,artifacts/junit-playwright-e2e-4.xml,artifacts/junit-playwright-frontend.xml,artifacts/junit-playwright-e2e-1-authentication-disabled.xml
             -Dsonar.javascript.lcov.reportPaths=${{ inputs.tier == 'full' && 'coverage/lcov.info' || '' }}
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}

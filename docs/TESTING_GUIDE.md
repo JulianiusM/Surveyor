@@ -163,10 +163,11 @@ prerequisite stops dependent work. Each browser lifetime retains separate report
 
 The complete runner overlaps independent work within four framework-worker reservations. Database-free Vitest uses
 one worker by default; `SURVEYOR_DATABASE_FREE_WORKERS` accepts one, two or three. Each integration partition uses
-one worker and serializes its own files. Required Node files and
-advisory Node/content checks share one sequential lane. The exact `tests/unit/frontend-generation.spec.ts` owner
-runs once afterward in the same database-free project, after other Vitest shards and the Node/content lane drain,
-including after failures. It retains the configured database-free worker count and separate cache, coverage and
+one worker and serializes its own files. Required Node tooling reserves up to two workers together and runs the
+selected files with matching native Node concurrency. Once that process finishes, advisory Node/content checks run
+in order under one reservation. The exact `tests/unit/frontend-generation.spec.ts` owner runs once in the same
+database-free project after other Vitest shards, required Node tooling and advisory Node/content finish, including
+after failures. It retains the configured database-free worker count and separate cache, coverage and
 blob reports; report replay includes this trailing shard. The browser lane shares these reservations and starts
 when capacity is available. One browser worker runs client, built, disabled-login,
 advisory browser and source-browser phases in order. Source serving waits for every Vitest, report-replay and
@@ -184,9 +185,9 @@ the locally available `mariadb:10.11` image and temporary memory-backed storage.
 uses the same full suite and framework limits, and removes the owned container after the suite and its connections
 drain. Use this command for comparable local full-suite timing with isolated database lanes.
 
-Historical per-file case/hook costs balance the integration partitions. Every discovered file is assigned once;
-new or incomplete observations receive the declared scheduling fallback. These costs omit collection/transform
-work and include some failed historical cases, so they are neither wall-time forecasts nor execution limits.
+Measured per-file spans balance the integration partitions. Every discovered file is assigned once, and unmeasured
+files use the declared scheduling fallback. The spans include recorded cases, in-file hooks and some failed cases.
+Collection, transforms and runner contention affect wall time separately.
 
 Each native parent, coverage replay and advisory content parent owns separate Vite and module-cache paths below
 its private report tree. Windows complete application lanes use inline module delivery without persistent module
@@ -466,7 +467,8 @@ fixtures remain stable. In E2E mode the settings loader still prefers an explici
 automatic-archival workflow and verify the effective value before running it. Manual archive/restore and
 personal-visibility E2E tests run normally with the automatic job disabled.
 
-By default, the initializer recreates the schema from entity metadata and skips historical migrations. Set `E2E_RUN_MIGRATIONS=true` only for an explicit migration exercise whose database and migration expectations have been reviewed.
+The initializer clears the guarded E2E database and applies the ordinary migration-only fresh setup before seeding the browser account.
+Database integration fixtures can still use entity synchronization as an independent schema reference.
 
 ### 3. Install Chromium and run
 

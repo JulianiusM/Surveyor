@@ -136,12 +136,12 @@ export function assertPermissionOperationActorControl(actor: CapturedPermissionR
 
 /**
  * Evaluate every applicable pair from complete sources on the supplied held manager.
- * Use access context and the selected recipient, with independent=true only where the caller needs
- * independent source authority. Incomplete results become 503; complete results retain pair-level and
+ * Use access context and the selected recipient, with independent evaluation limited to the caller's
+ * requested scope. Incomplete results become 503; complete results retain pair-level and
  * protected-owner evidence. Public point/cache facades do not enter this command authority path.
  */
 export async function loadPermissionAuthority(manager: EntityManager, resource: PermissionResourceReference,
-    recipient: PermissionRecipient, independent = false): Promise<readonly PermissionPairResult[]> {
+    recipient: PermissionRecipient, independent: boolean | readonly PermissionPair[] = false): Promise<readonly PermissionPairResult[]> {
     const request = {resource, recipient, context: 'access' as const, pairs: getPermissionPairs(resource.resourceType)};
     const complete = await evaluatePermissionsOnManager(manager, request, independent);
     if (complete.status !== 'complete') throw new APIError('Permission source incomplete', {}, 503);
@@ -156,6 +156,13 @@ export async function loadPermissionAuthority(manager: EntityManager, resource: 
  */
 export function permissionAuthorityAllows(results: readonly PermissionPairResult[], pair: PermissionPair): boolean {
     return results.some(result => samePermissionPair(result, pair) && result.effectiveValue === 'allow');
+}
+
+/** Require current ordinary Read before a policy editor can inspect or change the local policy. */
+export function requirePermissionAccessRead(results: readonly PermissionPairResult[]): void {
+    if (!permissionAuthorityAllows(results, {capability: 'resource.read', responsibility: 'use'})) {
+        throw new APIError('Resource Read not allowed', {}, 403);
+    }
 }
 
 /**
@@ -318,7 +325,8 @@ export function withPermissionAdministration<Result>(reference: PermissionResour
     profileIds: readonly string[], action: PermissionAdministrationAction<Result>, options?: PermissionWriteOptions): Promise<Result> {
     return withPermissionAuthority(reference, input, profileIds, async (manager, context) => {
 
-        // Load current storage under the existing command locks before comparing it or preparing a write.
+        // Deny policy administration before loading its local corpus when ordinary Read is absent.
+        requirePermissionAccessRead(context.authority);
         let access;
         try {
             access = await admin.readCurrentPermissionAccess(manager, context.resource, PERMISSION_MAX_COMPILED_BYTES);

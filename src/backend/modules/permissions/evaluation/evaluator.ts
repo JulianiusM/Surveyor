@@ -42,7 +42,7 @@ import {PermissionReadAdmissionError} from '../../database/errors';
 import {reservePermissionReadBatch} from '../../database/services/permissionReads/reading';
 import {withPermissionReadSnapshot} from '../../database/services/permissionReads/reading';
 import {evaluatePermissionFacts, evaluatePermissionFactsBatch} from './evaluation';
-import {assertPermissionPairs, assertPermissionRecipient, capturePermissionRecipient} from './resolution';
+import {assertPermissionPairs, assertPermissionRecipient, capturePermissionRecipient, samePermissionPair} from './resolution';
 import {isIncompletePermissionSource, loadCompiledPermissionSources} from '../reading/sources';
 
 import settings from '../../settings';
@@ -541,23 +541,34 @@ export async function evaluatePermissions(request: PermissionEvaluationRequest):
 /**
  * Evaluate current detailed authority for a supplied request on the caller's existing manager.
  * Capture/validate identity and pairs, then load complete compiled-derived facts through the fresh
- * dispatcher without opening another transaction. independent=true first validates the complete
- * actual Event evidence, then excludes its contribution for independent association consent;
- * it never suppresses a failed/malformed upstream lookup or grants actor admission itself.
+ * dispatcher without opening another transaction. Independent evaluation retains complete actual Event
+ * evidence and excludes its contribution for all pairs or only the supplied subset. This supports
+ * independent association consent and local Delete alongside ordinary child Read on the same snapshot.
  */
 export async function evaluatePermissionsOnManager(manager: EntityManager, request: Omit<PermissionEvaluationRequest, 'localPolicy'>,
-    independent = false): Promise<PermissionEvaluationResult> {
+    independent: boolean | readonly PermissionPair[] = false): Promise<PermissionEvaluationResult> {
     const captured = {resource: normalizePermissionResource(request.resource), context: request.context,
         recipient: capturePermissionRecipient(request.recipient), pairs: request.pairs.map(pair => ({...pair}))};
     assertPermissionPairs(captured.resource.resourceType, captured.pairs);
+    const localPairs = independent === true ? captured.pairs : independent === false ? [] : independent.map(pair => ({...pair}));
+    assertPermissionPairs(captured.resource.resourceType, localPairs);
+    if (localPairs.some(pair => !captured.pairs.some(requested => samePermissionPair(pair, requested)))) {
+        throw new TypeError('Independent evaluation requires requested permission pairs');
+    }
+    const ordinaryPairs = localPairs.length
+        ? captured.pairs.filter(pair => !localPairs.some(local => samePermissionPair(local, pair))) : captured.pairs;
     return dispatchPermissionRead({kind: 'detailed', load: async () => {
         const [load] = await loadCompiledPermissionSources([captured], captured.recipient, manager, false);
         if (!load) return {status: 'failed' as const, reason: 'incomplete' as const};
-        const complete = evaluatePermissionFacts(captured, load);
-        if (!independent || complete.status !== 'complete' || load.status !== 'complete') return complete;
+        const complete = evaluatePermissionFacts({...captured, pairs: ordinaryPairs}, load);
+        if (!localPairs.length || complete.status !== 'complete' || load.status !== 'complete') return complete;
 
-        // This intentionally excludes upstream authority, never an upstream lookup error or malformed source.
-        return evaluatePermissionFacts(captured, {status: 'complete', facts: {...load.facts, eventSource: null}});
+        // Ordinary validation still checks the complete Event. Resolve the independent pairs only against local input.
+        const local = evaluatePermissionFacts({...captured, pairs: localPairs}, {status: 'complete', facts: {...load.facts, eventSource: null}});
+        if (local.status !== 'complete' || independent === true) return local;
+        return {status: 'complete' as const,
+            results: captured.pairs.map(pair => local.results.find(result => samePermissionPair(result, pair))
+                ?? complete.results.find(result => samePermissionPair(result, pair))!)};
     }});
 }
 

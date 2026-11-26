@@ -226,7 +226,7 @@ describe('native-granted public Packing actions through versioned operations', (
         expect(() => reviewPreparedPermissionAssociation(resource, admission,
             {eventId: null, expectedEventId: null})).toThrowError(expect.objectContaining({status: 401}));
         expect(() => requirePackingCreation(admission.identity)).toThrowError(expect.objectContaining({status: 401}));
-        await expect(deletePreparedList('packing', id, admission, deletePacking)).rejects.toMatchObject({status: 403});
+        await expect(deletePreparedList(id, admission, deletePacking)).rejects.toMatchObject({status: 403});
         await expect(archivePermissionEntity({type: 'packing', id}, admission)).rejects.toMatchObject({status: 403});
 
         expect(await readPermissionHeaderPath({resource, session})).toBe(path);

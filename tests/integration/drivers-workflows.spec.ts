@@ -92,7 +92,7 @@ describe('drivers list user stories', () => {
 
         // Use the actual deletion owner and verify the same root disappears from its original discovery path.
         const list = await driverService.getDriversListById(listId);
-        await driversController.deleteEntity(list!, {profile: owner});
+        await driversController.deleteEntity(list!, {profile: owner, auth: {user: owner.user!}});
         expect((await driverService.getDriversListByProfileId(owner.id)).map(list => list.id)).not.toContain(listId);
     }));
 

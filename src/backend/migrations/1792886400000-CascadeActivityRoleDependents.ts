@@ -5,47 +5,69 @@
 
 /**
  * Aligns Activity role-owned records with the existing plan/Event deletion cascade.
- * Four role-dependent tables receive CASCADE in the upgrade or the preceding RESTRICT rule on reversal,
- * without changing columns or deleting rows during migration. Every relationship is preflighted before
- * DDL; each replacement uses one ALTER and a free schema-wide constraint name to avoid a drop/create gap.
- * Physical parent identity and ON UPDATE behavior remain installed metadata rather than current entity guesses.
+ * Four role-dependent tables receive CASCADE on upgrade or RESTRICT on reversal. The completed keys
+ * use the names produced by TypeORM synchronization. Each replacement remains enforced throughout,
+ * including when a server independently commits a prefix of the migration's table alterations.
  */
 
-import type {ActivityRoleDeletionRule, ActivityRoleConstraintName} from '../../types/server/MigrationTypes';
+import type {ActivityRoleDeletionRule} from '../../types/server/MigrationTypes';
 import type {MigrationInterface, QueryRunner} from 'typeorm';
+import {migrationIdentifier} from '../modules/database/utils/migrations/columns';
+import {assertMigrationForeignKeyNameAvailable, migrationReferenceHasOrphans} from '../modules/database/utils/migrations/references';
 
-// Every row here belongs to its referenced role. RESTRICT can reject an entire
-// plan/event cascade before MariaDB reaches the row's other cascading parent.
-const ROLE_DEPENDENT_TABLES = [
-    'activity_assignment_roles',
-    'activity_slot_role',
-    'activity_plan_requirements',
-    'activity_plan_requirement_overrides',
-];
+// Freeze the names derived by TypeORM for these four existing role_id relations.
+// Historical migrations do not import live entity metadata or a naming strategy.
+const ROLE_DEPENDENT_CONSTRAINTS = {
+    activity_assignment_roles: 'FK_0c516280b2238a94628e1ae3076',
+    activity_slot_role: 'FK_58f6f2ef62b056799257cfffb03',
+    activity_plan_requirements: 'FK_28d06b8d13cb9f2805f98a04789',
+    activity_plan_requirement_overrides: 'FK_28f8f0205ae0179cbf822e3bf90',
+} as const;
 
 /**
- * Reserve a deterministic unused constraint name from base within the supplied mutable case-folded name set.
- * Probe suffixed spellings beginning at two, reject a final name above the database's 64-character limit,
- * then record its lowercase identity in the set and return the single original-case spelling.
- * This changes only planning state; no constraint is dropped or created and callers own the base identifier.
+ * Read the one physical role FK for a known dependent table. Require the expected parent,
+ * update action and an existing full-width supporting index. Reject incompatible metadata
+ * without altering the table.
  */
-function reserveConstraintName(base: string, existingNames: Set<string>): string {
-    let name = base;
-    let suffix = 2;
+async function readRoleConstraint(queryRunner: QueryRunner, tableName: string, database: string) {
+    const table = await queryRunner.getTable(tableName);
+    const roleKeys = table?.foreignKeys.filter(key => key.columnNames.includes('role_id')) ?? [];
+    const [key] = roleKeys;
 
-    // Constraint names are case-insensitive and limited to 64 characters. A
-    // conflicting custom/install name receives a free deterministic suffix.
-    while (existingNames.has(name.toLowerCase())) name = `${base}_${suffix++}`;
-    if (name.length > 64) throw new Error('Activity role constraint name exceeds the database limit.');
-    existingNames.add(name.toLowerCase());
-    return name;
+    // An exact role reference carries the same update cascade in both supported schema generations.
+    if (roleKeys.length !== 1 || !key?.name || key.columnNames.join() !== 'role_id'
+        || key.referencedTableName !== 'activity_roles' || key.referencedColumnNames.join() !== 'id'
+        || key.referencedDatabase && key.referencedDatabase !== database || key.onUpdate !== 'CASCADE'
+        || (key.onDelete !== 'RESTRICT' && key.onDelete !== 'CASCADE')) {
+        throw new Error(`Incompatible Activity role relationship on ${tableName}`);
+    }
+
+    // The engines require this index to replace the FK without also introducing a new index.
+    const supportingIndex = await queryRunner.query(`SELECT 1 FROM information_schema.STATISTICS
+        WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = 'role_id'
+            AND SEQ_IN_INDEX = 1 AND SUB_PART IS NULL AND INDEX_TYPE = 'BTREE' LIMIT 1`, [tableName]);
+    if (!supportingIndex.length) throw new Error(`Missing supporting Activity role index on ${tableName}`);
+    return {table, name: key.name, onDelete: key.onDelete};
 }
 
 /**
- * Owns the historical deletion-rule transition for Activity role dependents under its fixed migration name.
- * The supplied runner inspects actual FKs and reserves deterministic nonconflicting names before any
- * replacement. Up/down share one implementation parameterized by the intended rule, retaining root deletion
- * as the feature's existing repository operation and subsequent database cascades.
+ * Replace the existing role FK with a differently named key in one native ALTER.
+ * Retain its parent and update action. The caller validates names, stored references and the fixed operation scope.
+ */
+async function replaceRoleConstraint(queryRunner: QueryRunner, table: string, oldName: string,
+    newName: string, onDelete: ActivityRoleDeletionRule): Promise<void> {
+
+    // Distinct names let MariaDB enforce the reference across a committed table alteration.
+    await queryRunner.query(`ALTER TABLE ${migrationIdentifier(table)}
+        DROP FOREIGN KEY ${migrationIdentifier(oldName)},
+        ADD CONSTRAINT ${migrationIdentifier(newName)} FOREIGN KEY (\`role_id\`)
+        REFERENCES \`activity_roles\` (\`id\`) ON DELETE ${onDelete} ON UPDATE CASCADE`);
+}
+
+/**
+ * Owns the deletion-rule transition for the four Activity role dependents under its original migration identity.
+ * Up and down share the same preflight and canonical naming. The foreign keys enforce their staged action
+ * until each replacement completes, and no Activity row is written by the migration.
  */
 export class CascadeActivityRoleDependents1792886400000 implements MigrationInterface {
     name = 'CascadeActivityRoleDependents1792886400000';
@@ -62,8 +84,8 @@ export class CascadeActivityRoleDependents1792886400000 implements MigrationInte
 
     /**
      * Restore RESTRICT on the same declared role-dependent relationships using the supplied runner.
-     * Reuse the identical preflight and atomic-per-constraint ALTER path, retaining all current rows and
-     * physical parent/update metadata. This changes later deletion behavior without undoing past cascades
+     * Reuse the identical preflight and named ALTER path, retaining all current rows and physical
+     * parent/update metadata. This changes later deletion behavior without undoing past cascades
      * or reconstructing deleted dependents; missing metadata or native DDL failures reject visibly.
      */
     public async down(queryRunner: QueryRunner): Promise<void> {
@@ -71,45 +93,53 @@ export class CascadeActivityRoleDependents1792886400000 implements MigrationInte
     }
 
     /**
-     * Preflight all four exact role_id-to-activity_roles.id references, then apply the supplied deletion rule.
-     * Use queryRunner to gather schema-wide names, reserve replacements for differing rules and fail before
-     * DDL when any declared relationship is missing. Execute one escaped DROP/ADD ALTER per replacement,
-     * retaining referenced database and ON UPDATE action; prior tables may remain changed after a later DDL failure.
+     * Preflight all four role references and name collisions before changing any table.
+     * Use a deterministic intermediate name for an action change on the canonical name. Resume a
+     * previously committed intermediate key or skip a completed key, then verify the final physical references.
      */
     private async setDeletionRule(queryRunner: QueryRunner, onDelete: ActivityRoleDeletionRule): Promise<void> {
+        const database = await queryRunner.getCurrentDatabase();
+        if (!database) throw new Error('Activity role migration requires a selected database');
 
-        // Reserve names against the complete selected schema before constructing any foreign-key replacement.
-        const constraints: ActivityRoleConstraintName[] = await queryRunner.query(
-            'SELECT CONSTRAINT_NAME AS name FROM information_schema.REFERENTIAL_CONSTRAINTS WHERE CONSTRAINT_SCHEMA = DATABASE()',
-        );
-        const existingNames = new Set(constraints.map(constraint => constraint.name.toLowerCase()));
         const replacements = [];
-
-        // Validate every declared role relationship before the first ALTER; matching rules need no replacement.
-        for (const tableName of ROLE_DEPENDENT_TABLES) {
-            const table = await queryRunner.getTable(tableName);
-            const foreignKey = table?.foreignKeys.find(key => key.columnNames.length === 1
-                && key.columnNames[0] === 'role_id' && key.referencedTableName === 'activity_roles'
-                && key.referencedColumnNames.length === 1 && key.referencedColumnNames[0] === 'id');
-            if (!foreignKey) throw new Error(`Missing activity role relationship on ${tableName}.`);
-            if (foreignKey.onDelete !== onDelete) {
-                const name = reserveConstraintName(`FK_${tableName}_role_${onDelete.toLowerCase()}`, existingNames);
-                replacements.push({tableName, foreignKey, name});
+        for (const [tableName, canonicalName] of Object.entries(ROLE_DEPENDENT_CONSTRAINTS)) {
+            const current = await readRoleConstraint(queryRunner, tableName, database);
+            const currentStageName = `FK_${tableName}_role_${current.onDelete.toLowerCase()}`;
+            if (current.name !== canonicalName && current.name !== currentStageName) {
+                throw new Error(`Unexpected Activity role constraint name on ${tableName}`);
             }
+
+            // Already-synchronized constraints are exact no-ops. A stopped-writer upgrade validates retained rows
+            // and both planned destination names before the first ALTER on any dependent table.
+            if (current.name === canonicalName && current.onDelete === onDelete) continue;
+            if (await migrationReferenceHasOrphans(queryRunner, tableName, 'role_id', 'activity_roles', 'id')) {
+                throw new Error(`Unresolved Activity role reference on ${tableName}`);
+            }
+            const stagingName = `FK_${tableName}_role_${onDelete.toLowerCase()}`;
+            const destination = current.name === canonicalName ? stagingName : canonicalName;
+            await assertMigrationForeignKeyNameAvailable(queryRunner, tableName, destination);
+            if (current.table?.foreignKeys.some(key => key.name?.toLowerCase() === destination.toLowerCase())) {
+                throw new Error(`Conflicting Activity role constraint name on ${tableName}`);
+            }
+            replacements.push({tableName, canonicalName, stagingName, currentName: current.name});
         }
 
-        // Preserve the referenced database and update action. Distinct names
-        // avoid MariaDB's same-name replacement error without dropping integrity
-        // between statements. Every metadata identifier is escaped explicitly.
-        const escape = queryRunner.dataSource.driver.escape.bind(queryRunner.dataSource.driver);
-        for (const {tableName, foreignKey, name} of replacements) {
-            const parent = [foreignKey.referencedDatabase, foreignKey.referencedTableName]
-                .filter(Boolean).map(name => escape(name!)).join('.');
-            await queryRunner.query(`ALTER TABLE ${escape(tableName)}
-                DROP FOREIGN KEY ${escape(foreignKey.name!)},
-                ADD CONSTRAINT ${escape(name)} FOREIGN KEY (${escape('role_id')})
-                REFERENCES ${parent} (${escape('id')})
-                ON DELETE ${onDelete} ON UPDATE ${foreignKey.onUpdate ?? 'NO ACTION'}`);
+        for (const {tableName, canonicalName, stagingName, currentName} of replacements) {
+            let previousName = currentName;
+
+            // Same-name replacement can fail on MariaDB. The temporary key makes both physical swaps
+            // use distinct names and retains an enforced role reference if the server stops between them.
+            if (currentName === canonicalName) {
+                await replaceRoleConstraint(queryRunner, tableName, currentName, stagingName, onDelete);
+                previousName = stagingName;
+            }
+            await replaceRoleConstraint(queryRunner, tableName, previousName, canonicalName, onDelete);
+
+            // The synchronized name and intended deletion action must both exist before advancing.
+            const replaced = await readRoleConstraint(queryRunner, tableName, database);
+            if (replaced.name !== canonicalName || replaced.onDelete !== onDelete) {
+                throw new Error(`Activity role constraint did not reconcile on ${tableName}`);
+            }
         }
     }
 }

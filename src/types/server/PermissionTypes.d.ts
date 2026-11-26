@@ -39,6 +39,7 @@ import type {ApiSessionAdmissionEvidence} from './ApiServerTypes';
 import type {EntityType, PartialRecord} from '../shared/UtilityTypes';
 import type {DatabaseManagerAction} from './UtilTypes';
 import type {PERM} from '../../backend/modules/lib/permissions';
+import type {permissionTaskIds} from '../../common/lib/permissionTaskRecipes';
 import type {User} from '../../backend/modules/database/entities/user/User';
 import type {Guest} from '../../backend/modules/database/entities/user/Guest';
 import type {Profile} from '../../backend/modules/database/entities/user/Profile';
@@ -56,7 +57,7 @@ import type {DIETARY, EventOrdinaryFacts} from './EventTypes';
 import type {WeekDay, WeekInMonth} from '../shared/SurveyTypes';
 import type {ActivityParticipantSummary} from './ActivityTypes';
 
-import type {ArchiveTarget, LockedArchiveContext} from './ArchiveTypes';
+import type {ArchiveReference, ArchiveTarget, LockedArchiveContext} from './ArchiveTypes';
 import type {Session} from '../../backend/modules/database/entities/session/Session';
 import type {BaseEntity} from '../../backend/modules/database/entities/abstract/resources';
 
@@ -275,12 +276,17 @@ export interface PermissionOperationDefinition {
 /** A granted operation can still lack the identity or saved relationship it acts on. */
 export type PermissionOperationBlock = NonNullable<PermissionOperationDefinition['requiredActor']> | 'relationship';
 
+/** The first missing permission in an ordinary operation’s grant requirements. */
+export type PermissionOperationGrantDenial = 'read' | 'use';
+
 /** Common identities are policy-valid on every application root; specialized identities stay at their owner.
  * A missing host operation does not invalidate a shared setting or create a new business operation. */
 export interface PermissionCapabilityDefinition {
     readonly owner: 'common' | PermissionResourceType;
     readonly kind: 'admission' | 'action' | 'information';
     readonly operations: readonly PermissionOperationDefinition[];
+    /** Explicit neutral starter for every audience on hosts with an operation. */
+    readonly initialAudienceValue?: 'inherit';
 }
 
 /** Optional feature-specific message keys for either part of a declared capability's presentation. */
@@ -532,8 +538,7 @@ export interface PermissionInheritanceDefaults {
 }
 
 /** The approved four manual tasks are input transformations rather than stored roles. */
-export type PermissionTaskPresetId = 'basic-reading' | 'self-contribution' | 'own-item-authoring'
-    | 'assignment-coordination';
+export type PermissionTaskPresetId = typeof permissionTaskIds[number];
 
 /** The already supported list/plan hosts for manual starter transformations, reusing their finite host contract. */
 export type PermissionPresetResourceType = PermissionListPlanResourceType;
@@ -1772,6 +1777,16 @@ export type PermissionCleanupDeletion<Result = void> = (manager: EntityManager, 
 
 /** Existing feature admission consumes the held Root before any cleanup or domain mutation. */
 export type PermissionCleanupAdmission = (manager: EntityManager, root: ArchiveTarget) => void | Promise<void>;
+
+/** Event deletion identifies the exact held child kind and physical root to its independent admission. */
+export type PermissionCleanupChildAdmission = (manager: EntityManager, root: ArchiveTarget, child: ArchiveReference) => void | Promise<void>;
+
+/** A host may qualify the held command context and mark when deletion can begin for transport recovery. */
+export interface PermissionRootDeletionOptions {
+    readonly admit?: PermissionAuthorityAction<void>;
+    readonly concealUnreadable?: boolean;
+    readonly begin?: () => void;
+}
 
 /** Select a subject identity inside one already chosen policy family so header uniqueness is not confused across namespaces. */
 export type PermissionPolicySubjectKey<Row extends PermissionResourceReference> = (row: Row) => string;

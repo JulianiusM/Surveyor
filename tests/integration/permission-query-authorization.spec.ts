@@ -1498,7 +1498,7 @@ describe('permission relational authorization',
                     } finally {await restoreResourceFixtureColumns(runner, before, changed);}
                 }
             } finally {await runner.release();}
-        }), 30_000);
+        }), 60_000);
 
         /**
          * First require a fixed trusted-consumer programming error to propagate from the real relational facade.

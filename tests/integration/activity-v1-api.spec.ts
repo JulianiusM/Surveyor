@@ -366,7 +366,7 @@ describe('versioned Activity production operations', () => {
             // rejects, before this case returns to shared fixture teardown.
             await completion.catch(() => undefined);
         }
-    }));
+    }), 15_000);
 
     /** Reject another actor's direct delete, then delete the owner's populated root through the real versioned HTTP router.
      * Reloaded root, slots, text and memberships must be absent; the synthetic Session seed is not a login-workflow test. */

@@ -312,7 +312,7 @@ describe('activity plan user stories', () => {
         {
 
             const plan = await activityService.getActivityPlanById(planId);
-            await activityController.deleteEntity(plan!, {profile: owner});
+            await activityController.deleteEntity(plan!, {profile: owner, auth: {user: owner.user!}});
             expect((await activityService.getActivityPlansByProfileId(owner.id)).map((plan) => plan.id)).not.toContain(planId);
         }
     }));

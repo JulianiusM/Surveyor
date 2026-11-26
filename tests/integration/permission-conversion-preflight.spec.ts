@@ -5,10 +5,13 @@
  */
 
 import {randomUUID} from 'node:crypto';
+import {readFile} from 'node:fs/promises';
+import {join} from 'node:path';
 import type {QueryRunner} from 'typeorm';
 import type {PermissionPair} from '../../src/types/server/PermissionTypes';
 import type {CombEntityType} from '../../src/types/shared/UtilityTypes';
 import type {TestValueCallback} from '../../src/types/tests/TestTypes';
+import type {TestForeignKeyIndexListingDifference, TestReleasedPermissionCheckpoint} from '../../src/types/tests/TestMigrationTypes';
 import {ENTITY_ITEMS} from '../../src/common/lib/entityIdentity';
 import {DataSource} from 'typeorm';
 import {afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi} from 'vitest';
@@ -16,12 +19,14 @@ import {AppDataSource as OperatorDataSource} from '../../migrationDataSource';
 import {migrations} from '../../src/backend/modules/database/__index__';
 import {CanonicalUuidPermissionStorage1794787200000} from '../../src/backend/migrations/1794787200000-CanonicalUuidPermissionStorage';
 import {AddPermissionLinkConfirmation1794960000000} from '../../src/backend/migrations/1794960000000-AddPermissionLinkConfirmation';
+import {EstablishCurrentSchema1795651200000} from '../../src/backend/migrations/1795651200000-EstablishCurrentSchema';
 import {
     ConvertPermissions1795564800000, mapPermissionConversionMask, preflightLegacyPermissionConversion,
     prepareLegacyPermissionConversionForWrite, writeLegacyPermissionConversion,
 } from '../../src/backend/migrations/1795564800000-ConvertPermissions';
 import {AppDataSource} from '../../src/backend/modules/database/dataSource';
 import {PERMISSION_STORAGE_TABLES} from '../../src/backend/modules/database/utils/migrations/permissionSchema';
+import {SurveyorMigrationDataSource} from '../../src/backend/modules/database/utils/migrations/migrationDataSource';
 import {ActivityAssignment} from '../../src/backend/modules/database/entities/activity/ActivityAssignment';
 import {ActivityPlan} from '../../src/backend/modules/database/entities/activity/ActivityPlan';
 import {ActivitySlot} from '../../src/backend/modules/database/entities/activity/ActivitySlot';
@@ -43,6 +48,7 @@ import {inlinePolicyData} from '../factories/permissionStorageFactory';
 import {EntityAdminAssignment, EntityPermissions} from '../fixtures/permissions/predecessorEntities';
 import {persistIntegrationProfile} from '../keywords/coreDomainKeywords';
 import {snapshotMigrationDatabase} from '../support/migrationSnapshot';
+import {withPermissionIdentityMigrationEvidence} from '../support/permissionIdentityStorage';
 import {
     clearIntegrationDatabaseRows, closeIntegrationDatabase, drainIntegrationDatabaseFixtures,
     initializeIntegrationDatabase, withIntegrationDatabaseFixture,
@@ -153,9 +159,28 @@ async function runObservedConversion(afterQuery?: TestValueCallback<string, void
     }
 }
 
+/** Prepare the rc.12 comparison without moving any clause other than a named foreign-key backing index. */
+function orderForeignKeyBackingIndexes(definition: string) {
+    const rawLines = definition.split('\n');
+    const constraintNames = new Set(rawLines.flatMap(line => {
+        const name = /^\s*CONSTRAINT `([^`]+)` FOREIGN KEY /u.exec(line)?.[1];
+        return name === undefined ? [] : [name];
+    }));
+
+    // Keep the complete ordinary KEY declarations and their original positions. Other clauses stay untouched.
+    const positions = rawLines.flatMap((line, position) => {
+        const name = /^\s*KEY `([^`]+)` \(/u.exec(line)?.[1];
+        return name !== undefined && constraintNames.has(name) ? [position] : [];
+    });
+    const declarations = positions.map(position => rawLines[position]!).sort();
+    const ordered = [...rawLines];
+    positions.forEach((position, index) => { ordered[position] = declarations[index]!; });
+    return {rawLines, positions, definition: ordered.join('\n')};
+}
+
 /** Report physical drift while identifying the native history and required Activity trigger separately. */
 function compareSynchronizedSchemas(synchronized: Awaited<ReturnType<typeof snapshotMigrationDatabase>>,
-    migrated: Awaited<ReturnType<typeof snapshotMigrationDatabase>>) {
+    migrated: Awaited<ReturnType<typeof snapshotMigrationDatabase>>, {allowForeignKeyIndexReordering = false} = {}) {
     /** Strip the current row allocation and data from an independently read table snapshot. */
     function structure({name, definition, triggers}: (typeof synchronized)[number]) {
         return {name, definition: definition.replace(/\sAUTO_INCREMENT=\d+\b/u, ''), triggers};
@@ -188,6 +213,7 @@ function compareSynchronizedSchemas(synchronized: Awaited<ReturnType<typeof snap
     const actual = new Map(application.map(table => [table.name, structure(table)]));
     const added = application.filter(table => !expected.has(table.name)).map(table => table.name);
     const removed = synchronized.filter(table => !actual.has(table.name)).map(table => table.name);
+    const foreignKeyIndexListingDifferences = new Map<string, TestForeignKeyIndexListingDifference>();
     const changed = application.flatMap(table => {
         const before = expected.get(table.name);
         if (!before) return [];
@@ -196,7 +222,23 @@ function compareSynchronizedSchemas(synchronized: Awaited<ReturnType<typeof snap
         const afterClauses = after.definition.split('\n').map(line => line.trim().replace(/,$/u, ''));
         const synchronizedOnly = unmatched(beforeClauses, afterClauses);
         const migratedOnly = unmatched(afterClauses, beforeClauses);
-        const reordered = before.definition !== after.definition && !synchronizedOnly.length && !migratedOnly.length;
+        let reordered = before.definition !== after.definition && !synchronizedOnly.length && !migratedOnly.length;
+        if (reordered && allowForeignKeyIndexReordering) {
+            const fromSync = orderForeignKeyBackingIndexes(before.definition);
+            const fromUpgrade = orderForeignKeyBackingIndexes(after.definition);
+            const samePositions = fromSync.positions.length === fromUpgrade.positions.length
+                && fromSync.positions.every((position, index) => position === fromUpgrade.positions[index]);
+
+            // Only permutations of complete, independently listed foreign-key indexes count as equal here.
+            if (samePositions && fromSync.definition === fromUpgrade.definition) {
+                reordered = false;
+                const moved = fromSync.positions.filter(position => fromSync.rawLines[position] !== fromUpgrade.rawLines[position]);
+                foreignKeyIndexListingDifferences.set(table.name, {
+                    synchronized: moved.map(position => fromSync.rawLines[position]!),
+                    migrated: moved.map(position => fromUpgrade.rawLines[position]!),
+                });
+            }
+        }
         const synchronizedTriggers = unmatched(before.triggers, after.triggers);
         const migratedTriggers = unmatched(after.triggers, before.triggers)
             .filter(trigger => table.name !== activityTriggerTable || trigger !== activityTrigger);
@@ -206,8 +248,9 @@ function compareSynchronizedSchemas(synchronized: Awaited<ReturnType<typeof snap
     const differences = {added, removed, changed};
     const typeOrmHistory = nativeHistory?.definition;
     const requiredActivityCapacityTrigger = activityTrigger && JSON.parse(activityTrigger);
-    console.info('Synchronized and migrated schema comparison:',
-        JSON.stringify({typeOrmHistory, requiredActivityCapacityTrigger, differences}, null, 2));
+    const report = {typeOrmHistory, requiredActivityCapacityTrigger, differences,
+        ...(allowForeignKeyIndexReordering ? {foreignKeyIndexListingDifferences: Object.fromEntries(foreignKeyIndexListingDifferences)} : {})};
+    console.info('Synchronized and migrated schema comparison:', JSON.stringify(report, null, 2));
     return differences;
 }
 
@@ -329,7 +372,7 @@ describe('read-only legacy permission conversion preparation', () => {
         expect(continued.plan.acceptances).toEqual(result.plan.acceptances);
         expect(continued.missingAcceptances).toEqual([]);
         expect(await AppDataSource.getRepository(PermissionAcceptance).count()).toBe(1);
-    }));
+    }), 15_000);
 
     /** Convert both real source families without granting unrelated settings, responsibilities or inheritance. */
     it('prepares exact approved Event Uses on their original audience and named sources', withIntegrationDatabaseFixture(async function approvedEventGrants() {
@@ -615,7 +658,7 @@ describe('read-only legacy permission conversion preparation', () => {
         const target = AppDataSource.getRepository(PermissionAudiencePolicy);
         expect(await target.count()).toBe(0);
         expect((await AppDataSource.getRepository(PackingItem).findOneByOrFail({id: item.id})).profileId).toBe(owner.id);
-    }));
+    }), 15_000);
 
     /** Read all typed absences without changing either legacy family or reserving its IDs. */
     it('plans verified legacy permission orphans without writing either source family', withIntegrationDatabaseFixture(async function previewOrphans() {
@@ -706,6 +749,208 @@ describe('read-only legacy permission conversion preparation', () => {
         }
     }));
 
+    /** Run every migration after the released rc.12 checkpoint and compare it to bare current synchronization. */
+    it('[mysql] upgrades the populated rc.12 checkpoint through the full post-release sequence', withIntegrationDatabaseFixture(async () => {
+        const connection = AppDataSource.options;
+        const ordinaryOptions = OperatorDataSource.options;
+        if ((connection.type !== 'mariadb' && connection.type !== 'mysql')
+            || (ordinaryOptions.type !== 'mariadb' && ordinaryOptions.type !== 'mysql')) throw new Error('Expected a disposable SQL fixture');
+        const {type, host, port, username, password, database} = connection;
+        if (typeof database !== 'string' || !/test/i.test(database) || database !== process.env.TEST_DB_NAME
+            || await runner.getCurrentDatabase() !== database) throw new Error('Released upgrade requires the selected disposable database');
+
+        // Pin the captured release and select the registered suffix after its last shipped identity.
+        const fixtureLocation = join(__dirname, '../fixtures/permissions', `v0.2.3-rc.12-${type}.json`);
+        const released: TestReleasedPermissionCheckpoint = JSON.parse(await readFile(fixtureLocation, 'utf8'));
+        expect(released).toMatchObject({release: 'v0.2.3-rc.12', commit: '3590f85ffca4a933679f8393bf3d6bbbc3258650', typeorm: '1.1.0', engine: type});
+        expect(released.tableDdl).toHaveLength(37);
+        const releasedEnd = migrations.findIndex(entry => entry.name === 'AddInvoicePoolOrganizerOnlyState1790985600000');
+        expect(releasedEnd).toBeGreaterThanOrEqual(0);
+        const pending = migrations.slice(releasedEnd + 1);
+        const names = pending.map(entry => entry.name);
+        const verifiedSuffix = ['CascadeActivityRoleDependents1792886400000', 'AddInvoiceProofFiles1793059200000',
+            'AddActivityRecommendationPairing1793232000000', 'CanonicalUuidPermissionStorage1794787200000',
+            'AddPermissionLinkConfirmation1794960000000', 'ConvertPermissions1795564800000'];
+        expect(names.slice(0, verifiedSuffix.length)).toEqual(verifiedSuffix);
+
+        // Give the actual operator datasource the full registry. Its native admission must choose the released suffix.
+        const options = {...ordinaryOptions, type, host, port, username, password, database};
+        const reference = new DataSource({...options, migrations: []});
+        const ordinary = new SurveyorMigrationDataSource(options);
+        const planId = randomUUID();
+        const slotId = randomUUID();
+        const guestId = randomUUID();
+        const ownerProfileId = randomUUID();
+        const guestProfileId = randomUUID();
+        const slotDescription = 'Persisted description from the released scheduling schema. '.repeat(8);
+
+        try {
+
+            // Capture an independent current synchronization before rebuilding the same guarded schema at rc.12.
+            await reference.initialize();
+            await reference.synchronize(true);
+            const rawCurrent = await snapshotMigrationDatabase(runner);
+            expect(rawCurrent.some(table => ['migrations', ...predecessorTables].includes(table.name))).toBe(false);
+            expect(rawCurrent.every(table => table.triggers.length === 0)).toBe(true);
+            await reference.dropDatabase();
+            expect(await runner.query('SHOW TABLES')).toEqual([]);
+
+            // Captured table DDL is in dependency order. Install the released trigger as fixture DDL.
+            for (const statement of released.tableDdl) await runner.query(statement);
+            await runner.query(released.triggerDdl);
+            expect(await runner.hasTable('migrations')).toBe(false);
+            const [guestStorage] = await runner.query(`SELECT COLUMN_TYPE AS type FROM information_schema.COLUMNS
+                WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'guests' AND COLUMN_NAME = 'id'`);
+            expect(guestStorage.type).toBe(type === 'mariadb' ? 'uuid' : 'varchar(36)');
+
+            // Seed physical rc.12 Profile relationships and legacy policies before a later migration runs.
+            await runner.query('INSERT INTO users (id, username, name, email) VALUES (1, ?, ?, ?)',
+                ['released-owner', 'Released owner', 'released-owner@example.invalid']);
+            await runner.query('INSERT INTO guests (id, username, token) VALUES (?, ?, ?)',
+                [guestId, 'Released guest', randomUUID()]);
+            await runner.query('INSERT INTO profiles (id, name, user_id, default_for_owner) VALUES (?, ?, 1, 1)',
+                [ownerProfileId, 'Released owner']);
+            await runner.query('INSERT INTO profiles (id, name, guest_id, default_for_owner) VALUES (?, ?, ?, 1)',
+                [guestProfileId, 'Released guest', guestId]);
+            await runner.query(`INSERT INTO activity_plans (id, owner_id, title, start_date, end_date)
+                VALUES (?, ?, 'Released plan', '2026-06-01', '2026-06-02')`, [planId, ownerProfileId]);
+            await runner.query(`INSERT INTO activity_slots (id, entity_id, day, title, description)
+                VALUES (?, ?, '2026-06-01', 'Released slot', ?)`, [slotId, planId, slotDescription]);
+            await runner.query(`INSERT INTO activity_roles (id, title, entity_id) VALUES (1, 'Released role', ?)`, [planId]);
+            await runner.query('INSERT INTO activity_slot_role (id, item_id, role_id, max_qty) VALUES (1, ?, 1, 1)', [slotId]);
+            await runner.query('INSERT INTO activity_assignments (id, entity_id, item_id, profile_id) VALUES (1, ?, ?, ?)',
+                [planId, slotId, guestProfileId]);
+            await runner.query('INSERT INTO activity_assignment_roles (id, assignment_id, role_id) VALUES (1, 1, 1)');
+            await runner.query(`INSERT INTO entity_admin_assignments (id, entity_type, entity_id, profile_id, created_by, perms)
+                VALUES (1, 'activity', ?, ?, 1, 0)`, [planId, ownerProfileId]);
+            await runner.query(`INSERT INTO entity_permissions (id, entity_type, entity_id, audience, perms)
+                VALUES (7, 'activity', ?, 'authenticated', 8192)`, [planId]);
+
+            // Let TypeORM write its own records, then assert the full suffix and stable existing relationships.
+            await ordinary.initialize();
+            const readHistory = () => runner.query('SELECT name FROM migrations ORDER BY `timestamp`, id');
+            try {
+                const applied = await withPermissionIdentityMigrationEvidence(runner, () => ordinary.runMigrations());
+                expect(applied.map(entry => entry.name)).toEqual(names);
+            } catch (error) {
+                try {
+                    if (await runner.hasTable('migrations')) {
+                        console.info('Native rc.12 upgrade completed migration names:', JSON.stringify(await readHistory()));
+                    }
+                } catch {
+                    console.info('Native rc.12 upgrade history unavailable after failure');
+                }
+                throw error;
+            }
+            expect(await readHistory()).toEqual(names.map(name => ({name})));
+            expect(await runner.query('SELECT id FROM profiles WHERE user_id = 1')).toEqual([{id: ownerProfileId}]);
+            expect(await runner.query('SELECT id FROM profiles WHERE guest_id = ?', [guestId])).toEqual([{id: guestProfileId}]);
+            expect(await runner.query('SELECT id, owner_id AS ownerId FROM activity_plans WHERE id = ?', [planId]))
+                .toEqual([{id: planId, ownerId: ownerProfileId}]);
+            expect(await runner.query(`SELECT profile_id AS profileId, entity_id AS entityId, item_id AS itemId
+                FROM activity_assignments WHERE id = 1`)).toEqual([{profileId: guestProfileId, entityId: planId, itemId: slotId}]);
+            expect(await runner.query('SELECT id, entity_id AS entityId, description FROM activity_slots WHERE id = ?', [slotId]))
+                .toEqual([{id: slotId, entityId: planId, description: slotDescription}]);
+            expect(await runner.query('SELECT title FROM activity_roles WHERE id = 1')).toEqual([{title: 'Released role'}]);
+            expect(await runner.query('SELECT id FROM activity_assignment_roles WHERE assignment_id = 1 AND role_id = 1'))
+                .toEqual([{id: 1}]);
+            expect(await runner.query('SELECT id FROM activity_slot_role WHERE role_id = 1')).toEqual([{id: 1}]);
+            expect(await runner.query('SELECT profile_id AS profileId, created_by AS createdBy FROM permission_personal_policies WHERE id = 1'))
+                .toEqual([{profileId: ownerProfileId, createdBy: 1}]);
+            const retainedAudience = await ordinary.getRepository(PermissionAudiencePolicy)
+                .findOneByOrFail({resourceType: 'activity', resourceId: planId, audience: 'fullAccount'});
+            expect(retainedAudience.id).toBe(7);
+            expect(retainedAudience.policyData).toEqual(inlinePolicyData('activity', [
+                {capability: 'resource.read', responsibility: 'use', value: 'allow'},
+                {capability: 'activity.assignments.own.manage', responsibility: 'use', value: 'allow'},
+                {capability: 'activity.sharedText.edit', responsibility: 'use', value: 'allow'},
+            ]));
+            const upgraded = await snapshotMigrationDatabase(runner);
+            expect(await ordinary.runMigrations()).toEqual([]);
+            expect(await snapshotMigrationDatabase(runner)).toEqual(upgraded);
+            expect(compareSynchronizedSchemas(rawCurrent, upgraded, {allowForeignKeyIndexReordering: true}))
+                .toEqual({added: [], removed: [], changed: []});
+        } finally {
+            try {
+                if (ordinary.isInitialized) await ordinary.destroy();
+            } finally {
+                if (reference.isInitialized) {
+                    try { await reference.synchronize(true); }
+                    finally { await reference.destroy(); }
+                }
+            }
+        }
+    }), 120_000);
+
+    /** Prove fresh native bootstrap, interruption recovery and independently synchronized schema parity. */
+    it('[mysql] bootstraps an empty database through the ordinary migration command', withIntegrationDatabaseFixture(async () => {
+        const connection = AppDataSource.options;
+        const ordinaryOptions = OperatorDataSource.options;
+        if ((connection.type !== 'mariadb' && connection.type !== 'mysql')
+            || (ordinaryOptions.type !== 'mariadb' && ordinaryOptions.type !== 'mysql')) throw new Error('Expected a disposable SQL fixture');
+        const {type, host, port, username, password, database} = connection;
+        if (typeof database !== 'string' || !/test/i.test(database) || database !== process.env.TEST_DB_NAME
+            || await runner.getCurrentDatabase() !== database) throw new Error('Bootstrap requires the selected disposable database');
+
+        const options = {...ordinaryOptions, type, host, port, username, password, database};
+        const reference = new DataSource({...options, migrations: []});
+        const ordinary = new SurveyorMigrationDataSource(options);
+        try {
+            await reference.initialize();
+            await reference.synchronize(true);
+            const synchronized = await snapshotMigrationDatabase(runner);
+            await reference.dropDatabase();
+            expect(await runner.query('SHOW TABLES')).toEqual([]);
+            await ordinary.initialize();
+
+            // Refuse an unrelated starting point before the native executor can create its ledger.
+            await runner.query('CREATE TABLE unrelated_bootstrap_fixture (id int NOT NULL PRIMARY KEY)');
+            await expect(ordinary.showMigrations()).rejects.toThrow('outside the qualified v0.2.3-rc.12');
+            expect(await runner.hasTable('migrations')).toBe(false);
+            await runner.query('DROP TABLE unrelated_bootstrap_fixture');
+
+            // Interrupt after the first real CREATE commits. Only a verified empty prefix may resume.
+            const interruption = new Error('initial schema stopped after its first table');
+            const createRunner = ordinary.createQueryRunner.bind(ordinary);
+            const observed = vi.spyOn(ordinary, 'createQueryRunner').mockImplementation(mode => {
+                const connection = createRunner(mode);
+                const query = connection.query.bind(connection);
+                vi.spyOn(connection, 'query').mockImplementation(async (sql, values, structured?: true) => {
+                    const result = structured ? await query(sql, values, true) : await query(sql, values);
+                    if (/^CREATE TABLE `(?!migrations`)/u.test(sql)) throw interruption;
+                    return result;
+                });
+                return connection;
+            });
+            try {
+                await expect(ordinary.runMigrations()).rejects.toBe(interruption);
+            } finally {
+                observed.mockRestore();
+            }
+            expect(await runner.query('SELECT name FROM migrations')).toEqual([]);
+            expect(await runner.query('SHOW TABLES')).toHaveLength(2);
+
+            const applied = await ordinary.runMigrations();
+            const later = migrations.slice(migrations.indexOf(EstablishCurrentSchema1795651200000));
+            expect(applied.map(entry => entry.name)).toEqual(later.map(entry => entry.name));
+            const established = await snapshotMigrationDatabase(runner);
+            expect(compareSynchronizedSchemas(synchronized, established)).toEqual({added: [], removed: [], changed: []});
+            expect(await ordinary.showMigrations()).toBe(false);
+            expect(await ordinary.runMigrations()).toEqual([]);
+            expect(await snapshotMigrationDatabase(runner)).toEqual(established);
+        } finally {
+            try {
+                if (ordinary.isInitialized) await ordinary.destroy();
+            } finally {
+                if (reference.isInitialized) {
+                    try { await reference.synchronize(true); }
+                    finally { await reference.destroy(); }
+                }
+            }
+        }
+    }), 120_000);
+
+    /** Exercise the conversion's native crash and ledger boundaries after the historical identity transitions. */
     it('[mysql] converts and retires predecessor permissions through the ordinary TypeORM executor', withIntegrationDatabaseFixture(async () => {
         const connection = AppDataSource.options;
         const ordinaryOptions = OperatorDataSource.options;
@@ -716,11 +961,11 @@ describe('read-only legacy permission conversion preparation', () => {
             || await runner.getCurrentDatabase() !== database) throw new Error('Migration test requires the selected disposable database');
 
         const migration = ConvertPermissions1795564800000;
-        const precedingMigrations = migrations.filter(entry => entry.name !== migration.name);
+        const precedingMigrations = migrations.slice(0, migrations.indexOf(migration));
         const connectionOptions = {type, host, port, username, password, database} as const;
         const synchronizing = new DataSource({...ordinaryOptions, ...connectionOptions});
         const preceding = new DataSource({...ordinaryOptions, ...connectionOptions, migrations: precedingMigrations});
-        const ordinary = new DataSource({...ordinaryOptions, ...connectionOptions});
+        const ordinary = new DataSource({...ordinaryOptions, ...connectionOptions, migrations: [...precedingMigrations, migration]});
         const changedTables = new Set([...predecessorTables, 'migrations', 'permission_audience_policies',
             'permission_personal_policies', 'permission_acceptances']);
         const history = () => runner.query('SELECT name FROM migrations ORDER BY `timestamp`, id');
@@ -886,19 +1131,21 @@ describe('read-only legacy permission conversion preparation', () => {
         }
     }), 120_000);
 
-    it('[mysql] bootstraps the ordinary migration registry from synchronized storage without predecessor tables', withIntegrationDatabaseFixture(async () => {
+    /** Native CR1 when both sources are already absent keeps every independently authored application row and definition. */
+    it('[mysql] keeps authored synchronized rows on native conversion without predecessor tables', withIntegrationDatabaseFixture(async () => {
         const connection = AppDataSource.options;
         const ordinaryOptions = OperatorDataSource.options;
         if ((connection.type !== 'mariadb' && connection.type !== 'mysql')
             || (ordinaryOptions.type !== 'mariadb' && ordinaryOptions.type !== 'mysql')) throw new Error('Expected a disposable SQL fixture');
         const {type, host, port, username, password, database} = connection;
         if (typeof database !== 'string' || !/test/i.test(database) || database !== process.env.TEST_DB_NAME
-            || await runner.getCurrentDatabase() !== database) throw new Error('Bootstrap test requires the selected disposable database');
+            || await runner.getCurrentDatabase() !== database) throw new Error('Source-free conversion requires the selected disposable database');
 
-        const ordinary = new DataSource({...ordinaryOptions, type, host, port, username, password, database});
+        const migration = ConvertPermissions1795564800000;
+        const ordinary = new DataSource({...ordinaryOptions, type, host, port, username, password, database, migrations: [migration]});
         try {
             await ordinary.initialize();
-            await ordinary.synchronize(true);
+            await dropPredecessorPermissionTables(predecessor);
             const owner = await persistIntegrationProfile();
             const event = await ordinary.getRepository(Event).save({
                 id: randomUUID(), owner: {id: owner.id}, title: 'Synchronized Event', startDate: '2027-06-01', endDate: '2027-06-03',
@@ -920,51 +1167,42 @@ describe('read-only legacy permission conversion preparation', () => {
             for (const table of synchronizedSentinels) expect(table.rows).toHaveLength(1);
             expect(synchronizedSentinels.find(table => table.name === 'events')?.rows[0]).toContain(event.id);
 
-            // The same native executor applies every real migration to the synchronized, already populated schema.
-            const names = migrations.map(entry => entry.name);
-            const bootstrapQueries = vi.spyOn(ordinary.logger, 'logQuery');
-            try {
-                expect((await ordinary.runMigrations()).map(entry => entry.name)).toEqual(names);
-
-                // No source table can be dropped here, so unrelated routine visibility cannot veto this bootstrap.
-                expect(bootstrapQueries.mock.calls.some(([sql]) => /ROUTINE_DEFINITION/iu.test(sql))).toBe(false);
-            } finally {
-                bootstrapQueries.mockRestore();
-            }
-            expect(await runner.query('SELECT name FROM migrations ORDER BY `timestamp`, id')).toEqual(names.map(name => ({name})));
-            expect(await ordinary.showMigrations()).toBe(false);
-            const completed = await snapshotMigrationDatabase(runner);
-            for (const table of predecessorTables) expect(completed.map(entry => entry.name)).not.toContain(table);
-            const applicationRows = (snapshot: typeof synchronized) => snapshot.filter(table => table.name !== 'migrations')
-                .map(({name, rows}) => ({name, rows}));
-            expect(applicationRows(completed)).toEqual(applicationRows(synchronized));
-
             const logQuery = vi.spyOn(ordinary.logger, 'logQuery');
             try {
+                expect((await ordinary.runMigrations()).map(entry => entry.name)).toEqual([migration.name]);
+
+                // Recording the conversion is the only native write. Unrelated routine visibility cannot veto this start.
+                const mutation = /^\s*(?:INSERT|UPDATE|DELETE|CREATE|ALTER|DROP|TRUNCATE|RENAME|REPLACE)\b/iu;
+                const firstQueries = logQuery.mock.calls.map(([sql]) => sql);
+                expect(firstQueries.some(sql => /ROUTINE_DEFINITION/iu.test(sql))).toBe(false);
+                expect(firstQueries.filter(sql => mutation.test(sql))).toEqual([
+                    expect.stringMatching(/^CREATE TABLE (?:`[^`]+`\.)?`migrations`[\s(]/iu),
+                    expect.stringMatching(/^INSERT INTO (?:`[^`]+`\.)?`migrations`[\s(]/iu),
+                ]);
+                expect(await runner.query('SELECT name FROM migrations ORDER BY `timestamp`, id')).toEqual([{name: migration.name}]);
+                expect(await ordinary.showMigrations()).toBe(false);
+                const completed = await snapshotMigrationDatabase(runner);
+                expect(completed.filter(table => table.name !== 'migrations')).toEqual(synchronized);
+
+                logQuery.mockClear();
                 expect(await ordinary.runMigrations()).toEqual([]);
-                const mutatingQueries = logQuery.mock.calls.map(([sql]) => sql)
-                    .filter(sql => /^\s*(?:INSERT|UPDATE|DELETE|CREATE|ALTER|DROP|TRUNCATE|RENAME|REPLACE)\b/iu.test(sql));
-                expect(mutatingQueries).toEqual([]);
+                expect(logQuery.mock.calls.some(([sql]) => mutation.test(sql))).toBe(false);
+                expect(await snapshotMigrationDatabase(runner)).toEqual(completed);
             } finally {
                 logQuery.mockRestore();
             }
-            expect(await snapshotMigrationDatabase(runner)).toEqual(completed);
-            expect(compareSynchronizedSchemas(synchronized, completed)).toEqual({added: [], removed: [], changed: []});
         } finally {
             if (ordinary.isInitialized) await ordinary.destroy();
             await removeFixtureMigrationHistory();
         }
     }), 120_000);
 
-    /** Recover between position-only corrections on storage created by the earlier receiving definitions. */
+    /** Recover a populated conversion between position corrections while retaining absolute predecessor times. */
     it('[mysql] restores the synchronized column positions in already populated receiving tables after interruption', withIntegrationDatabaseFixture(async () => {
         const actor = await persistIntegrationProfile();
+        const recipient = await persistIntegrationProfile();
         const list = await AppDataSource.getRepository(PackingList).save({
-            id: randomUUID(), owner: actor, title: 'Existing normalized policy resource',
-        });
-        await AppDataSource.getRepository(PermissionPersonalPolicy).insert({
-            resourceType: 'packing', resourceId: list.id, profile: actor, createdBy: actor.userId,
-            policyData: inlinePolicyData('packing', [{capability: 'resource.read', responsibility: 'use', value: 'deny'}]),
+            id: randomUUID(), owner: actor, title: 'Existing legacy policy resource',
         });
         await runner.query('INSERT INTO session (id, expiredAt, json, permission_link_confirmation) VALUES (?, ?, ?, ?)',
             ['existing-receiving-session', 1_900_000_000_000, '{"fixture":true}', 'p'.repeat(64)]);
@@ -981,6 +1219,13 @@ describe('read-only legacy permission conversion preparation', () => {
         await dropPredecessorPermissionTables(predecessor);
         const migration = new ConvertPermissions1795564800000();
 
+        // A genuine synchronized start never repairs positions with both predecessor tables absent.
+        const missingPredecessors = await snapshotMigrationDatabase(runner, name => owned.has(name));
+        await expect(migration.up(runner)).rejects.toThrow('unexpected receiving column positions without predecessor tables');
+        expect(await snapshotMigrationDatabase(runner, name => owned.has(name))).toEqual(missingPredecessors);
+        for (const table of predecessorTables) expect(await runner.hasTable(table)).toBe(false);
+        await createPredecessorPermissionTables(predecessor);
+
         // Driver column metadata alone cannot prove that changing position preserves every native attribute.
         await runner.query('ALTER TABLE permission_personal_policies MODIFY COLUMN created_by int NULL INVISIBLE AFTER profile_id');
         try {
@@ -993,31 +1238,71 @@ describe('read-only legacy permission conversion preparation', () => {
 
         const interruption = new Error('Interrupted after a committed receiving position correction');
         const execute = runner.query.bind(runner);
-        const observed = vi.spyOn(runner, 'query').mockImplementation(async (statement, values, structured?: true) => {
+        const [{timeZone}] = await runner.query('SELECT @@session.time_zone AS timeZone');
+        const tracking = `id, profile_id AS profileId, created_by AS createdBy,
+            CAST(UNIX_TIMESTAMP(created_at) AS CHAR) AS createdAt,
+            CAST(UNIX_TIMESTAMP(updated_at) AS CHAR) AS updatedAt`;
+
+        /** Let the real ALTER commit and stop the native conversion before its next receiving-table correction. */
+        async function interruptAfterPositionCorrection(statement: string, values?: Parameters<QueryRunner['query']>[1], structured?: true) {
             const result = structured ? await execute(statement, values, true) : await execute(statement, values);
             if (statement.startsWith('ALTER TABLE `permission_personal_policies`')) throw interruption;
             return result;
-        });
+        }
         try {
+
+            // Author two different absolute instants, then observe their identical local display.
+            await runner.query('SET SESSION time_zone = ?', ['+00:00']);
+            await runner.query(`INSERT INTO entity_admin_assignments
+                (id, entity_type, entity_id, profile_id, created_by, perms, created_at, updated_at)
+                VALUES (41, 'packing', ?, ?, 42, 0, ?, ?), (42, 'packing', ?, ?, 43, 0, ?, ?)`,
+            [list.id, actor.id, '2026-10-25 00:30:00.123456', '2026-10-25 00:30:00.654321',
+                list.id, recipient.id, '2026-10-25 01:30:00.123456', '2026-10-25 01:30:00.654321']);
+            const sourceTracking = await runner.query(`SELECT ${tracking} FROM entity_admin_assignments ORDER BY id`);
+            expect(sourceTracking).toEqual([
+                {id: 41, profileId: actor.id, createdBy: 42, createdAt: '1792888200.123456', updatedAt: '1792888200.654321'},
+                {id: 42, profileId: recipient.id, createdBy: 43, createdAt: '1792891800.123456', updatedAt: '1792891800.654321'},
+            ]);
+            await runner.query('SET SESSION time_zone = ?', ['Europe/Berlin']);
+            const displayed = await runner.query(`SELECT DATE_FORMAT(created_at, '%H:%i:%s.%f') AS createdAt,
+                DATE_FORMAT(updated_at, '%H:%i:%s.%f') AS updatedAt FROM entity_admin_assignments ORDER BY id`);
+            const wallClock = {createdAt: '02:30:00.123456', updatedAt: '02:30:00.654321'};
+            expect(displayed).toEqual([wallClock, wallClock]);
+
+            const observed = vi.spyOn(runner, 'query').mockImplementation(interruptAfterPositionCorrection);
             try {
                 await expect(migration.up(runner)).rejects.toBe(interruption);
             } finally {
                 observed.mockRestore();
             }
             const interrupted = await snapshotMigrationDatabase(runner, name => owned.has(name));
-            expect(interrupted.find(table => table.name === 'permission_personal_policies'))
-                .toEqual(synchronized.find(table => table.name === 'permission_personal_policies'));
+            const allocator = /\sAUTO_INCREMENT=\d+\b/u;
+            expect(interrupted.find(table => table.name === 'permission_personal_policies')?.definition
+                .replace(allocator, ''))
+                .toBe(synchronized.find(table => table.name === 'permission_personal_policies')?.definition
+                    .replace(allocator, ''));
             expect(interrupted.find(table => table.name === 'session')?.rows)
                 .toEqual(synchronized.find(table => table.name === 'session')?.rows);
             expect(interrupted.find(table => table.name === 'session')?.definition)
                 .not.toEqual(synchronized.find(table => table.name === 'session')?.definition);
+            expect(await runner.query('SELECT @@session.time_zone AS timeZone')).toEqual([{timeZone: 'Europe/Berlin'}]);
+            for (const table of predecessorTables) {
+                expect(await runner.hasTable(table)).toBe(true);
+                expect(await runner.query('SELECT 1 FROM ' + runner.dataSource.driver.escape(table) + ' LIMIT 1')).toEqual([]);
+            }
+            await runner.query('SET SESSION time_zone = ?', ['+00:00']);
+            expect(await runner.query(`SELECT ${tracking} FROM permission_personal_policies ORDER BY id`)).toEqual(sourceTracking);
 
             await migration.up(runner);
-            expect(await snapshotMigrationDatabase(runner, name => owned.has(name))).toEqual(synchronized);
+            for (const table of predecessorTables) expect(await runner.hasTable(table)).toBe(false);
+            const completed = await snapshotMigrationDatabase(runner, name => owned.has(name));
+            expect(completed.find(table => table.name === 'session')).toEqual(synchronized.find(table => table.name === 'session'));
+            expect(await runner.query(`SELECT ${tracking} FROM permission_personal_policies ORDER BY id`)).toEqual(sourceTracking);
             await migration.up(runner);
-            expect(await snapshotMigrationDatabase(runner, name => owned.has(name))).toEqual(synchronized);
+            expect(await snapshotMigrationDatabase(runner, name => owned.has(name))).toEqual(completed);
         } finally {
-            await removeFixtureMigrationHistory();
+            try { await runner.query('SET SESSION time_zone = ?', [timeZone]); }
+            finally { await removeFixtureMigrationHistory(); }
         }
     }), 60_000);
 

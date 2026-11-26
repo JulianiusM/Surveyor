@@ -1403,6 +1403,8 @@ test('frontend owner keyboard dialog and mobile guest assignment retain readable
     if (process.env.E2E_FRONTEND_STATE_SCREENSHOTS === 'true') {
         await page.screenshot({path: testInfo.outputPath('packing-owner-dialog-desktop.png'), fullPage: true});
     }
+    // The hidden Access panel's initial Permission Links read also holds the dialog's departure guard.
+    await expect(dialog.locator('[data-permission-links]')).toBeAttached();
     await page.keyboard.press('Escape');
     await expect(dialog).not.toBeVisible();
     await expect(edit).toBeFocused();

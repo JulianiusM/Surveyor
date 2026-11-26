@@ -34,7 +34,7 @@ Use **Search profiles**, **Select a profile**, and **Add person** to include som
 2. Choose an audience, person, or group from the **Access** list. Edit the available **Local setting** values.
 3. Select **Review changes**, check the effects, then select **Save**. If the settings changed since you opened the form, resolve the conflict and review your changes again.
 
-If the resource appears in your Overview with **Open Access settings**, you can use that action to manage the available permissions even when you cannot open its contents.
+You need permission to open the resource before you can manage its Access settings.
 
 ## Change an audience setting
 
@@ -49,6 +49,8 @@ Choose one audience in **Access**, then select a value for the permission under 
 The **Local setting** belongs to the policy you selected. **Your effective permission** tells you the result for your active profile after all applicable settings are considered. It may differ from the setting you are editing.
 
 Switching policies keeps unsaved changes. **Review changes** shows the effects of the current draft before you save. Changing an audience setting leaves saved registrations, assignments, and invoices in place.
+
+Use **Permission task** to prepare a set of action permissions for a specific task, or **Bulk change** to stage one setting for the editable permissions in the section you choose. Check the preview before applying it to the draft, then review and save the draft as usual.
 
 ## Give a person or a group specific permissions
 

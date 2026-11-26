@@ -636,9 +636,9 @@ describe('versioned Drivers production operations', () => {
         await restorePermissionEntity({type: 'drivers', id}, ownerAdmission);
         expect((await readPermissionListActionView('drivers', id, ownerAdmission)).archived).toBe(false);
         expect((await driverService.getDriversItems(id))).toHaveLength(1);
-        await expect(deletePreparedList('drivers', id, otherAdmission, drivers.deleteEntity)).rejects.toMatchObject({status: 403});
+        await expect(deletePreparedList(id, otherAdmission, drivers.deleteEntity)).rejects.toMatchObject({status: 403});
         expect(await driverService.getDriversListById(id)).toMatchObject({eventId});
-        await deletePreparedList('drivers', id, ownerAdmission, drivers.deleteEntity);
+        await deletePreparedList(id, ownerAdmission, drivers.deleteEntity);
         expect(await driverService.getDriversListById(id)).toBeNull();
     }));
 

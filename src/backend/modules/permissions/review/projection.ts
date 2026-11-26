@@ -461,8 +461,8 @@ async function projectPermissionChange(manager: EntityManager, context: Permissi
             const visiblePairs = fullContext ? pairs : namedPolicyPairs;
             if (visiblePairs?.length) {
 
-                // A known local entry or admitted account candidate can be reviewed without ordinary Read.
-                // Only the explicitly edited pairs are delivered here, without winning Group or owner details.
+                // A known local entry or admitted account candidate can have a limited review despite absent
+                // full context. It carries only explicitly edited pairs, with no winning Group or owner details.
                 const displayed = fullContext ? identifying(header) : {title: header.title, ownerName: null, mayOpen: false};
                 const admitted = {context: displayed, subjectName: name, pairs: visiblePairs};
                 result.accessChanges.push(admitted);

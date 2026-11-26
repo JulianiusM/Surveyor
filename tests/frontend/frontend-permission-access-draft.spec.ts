@@ -14,6 +14,7 @@ import type {PermissionAccessEditorLabels, PermissionAccessMaintenanceOperations
     PermissionConsequencePresentation, PermissionItemRemedyOperations} from '../../src/types/browser/FrontendPermissionTypes';
 import type {TestSessionProof} from '../../src/types/tests/TestIdentityTypes';
 import type {TestValueConsumer} from '../../src/types/tests/TestTypes';
+import type {VueWrapper} from '@vue/test-utils';
 import {defineComponent, h, ref} from 'vue';
 import {mount} from '@vue/test-utils';
 import {createMemoryHistory, createRouter} from 'vue-router';
@@ -41,6 +42,14 @@ const accessLabels: PermissionAccessEditorLabels = {policies: 'Policies', local:
     review: 'Review', save: 'Save', removed: 'Removed', discard: 'Discard', refresh: 'Refresh',
     values: {inherit: 'Inherit', allow: 'Allow', deny: 'Deny'}, audiences: {everyone: 'Everyone', profile: 'Profiles', guest: 'Guests', fullAccount: 'Accounts', participant: 'Participants'},
     responsibilities: {use: 'Use', share: 'Share', appoint: 'Appoint', pass: 'Pass'}, effective: {allow: 'Allowed', unavailable: 'Unavailable'}, memberCount: String};
+
+/** Find the mounted local Read resource control in the Use disclosure. */
+function readUseControl(wrapper: VueWrapper) {
+    const use = wrapper.findAll('details').find(disclosure => disclosure.find('summary').text() === 'Use');
+    const read = use?.findAll('label').find(label => label.text().startsWith('Read resource — '));
+    if (!read) throw new Error('Expected a local Read resource control in the Use disclosure');
+    return read.get<HTMLSelectElement>('select');
+}
 
 /** Supply a complete literal server outcome for tests concentrating on the existing saved-state recovery. */
 async function emptyAssessment(): Promise<NormalizedPermissionChangeReviewContract> {
@@ -289,7 +298,7 @@ describe('prepared normalized Access drafts', () => {
             const share = harness.wrapper.findAll('details').find(region => region.find('summary').text() === 'Share')!;
             expect(share.text()).toContain('Local: Deny');
             expect(share.find('select').exists()).toBe(false);
-            await harness.wrapper.findAll('select.form-select')[1]!.setValue('deny');
+            await readUseControl(harness.wrapper).setValue('deny');
             await harness.wrapper.get('[data-permission-review-request]').trigger('click');
             await flushFrontendPromises();
             const report = harness.wrapper.get('[data-permission-consequence-review]');
@@ -343,7 +352,7 @@ describe('prepared normalized Access drafts', () => {
             },
         });
         try {
-            await harness.wrapper.findAll('select.form-select')[1]!.setValue('deny');
+            await readUseControl(harness.wrapper).setValue('deny');
             await harness.wrapper.get('[data-permission-review-request]').trigger('click');
             await flushFrontendPromises();
 
@@ -382,7 +391,7 @@ describe('prepared normalized Access drafts', () => {
             expect(harness.wrapper.find('[data-permission-remedy]').exists()).toBe(false);
             await harness.wrapper.get('[data-permission-review-cancel]').trigger('click');
             expect(harness.editor.value!.dirty).toBe(true);
-            expect(harness.wrapper.findAll('select.form-select')[1]!.element).toHaveProperty('value', 'deny');
+            expect(readUseControl(harness.wrapper).element).toHaveProperty('value', 'deny');
             expect(present).toBe(false);
             expect(sourceWrites).toBe(1);
             expect(policyWrites).toBe(0);
@@ -529,7 +538,7 @@ describe('prepared normalized Access drafts', () => {
             await flushFrontendPromises();
             expect(harness.wrapper.text()).toContain('Protected roster name');
             await policies.setValue(permissionAccessTargetKey({kind: 'audience', audience: 'profile'}));
-            await harness.wrapper.findAll('select.form-select')[1]!.setValue('deny');
+            await readUseControl(harness.wrapper).setValue('deny');
             await harness.wrapper.get('[data-permission-review-request]').trigger('click');
             await flushFrontendPromises();
             await harness.wrapper.get('[data-permission-review-confirm]').trigger('click');
@@ -612,7 +621,19 @@ describe('prepared normalized Access drafts', () => {
             await flushFrontendPromises();
             await wrapper.find('[data-permission-candidate]').setValue(person.profileId);
             await wrapper.findAll('button').find(button => button.text() === 'Add member')!.trigger('click');
-            await wrapper.find('[data-permission-group] select').setValue('deny');
+
+            // The incomplete fixed task cannot stage a partial recipe. Bulk Use changes only the draft's editable cell.
+            const actions = wrapper.get('[data-permission-group] fieldset');
+            const actionSelect = (label: string) => actions.findAll('label').find(field => field.text().startsWith(label))!.get('select');
+            const stage = () => actions.findAll('button').find(button => button.text() === 'Apply to draft')!;
+            await actionSelect('Permission task').setValue('basic-reading');
+            expect(actions.text()).toContain('Excluded permissions');
+            expect(stage().attributes('disabled')).toBeDefined();
+            await actionSelect('Bulk change').setValue('use');
+            await actionSelect('Local').setValue('deny');
+            await stage().trigger('click');
+            expect(reviews).toEqual([]);
+            expect(writes).toEqual([]);
             await wrapper.get('[data-permission-review-request]').trigger('click');
             await flushFrontendPromises();
             expect(writes).toEqual([]);
@@ -730,7 +751,7 @@ describe('prepared normalized Access drafts', () => {
         }});
         try {
             await flushFrontendPromises();
-            await wrapper.findAll('select')[1]!.setValue('deny');
+            await readUseControl(wrapper).setValue('deny');
 
             // A retired locale review cannot confirm or replace the preserved sparse draft.
             await wrapper.get('[data-permission-review-request]').trigger('click');
@@ -776,7 +797,7 @@ describe('prepared normalized Access drafts', () => {
             expect(reads).toBe(1);
             expect(writes[0]!.policies[0]!.editToken).toBe('original');
             expect(editor.value!.awaitingAuthority).toBe(true);
-            expect(wrapper.findAll('select')[1]!.element).toHaveProperty('value', 'deny');
+            expect(readUseControl(wrapper).element).toHaveProperty('value', 'deny');
             editor.value!.receive(precommit);
             expect(editor.value!.awaitingAuthority).toBe(true);
 
@@ -801,7 +822,7 @@ describe('prepared normalized Access drafts', () => {
             const personalValue = wrapper.findAll('option').find(option => option.text() === 'Pat')!.attributes('value')!;
             const audienceValue = wrapper.findAll('option').find(option => option.text() === 'Profiles')!.attributes('value')!;
             await wrapper.findAll('select')[0]!.setValue(personalValue);
-            await wrapper.findAll('select')[1]!.setValue('deny');
+            await readUseControl(wrapper).setValue('deny');
             await wrapper.findAll('select')[0]!.setValue(audienceValue);
             await wrapper.get('[data-permission-review-request]').trigger('click');
             completeReview(await emptyAssessment());
@@ -827,7 +848,7 @@ describe('prepared normalized Access drafts', () => {
             expect(writes).toHaveLength(2);
 
             // A language change retains machine input; an old-language observer cannot replace its reviewed comparison.
-            await wrapper.findAll('select')[1]!.setValue('inherit');
+            await readUseControl(wrapper).setValue('inherit');
             const oldLocale = context.capture();
             context.locale.value = 'de';
             await flushFrontendPromises();

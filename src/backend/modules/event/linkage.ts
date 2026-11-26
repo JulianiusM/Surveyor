@@ -46,7 +46,7 @@ import {requireLockedArchiveRoot} from '../entityArchival';
 import {comparisonToken, requireFieldComparison} from '../api/transport';
 import {
     capturePermissionAdministrationSession, loadPermissionAuthority, permissionAuthorityAllows,
-    qualifiesPermissionInspection, requirePermissionCellAuthority, withPermissionAuthority,
+    qualifiesPermissionInspection, requirePermissionAccessRead, requirePermissionCellAuthority, withPermissionAuthority,
 } from '../permissions/management/administration';
 import {assertPermissionPairs, isMandatoryPermissionPair} from '../permissions/evaluation/resolution';
 import {readStoredPermissionPairs} from '../permissions/catalogue/catalogue';
@@ -299,10 +299,11 @@ async function readAssociationAcceptedPairs(manager: EntityManager, resource: Pe
  * canonical policies or Group membership. Genuine joint Save supplies its full Access context directly.
  */
 function withPermissionAssociation<Result>(resource: PermissionResourceReference, session: SessionLike,
-    action: PermissionAssociationAction<Result>, options?: PermissionWriteOptions): Promise<Result> {
+    action: PermissionAssociationAction<Result>, options?: PermissionWriteOptions, policyAccess = false): Promise<Result> {
     return withPermissionAuthority(resource, session, [], async (manager, context) => {
 
-        // Both tuple sides are required evidence for this source operation, independently from unrelated Access policies.
+        // Optional policy editing needs ordinary Read. Connection-only admission retains its own two Uses.
+        if (policyAccess) requirePermissionAccessRead(context.authority);
         const acceptedPairs = await readAssociationAcceptedPairs(manager, context.resource, true);
         return action(manager, {...context, access: {acceptedPairs}});
     }, options);
@@ -361,7 +362,7 @@ export async function readPermissionInheritance(resource: PermissionResourceRefe
         const optionalPairs = readStoredPermissionPairs(context.resource.resourceType, context.access.acceptedPairs)
             .filter(pair => !isMandatoryPermissionPair(pair));
         return {optionalPairs, editToken: permissionAssociationToken(context, context.write.root?.eventId, context.access.acceptedPairs)};
-    }, sessionEntry ? {session: sessionEntry} : undefined);
+    }, sessionEntry ? {session: sessionEntry} : undefined, true);
 }
 
 /** Qualify an actual relationship/selection request without writing, for both coherent assessment and its eventual persistence. */
@@ -492,7 +493,7 @@ export function withPreparedPermissionAssociation<Result>(resource: PermissionRe
     return withPermissionAssociation(resource, actor, async (manager, context) => {
         const effect = await preparePermissionAssociation(manager, context, captured);
         return action(manager, context, effect, captured);
-    }, {additionalEventIds: eventIds, ...(sessionEntry ? {session: sessionEntry} : {})});
+    }, {additionalEventIds: eventIds, ...(sessionEntry ? {session: sessionEntry} : {})}, captured.optionalPairs !== undefined);
 }
 
 /** Apply the known relationship effect using the low-level source operation. Workflow callers use reviewed Save. */
@@ -514,7 +515,7 @@ export function withPreparedPermissionInheritance<Result>(resource: PermissionRe
         const captured = {eventId, expectedEventId: eventId, optionalPairs, editToken};
         const effect = await preparePermissionAssociationOperation(manager, context, captured, false);
         return action(manager, context, effect, captured);
-    }, sessionEntry ? {session: sessionEntry} : undefined);
+    }, sessionEntry ? {session: sessionEntry} : undefined, true);
 }
 
 /** Apply already-qualified optional choices through the low-level source operation, exposing only the change flag. */

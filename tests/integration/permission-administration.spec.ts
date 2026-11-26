@@ -253,10 +253,10 @@ describe('guarded normalized permission administration', () => {
         baseline = await readPermissionPolicyEdit(resource, target, actor(owner));
         expect(baseline.cells).toEqual([]);
 
-        // An empty entry still requires its independent positive Use basis for removal; only the owner completes this removal.
+        // A manager who loses ordinary Read cannot open the same policy or remove it using the prior token.
         await grant(resource, manager, [sharing, {...reading, value: 'inherit'}]);
-        const denied = await readPermissionPolicyEdit(resource, target, actor(manager));
-        await expect(save(resource, manager, [{target, entry: 'remove', changes: [], editToken: denied.editToken}])).rejects.toMatchObject({status: 403});
+        await expect(readPermissionPolicyEdit(resource, target, actor(manager))).rejects.toMatchObject({status: 403});
+        await expect(save(resource, manager, [{target, entry: 'remove', changes: [], editToken: baseline.editToken}])).rejects.toMatchObject({status: 403});
         await save(resource, owner, [{target, entry: 'remove', changes: [], editToken: baseline.editToken}]);
         expect(await AppDataSource.getRepository(PermissionPersonalPolicy).findOneBy({...resource, profile: {id: subject.id}})).toBeNull();
         expect(await AppDataSource.getRepository(Profile).findOneBy({id: subject.id})).not.toBeNull();
@@ -339,7 +339,7 @@ describe('guarded normalized permission administration', () => {
         const shares = uses.map(cell => ({...cell, responsibility: 'share' as const}));
         await grant(first, manager, [...uses, ...shares]);
         await grant(second, manager, uses);
-        await grant(resource, manager, uses.map(cell => ({...cell, value: 'deny'})));
+        await grant(resource, manager, [reading, ...uses.map(cell => ({...cell, value: 'deny' as const}))]);
         await AppDataSource.getRepository(PermissionAcceptance).save(shares.map(pair => ({...resource, capability: pair.capability, responsibility: pair.responsibility})));
         const target = {kind: 'personal' as const, profileId: manager.id};
         let policy = await readPermissionPolicyEdit(resource, target, actor(manager));
@@ -350,7 +350,8 @@ describe('guarded normalized permission administration', () => {
         await expect(savePermissionAdministration({resource, session: actor(manager), groups: [], association: change,
             policies: [{target, changes: uses, editToken: policy.editToken}]})).rejects.toMatchObject({status: 403});
         expect((await AppDataSource.getRepository(PackingList).findOneByOrFail({id: child.id})).eventId).toBe(first.resourceId);
-        expect((await readPermissionPolicyEdit(resource, target, actor(owner))).cells).toEqual(uses.map(cell => ({...cell, value: 'deny'})));
+        expect((await readPermissionPolicyEdit(resource, target, actor(owner))).cells)
+            .toEqual(expect.arrayContaining([reading, ...uses.map(cell => ({...cell, value: 'deny'}))]));
 
         // A separately committed grant supplies real independent consent. A later ordinary Save still must not
         // commit its association when another submitted component has a stale responsibility baseline.

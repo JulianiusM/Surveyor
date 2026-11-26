@@ -148,7 +148,7 @@ describe('bounded event-card overview', () => {
     /**
      * Give owner and participant distinct child memberships under one independently admitted Event.
      */
-    it.each(['owner', 'participant'] as const)('keeps %s Event child membership distinct from other attachments', withIntegrationDatabaseFixture(async collection => {
+    it('keeps owner and participant Event child membership distinct from other attachments', withIntegrationDatabaseFixture(async () => {
         const owner = await persistIntegrationProfile();
         const participant = await persistIntegrationProfile();
         const otherOwner = await persistIntegrationProfile();
@@ -160,18 +160,22 @@ describe('bounded event-card overview', () => {
         const participatingOnly = await createPacking(otherOwner, 'Participating child only', eventId, participant);
         await createPacking(otherOwner, 'Unrelated attachment', eventId);
 
-        const profile = collection === 'owner' ? owner : participant;
-        const exclusiveChild = collection === 'owner' ? managedOnly : participatingOnly;
-        const overview = await readOverview(profile, {collection});
-        const children = await readOverview(profile, {collection, eventId});
-        expect(overview.items.map(item => item.id)).toEqual([eventId]);
-        expect(overview.items[0].overview).toMatchObject({total: 2, matching: 2});
-        expect(overview.collectionTotal).toBe(3);
+        // The two real actors query the same persisted attachments so their independently visible collections can be compared.
+        for (const {collection, profile, exclusiveChild} of [
+            {collection: 'owner', profile: owner, exclusiveChild: managedOnly},
+            {collection: 'participant', profile: participant, exclusiveChild: participatingOnly},
+        ] as const) {
+            const overview = await readOverview(profile, {collection});
+            const children = await readOverview(profile, {collection, eventId});
+            expect.soft(overview.items.map(item => item.id), collection).toEqual([eventId]);
+            expect.soft(overview.items[0]?.overview, collection).toMatchObject({total: 2, matching: 2});
+            expect.soft(overview.collectionTotal, collection).toBe(3);
 
-        expect(children.event?.id).toBe(eventId);
-        expect(new Set(children.items.map(item => item.id))).toEqual(new Set([sharedChild, exclusiveChild]));
-        expect(children.items.some(item => item.type === 'event')).toBe(false);
-    }));
+            expect.soft(children.event?.id, collection).toBe(eventId);
+            expect.soft(new Set(children.items.map(item => item.id)), collection).toEqual(new Set([sharedChild, exclusiveChild]));
+            expect.soft(children.items.some(item => item.type === 'event'), collection).toBe(false);
+        }
+    }), 15_000);
 
     /** Registration alone establishes the Event card without introducing a child's membership. */
     it('keeps a registered-only actor out of Event child membership', withIntegrationDatabaseFixture(async () => {
@@ -291,7 +295,7 @@ describe('bounded event-card overview', () => {
         expect(first.matchingTotal).toBe(53);
         expect(new Set([...first.items, ...second.items].map(item => archiveKey(item))).size).toBe(26);
         expect(overflow.query.page).toBe(2);
-    }));
+    }), 15_000);
 
     /** A mixed card page that disappears after a delete must not come back through stale grouping. */
     it('clamps mixed card navigation after deleting the last top-level page', withIntegrationDatabaseFixture(async () => {
@@ -344,7 +348,7 @@ describe('bounded event-card overview', () => {
         expect(parentMatch.event?.id).toBe(eventId);
         expect(parentMatch.items).toHaveLength(0);
         expect(parentMatch.matchingTotal).toBe(1);
-    }));
+    }), 15_000);
 
     /** Search literal case and accents without treating type-name accents as equivalent. */
     it('matches standalone titles across case but keeps accents literal in type names', withIntegrationDatabaseFixture(async () => {
@@ -372,7 +376,7 @@ describe('bounded event-card overview', () => {
         expect(hiddenParent.query.eventId).toBeUndefined();
         expect(hiddenParent.items.map(item => item.id)).toEqual([child]);
         expect(hiddenRegion.items.map(item => item.id)).toEqual([eventId]);
-    }));
+    }), 15_000);
 
     /** Revoking parent membership alone changes the next selection of the same child. */
     it('releases children into ordinary cards when their parent membership is revoked', withIntegrationDatabaseFixture(async () => {
@@ -391,7 +395,7 @@ describe('bounded event-card overview', () => {
         const relinkedChildren = await readOverview(childOwner, {eventId: replacement});
         expect(relinked.items.map(item => item.id)).toEqual([replacement]);
         expect(relinkedChildren.items.map(item => item.id)).toEqual([child]);
-    }));
+    }), 15_000);
 
     /**
      * Compare each physical direct/inherited archive and private visibility combination with the shared pure

@@ -18,17 +18,17 @@
  * Owns explicit reset and minimal local-login fixtures for the disposable E2E MariaDB target.
  * The selected E2E dotenv/environment config supplies the connection and seeded credentials; the name check
  * rejects obvious non-E2E targets but does not establish operator authorization by itself. Initialization
- * clears the target, synchronizes current entities, optionally applies historical migrations and seeds one
+ * clears the target, applies the current migration sequence and seeds one
  * active User/Profile pair. This command changes database state and is not an application startup hook.
  */
 
 import 'reflect-metadata';
 import bcrypt from 'bcryptjs';
 import * as dotenv from 'dotenv';
-import {DataSource} from 'typeorm';
 import {Profile} from '../src/backend/modules/database/entities/user/Profile';
 import {User} from '../src/backend/modules/database/entities/user/User';
 import {migrations} from '../src/backend/modules/database/__index__';
+import {SurveyorMigrationDataSource} from '../src/backend/modules/database/utils/migrations/migrationDataSource';
 import {generateUniqueId} from '../src/backend/modules/lib/identity/generation';
 
 dotenv.config({path: process.env.E2E_DOTENV_FILE ?? '.env.e2e'});
@@ -43,7 +43,7 @@ if (!/e2e/i.test(DB_NAME)) {
 }
 
 // ---- Build a TypeORM DataSource for MariaDB ----
-export const E2EDataSource = new DataSource({
+export const E2EDataSource = new SurveyorMigrationDataSource({
     type: 'mariadb',
     host: process.env.E2E_DB_HOST,
     port: parseInt(process.env.E2E_DB_PORT ?? '3306', 10),
@@ -59,15 +59,14 @@ export const E2EDataSource = new DataSource({
     migrationsTransactionMode: 'each',
     subscribers: ['src/backend/modules/database/subscribers/**/*.ts'],
 
-    // Disable implicit synchronization; the guarded reset below explicitly
-    // prepares the disposable entity schema before optional historical migrations.
+    // The guarded reset below leaves schema creation to the ordinary native sequence.
     synchronize: false,
     logging: false,
 });
 
 /**
  * Reset the already selected E2E datasource and create the account/Profile used by browser login fixtures.
- * Await each destructive schema stage before seeding; historical migrations run only for the exact true flag.
+ * Await the guarded reset and native migrations before seeding.
  * Hash the configured fixture password with bcrypt, persist the matching Profile, then close on success.
  * Failures reach the process-level handler; this function adds no rollback or automatic reset retry.
  */
@@ -84,17 +83,9 @@ async function main() {
 
     console.log("Purged...")
 
-    // Recreate the disposable E2E schema from entities.
-    // Run migrations only when explicitly requested; the smoke E2E suite needs a stable
-    // production-shaped schema but should not fail on non-idempotent historical migrations.
-    await E2EDataSource.synchronize(true)
-    console.log("Synced...")
-    if (process.env.E2E_RUN_MIGRATIONS === 'true') {
-        await E2EDataSource.runMigrations();
-        console.log("Migrated...")
-    } else {
-        console.log("Skipped migrations for synchronized E2E schema...")
-    }
+    // Create the application tables and triggers through the same sequence as an empty installation.
+    await E2EDataSource.runMigrations();
+    console.log('Migrated...');
 
     // Seed the configured active account after schema preparation; these are fixture credentials, not defaults.
     const userRepo = E2EDataSource.getRepository(User);

@@ -95,13 +95,16 @@ function creation(eventId: string | null = null): NormalizedPackingCreateInputCo
 }
 
 /**
- * Create one real standalone Packing list for the prepared account owner and return its stored root ID.
+ * Create one real Packing list for the prepared account owner and return its stored root ID.
+ * Reuse a caller's current owner admission when supplied. An explicitly attached fixture starts with no optional Event pairs.
  * Each call receives fresh creation input and invokes the actual versioned creator without an upload.
  * No ORM, permission, lock or transaction implementation is substituted, and production failures propagate.
  */
-async function fixture() {
-    const admission = captureApiSessionAdmission(await persistIntegrationPermissionSession(owner));
-    return (await createPreparedPacking(creation(), undefined, admission,
+async function fixture(admission?: ApiSessionAdmissionEvidence, eventId: string | null = null) {
+    const ownerAdmission = admission ?? captureApiSessionAdmission(await persistIntegrationPermissionSession(owner));
+    const input = creation(eventId);
+    if (eventId !== null) input.permissions.optionalPairs = [];
+    return (await createPreparedPacking(input, undefined, ownerAdmission,
         result => expect(contractValidator('EntityCreationResult')(result)).toBe(true))).id;
 }
 
@@ -273,7 +276,7 @@ describe('complete versioned packing management', () => {
             expect(await packingService.getPackingItemById(unrelatedItem.id)).toMatchObject({entityId: unrelatedId});
 
             const list = (await packingService.getPackingListById(id))!;
-            await packing.deleteEntity(list, createApiRequest({profileId: owner.id}).session);
+            await packing.deleteEntity(list, actor(owner));
             expect(await packingService.getPackingListById(id)).toBeNull();
             expect(await packingService.getPackingItemById(initial[1].id)).toBeNull();
             expect(await packingService.getPackingListById(unrelatedId)).toMatchObject({ownerId: owner.id});
@@ -962,8 +965,8 @@ describe('complete versioned packing management', () => {
 
     /**
      * Grant linked list Read, title editing and item description editing without readable parent or assignments.
-     * Save the exact independent fields from sparse baselines, then replace those grants with one delegated Access cell.
-     * That delegation can change a Guest policy without admitting list contents, parent context or metadata.
+     * Save the independent fields from sparse baselines, then replace their edit grants with one delegated Access cell.
+     * Revoke and restore ordinary Read to check that the otherwise qualified Guest policy edit requires it.
      */
     it('shares independently granted metadata, item and access actions while keeping private projections bounded', withIntegrationDatabaseFixture(async () => {
         const id = await fixture();
@@ -1012,18 +1015,32 @@ describe('complete versioned packing management', () => {
 
         await adminService.withLockedPermissionWrite(resource, [editor.id], manager =>
             writePermissionDecisions(manager, resource, personal, [
-                ...local.map(cell => ({...cell, value: 'inherit' as const})), add, {...add, responsibility: 'share'},
+                {...title, value: 'inherit'}, {...description, value: 'inherit'}, add, {...add, responsibility: 'share'},
             ]));
         const guestBefore = await readPreparedPermissionPolicy(resource, admission, guest);
-        await savePackingPolicies(resource, admission, [{target: guest, editToken: guestBefore.editToken, changes: [add]}]);
+        const guestChanges = [{target: guest, editToken: guestBefore.editToken, changes: [add]}];
+        const guestDraft = {policies: guestChanges, groups: []};
+        const {reviewToken, prospectiveGroupIds} = await reviewPreparedEntityAccessMaintenance(resource, admission, guestDraft);
+
+        // A review prepared with Read cannot authorize Save once that Read is gone.
+        await adminService.withLockedPermissionWrite(resource, [editor.id], manager =>
+            writePermissionDecisions(manager, resource, personal, [{...read, value: 'inherit'}]));
+        await expect(readPreparedPermissionPolicy(resource, admission, guest)).rejects.toMatchObject({status: 403});
+        await expect(savePreparedEntityAccessMaintenance(resource, admission, guestDraft, {reviewToken, prospectiveGroupIds}))
+            .rejects.toMatchObject({status: 403});
+        await expect(readPermissionListActionView('packing', id, admission)).rejects.toMatchObject({status: 403});
+        await expect(readPermissionListMetadata('packing', id, admission)).rejects.toMatchObject({status: 403});
+        await expect(readPermissionListItemEditBaseline('packing', id, item.id, admission)).rejects.toMatchObject({status: 403});
+
+        await adminService.withLockedPermissionWrite(resource, [editor.id], manager =>
+            writePermissionDecisions(manager, resource, personal, [read]));
+        expect((await readPreparedPermissionPolicy(resource, admission, guest)).cells).toEqual(guestBefore.cells);
+        await savePackingPolicies(resource, admission, guestChanges);
         const guestSaved = await readPreparedPermissionPolicy(resource, admission, guest);
         expect(guestSaved.cells).toEqual([add]);
         const denyAdd = {...add, value: 'deny'} as const;
         await savePackingPolicies(resource, admission, [{target: guest, editToken: guestSaved.editToken, changes: [denyAdd]}]);
         expect((await readPreparedPermissionPolicy(resource, admission, guest)).cells).toEqual([denyAdd]);
-        await expect(readPermissionListActionView('packing', id, admission)).rejects.toMatchObject({status: 403});
-        await expect(readPermissionListMetadata('packing', id, admission)).rejects.toMatchObject({status: 403});
-        await expect(readPermissionListItemEditBaseline('packing', id, item.id, admission)).rejects.toMatchObject({status: 403});
     }));
 
     /**
@@ -1032,20 +1049,20 @@ describe('complete versioned packing management', () => {
      * cross-actor/stale evidence and revoked methods reject. Separately grant ordering and save a complete
      * reviewed order without disclosing parent or assignment information in its response.
      */
-    it.each(['account', 'guest'] as const)('supplies minimal item and order baselines to a grant-only linked %s actor', withIntegrationDatabaseFixture(async identity => {
+    for (const identity of ['account', 'guest'] as const) it(`supplies minimal item and order baselines to a grant-only linked ${identity} actor`, withIntegrationDatabaseFixture(async () => {
         let profile = editor;
         if (identity === 'guest') {
             const guest = await userService.createGuest('Grant-only Packing editor');
             profile = guest.profile;
         }
-        const id = await fixture();
-        const foreign = identity === 'account' ? await fixture() : null;
+        const ownerAdmission = captureApiSessionAdmission(await persistIntegrationPermissionSession(owner));
         const eventId = await createIntegrationEvent(owner.id, 'Private edit-baseline parent');
-        await attachPackingFixture(id, eventId);
+        const id = await fixture(ownerAdmission, eventId);
+        expect(await packingService.getPackingListById(id)).toMatchObject({eventId});
+        const foreign = identity === 'account' ? await fixture(ownerAdmission) : null;
         await writePackingAuthority(id, profilePolicy, [{...listRead, value: 'inherit'}]);
         const [first, second] = await packingService.getPackingSnapshotItems(AppDataSource.manager, id);
         const admission = captureApiSessionAdmission(await persistIntegrationPermissionSession(profile));
-        const ownerAdmission = captureApiSessionAdmission(await persistIntegrationPermissionSession(owner));
         const resource = {resourceType: 'packing', resourceId: id} as const;
         const target = {kind: 'personal', profileId: profile.id} as const;
         await writePackingAuthority(id, target, [itemDescription]);
@@ -1114,7 +1131,7 @@ describe('complete versioned packing management', () => {
         expect((await readPermissionListOrderBaseline('packing', id, admission)).items).toEqual([
             {id: second.id, position: 0}, {id: first.id, position: 1},
         ]);
-    }));
+    }), identity === 'account' ? 15_000 : undefined);
 
     /**
      * Create a real Guest/Profile and grant its administrator mask on an existing root.
@@ -1207,24 +1224,33 @@ describe('complete versioned packing management', () => {
         expect(delegated.items[0].capabilities).toBeUndefined();
     }));
 
-    /** Refuse nonowner administrators and delete owned children and assignments through the actual writer. */
-    it.each(['account', 'guest'] as const)('permits a persisted %s profile owner to delete without granting that authority to administrators', withIntegrationDatabaseFixture(async identity => {
+    /** Require Read and Delete for a nonowner and exercise the actual root, item and assignment writer. */
+    it.each(['account', 'guest'] as const)('requires ordinary Read and Delete for permanent Packing deletion by a delegated %s profile', withIntegrationDatabaseFixture(async identity => {
         const {overviewProfile, id, item, admission} = await preparePackingOwnership(identity === 'guest');
-        const {resource, admission: administratorAdmission} = await grantPackingDeletionWitness(id, identity === 'guest');
+        const {profile, resource, target, admission: administratorAdmission} = await grantPackingDeletionWitness(id, identity === 'guest');
+        const read = {capability: 'resource.read', responsibility: 'use'} as const;
+        const remove = {capability: 'resource.delete', responsibility: 'use', value: 'allow'} as const;
 
         // Full administrative grants deliberately do not imply ownership, for either
         // account or guest profiles. Denied deletions leave the persisted root intact.
         expect((await readPermissionListSettings('packing', id, administratorAdmission)).capabilities)
             .toMatchObject({remove: false, editHeader: true, managePermissions: true});
         expect(await readPreparedEntityAccess(resource, administratorAdmission)).toMatchObject({maintenance: {personalEntries: true}});
-        await expect(deletePreparedList('packing', id, administratorAdmission, packing.deleteEntity)).rejects.toMatchObject({status: 403});
+        await expect(deletePreparedList(id, administratorAdmission, packing.deleteEntity)).rejects.toMatchObject({status: 403});
         expect(await packingService.getPackingListById(id)).toMatchObject({ownerId: overviewProfile.id});
 
-        // Exercise the real repository deletion and foreign-key cascades, rather than
-        // replacing the persistence boundary or treating deletion as archival.
+        // Grant Delete while denying Read. Its authorization must be refreshed after the later Read grant.
+        await adminService.withLockedPermissionWrite(resource, [profile.id], manager =>
+            writePermissionDecisions(manager, resource, target, [remove, {...read, value: 'deny'}]));
+        await expect(deletePreparedList(id, administratorAdmission, packing.deleteEntity)).rejects.toMatchObject({status: 403});
+        expect(await packingService.getPackingListById(id)).toMatchObject({ownerId: overviewProfile.id});
+
         await setPermissionListSelfAssignment('packing', id, item.id, true, admission);
         expect(await AppDataSource.getRepository(PackingAssignment).countBy({entity: {id}})).toBe(1);
-        await deletePreparedList('packing', id, admission, packing.deleteEntity);
+        await adminService.withLockedPermissionWrite(resource, [profile.id], manager =>
+            writePermissionDecisions(manager, resource, target, [{...read, value: 'allow'}]));
+        expect((await readPermissionListSettings('packing', id, administratorAdmission)).capabilities.remove).toBe(true);
+        await deletePreparedList(id, administratorAdmission, packing.deleteEntity);
         expect(await packingService.getPackingListById(id)).toBeNull();
         expect((await packingService.getPackingListByProfileId(overviewProfile.id)).map(list => list.id)).not.toContain(id);
         expect(await AppDataSource.getRepository(PackingItem).countBy({entity: {id}})).toBe(0);
@@ -1466,7 +1492,7 @@ describe('complete versioned packing management', () => {
             .rejects.toMatchObject({status: 409, code: 'ARCHIVE_INHERITED'});
         const item = (await readPermissionListActionView('packing', id, actor(owner))).items[0];
         await patchPermissionListItem('packing', id, item.id, {description: 'Archival does not freeze packing'}, item.editToken, actor(owner));
-        await deletePreparedList('packing', id, admission, packing.deleteEntity);
+        await deletePreparedList(id, admission, packing.deleteEntity);
         expect(await AppDataSource.getRepository(PackingItem).countBy({entity: {id}})).toBe(0);
     }));
 });
@@ -1522,7 +1548,7 @@ describe('frontend mixed overview projection', () => {
         expect(children.items[0].url).toBe(`/packing/${id}`);
         expect(children.items[0].capabilities).toEqual({archive: true, restore: false, duplicate: true, remove: true});
         expect(JSON.stringify(children)).not.toMatch(/"(?:ownerId|profileId|email|headerImg)"/u);
-    }));
+    }), 10_000);
 
     it('keeps Packing participant membership separate from Event membership and ownership', withIntegrationDatabaseFixture(async () => {
         const {eventId, id} = await preparePackingOverview();

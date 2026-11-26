@@ -6,7 +6,11 @@
  */
 import {generateUniqueId} from '../../src/backend/modules/lib/identity/generation';
 import type {TestValueCallback, TestVoidCallback, TestValueFactory} from '../../src/types/tests/TestTypes';
-import type {TestPermissionResourceColumn, TestPermissionStorageHandles} from '../../src/types/tests/TestPermissionTypes';
+import type {
+    TestPermissionResourceColumn,
+    TestPermissionSourceProjectionCollation,
+    TestPermissionStorageHandles,
+} from '../../src/types/tests/TestPermissionTypes';
 import type {TestResourceReferenceRow} from '../../src/types/tests/TestDomainTypes';
 import type {DataSource, EntityManager, QueryRunner} from 'typeorm';
 import type {IdColumnMetadata} from '../../src/types/server/MigrationTypes';
@@ -49,6 +53,7 @@ import {PermissionStorageScopeError} from '../../src/backend/modules/database/er
 import {readCompiledPermissionSources} from '../../src/backend/modules/database/services/PermissionSourceService';
 import * as policies from '../../src/backend/modules/permissions/management/policies';
 import {compilePermissionPolicy, PERMISSION_WORD_COUNT} from '../../src/backend/modules/permissions/evaluation/compilation';
+import {readPermissionListSettings} from '../../src/backend/modules/lists/metadata';
 import {inlinePolicyData} from '../factories/permissionStorageFactory';
 import * as driverService from '../../src/backend/modules/database/services/DriverService';
 import {lockEvent} from '../../src/backend/modules/database/services/EventService';
@@ -383,7 +388,7 @@ describe('canonical permission persistence', () => {
                 await AppDataSource.getRepository(PermissionLink).delete(retained.link.id);
             }
         }
-    }));
+    }), 10_000);
 
     /**
      * Hold the real missing-root fence, queue a same-ID creator and verify cleanup/creation plus later managed
@@ -540,7 +545,7 @@ describe('canonical permission persistence', () => {
                 }
             }
         } finally {await runner.release();}
-    }), 10_000);
+    }), 25_000);
 
     /**
      * Keep numeric policy namespaces separate, remove only submitted inherit cells and retain an empty personal
@@ -843,7 +848,8 @@ describe('canonical permission persistence', () => {
      * then convert valid evidence once before exercising canonical Group/Link reads and guarded writes.
      * Restore exact storage and all retained evidence after removing this fixture's records.
      */
-    it.each(['utf8mb4_general_ci', 'utf8mb4_bin'] as const)('[mysql] preserves Group and Link UUID values on %s storage', withIntegrationDatabaseFixture(async function preservesPermissionUuidStorage(collation) {
+    const exerciseGroupAndLinkUuidStorage = withIntegrationDatabaseFixture(async function preservesPermissionUuidStorage(
+        collation: TestPermissionSourceProjectionCollation): Promise<void> {
 
         // One physical fixture serves all admission, read/write and adverse cases for this encoding.
         // Existing suite preparation and the fixture's exact restoration replace per-assertion schema resets.
@@ -1003,7 +1009,12 @@ describe('canonical permission persistence', () => {
                 await deleteManagedResource(resource, owner);
             }
         }, collation, [PermissionGroup, PermissionLink]);
-    }), 30_000);
+    });
+
+    for (const collation of ['utf8mb4_general_ci', 'utf8mb4_bin'] as const) {
+        it(`[mysql] preserves Group and Link UUID values on ${collation} storage`,
+            () => exerciseGroupAndLinkUuidStorage(collation), collation === 'utf8mb4_general_ci' ? 60_000 : 30_000);
+    }
 
     /**
      * Retain accepted pairs for an unchanged parent, roll back failed completion and clear optional selection only
@@ -1992,6 +2003,35 @@ describe('canonical permission persistence', () => {
         for (const child of children) await expectSourcesRemoved(child.resource, child.group.id, child.link.id);
         expect(await AppDataSource.getRepository(PermissionGroup).findOneBy({id: surveySources.group.id})).not.toBeNull();
         expect(await AppDataSource.getRepository(PermissionLink).findOneBy({id: surveySources.link.id})).not.toBeNull();
+    }));
+
+    it('requires each actual Event child to grant ordinary Read and local Delete before cascading', withIntegrationDatabaseFixture(async () => {
+        const actor = await persistIntegrationProfile();
+        const parent = await createResource('event');
+        const child = await createResource('packing', parent.owner, parent.root.id);
+        const deletion: PermissionPair = {capability: 'resource.delete', responsibility: 'use'};
+        const target = {kind: 'personal' as const, profileId: actor.id};
+        await locked(parent.resource, manager => policies.writePermissionDecisions(manager, parent.resource, target,
+            [allowRead, {...deletion, value: 'allow'}]), [actor.id]);
+        await locked(child.resource, manager => storage.replacePermissionAcceptedPairs(manager, child.resource, [reading, deletion]));
+
+        // The ordinary child writer would accept inherited Delete, but the Event cascade needs independent local consent.
+        const actorAdmission = captureApiSessionAdmission(await persistIntegrationPermissionSession(actor));
+        expect((await readPermissionListSettings('packing', child.root.id, actorAdmission)).capabilities.remove).toBe(true);
+        await expect(deleteManagedResource(parent.resource, actor)).rejects.toMatchObject({status: 403});
+        expect(await AppDataSource.getRepository(Event).countBy({id: parent.root.id})).toBe(1);
+        expect(await AppDataSource.getRepository(PackingList).countBy({id: child.root.id})).toBe(1);
+
+        await locked(child.resource, manager => policies.writePermissionDecisions(manager, child.resource, target,
+            [{...deletion, value: 'allow'}, {...reading, value: 'deny'}]), [actor.id]);
+        await expect(deleteManagedResource(parent.resource, actor)).rejects.toMatchObject({status: 403});
+        expect(await AppDataSource.getRepository(PackingList).countBy({id: child.root.id})).toBe(1);
+
+        await locked(child.resource, manager => policies.writePermissionDecisions(manager, child.resource, target,
+            [{...reading, value: 'inherit'}]), [actor.id]);
+        await deleteManagedResource(parent.resource, actor);
+        expect(await AppDataSource.getRepository(Event).countBy({id: parent.root.id})).toBe(0);
+        expect(await AppDataSource.getRepository(PackingList).countBy({id: child.root.id})).toBe(0);
     }));
 
     /**

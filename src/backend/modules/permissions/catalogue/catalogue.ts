@@ -75,6 +75,7 @@ export const PERMISSION_PAIR_IDS = Object.freeze({
     'event.overbooking.allow': Object.freeze({use: 188, share: 189, appoint: 190, pass: 191}),
     'event.messages.send': Object.freeze({use: 192, share: 193, appoint: 194, pass: 195}),
     'event.participation.endCollectively': Object.freeze({use: 196, share: 197, appoint: 198, pass: 199}),
+    'resource.delete': Object.freeze({use: 200, share: 201, appoint: 202, pass: 203}),
 }) satisfies PermissionPairLedger<string, string>;
 
 /**

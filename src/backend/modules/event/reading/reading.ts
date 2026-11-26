@@ -327,7 +327,7 @@ async function attachmentCards(manager: EntityManager, eventContext: PermissionR
                 // The organizer's linked list exposes separately qualified child Duplicate and Delete.
                 const duplicate = view === 'admin' && eventContext.recipient.accountKind === 'fullAccount'
                     && permissionOperationGranted(description, 'resource.duplicate');
-                const remove = view === 'admin' && sameUuid(archive.ownerId, eventContext.recipient.profileId);
+                const remove = view === 'admin' && permissionOperationAllowed(description, 'resource.delete');
                 const capabilities = {archive: actions.canArchive, restore: actions.canRestore, duplicate, remove};
                 cards.push(presentEntityCard(card, {archived: archive.archived,
                     ...(archive.inheritedFromEventId ? {inheritedArchived: true} : {})},
@@ -487,7 +487,7 @@ function requireEventOrganizer(context: PermissionReadContext): void {
     if (!permissionEventParticipationAuthority(context).organizer) throw new APIError('Event coordination not allowed', {}, 403);
 }
 
-/** Select existing Settings commands from the Event's actual ordinary authority and protected owner. */
+/** Select Settings commands from the Event's actual ordinary authority and lifecycle state. */
 function eventSettingsCapabilities(event: Event, context: PermissionReadContext): EventSettingsContract['capabilities'] {
     const manageArchive = permissionOperationAllowed(context, 'resource.archive.manage');
     const duplicate = permissionOperationAllowed(context, 'resource.duplicate');
@@ -496,7 +496,7 @@ function eventSettingsCapabilities(event: Event, context: PermissionReadContext)
     return {editHeader: permissionOperationAllowed(context, 'resource.header.edit'),
         managePermissions: preparedAccessSettingsHint(context).preparedAccess === true,
         duplicate, ...(duplicateRequiresAccount ? {duplicateRequiresAccount: true as const} : {}),
-        remove: sameUuid(event.ownerId, context.recipient.profileId),
+        remove: permissionOperationAllowed(context, 'resource.delete'),
         manageArchive, archive: manageArchive && !event.archivedAt, restore: manageArchive && !!event.archivedAt,
         manageAutomation: manageArchive, export: allowsParticipantExport(context)};
 }

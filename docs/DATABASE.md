@@ -134,28 +134,23 @@ Use this procedure only for a database that has never contained Surveyor data.
    npm run generate
    ```
 
-4. Create the current entity schema once:
-
-   ```bash
-   npm run typeorm:sync
-   ```
-
-5. Apply the repository migrations so migration records, triggers, and conditional adjustments are present:
+4. Create the application tables and required Activity trigger through native migrations:
 
    ```bash
    npm run typeorm:migrate
    ```
 
-6. Confirm that no migration remains pending:
+5. Confirm that no migration remains pending:
 
    ```bash
    npm run typeorm -- migration:show migrationDataSource.ts
    ```
 
-7. Start Surveyor and complete the health, authentication, upload, and email checks in the
+6. Start Surveyor and complete the health, authentication, upload, and email checks in the
    [operations runbook](OPERATIONS.md#post-start-validation).
 
-`schema:sync` is an initial-bootstrap tool, not an upgrade tool. Never run it against an existing production database.
+The initial migration uses frozen schema definitions. Keep later schema changes in new migrations so empty installations
+and upgrades follow the same sequence after the initial migration.
 
 ## Upgrade an existing database
 
@@ -182,16 +177,22 @@ For an existing production database:
 
 The complete maintenance-window and rollback sequence is in [Upgrading Surveyor](UPGRADING.md).
 
+The direct-upgrade floor is the qualified `v0.2.3-rc.12` physical checkpoint. The migration command checks the schema
+and existing native history before selecting the six post-release migrations. It retains earlier recorded identities and
+then joins the common sequence used for fresh setup. The command also admits an exact current synchronized schema when
+its invoice proofs already have ownership records. Ambiguous partial conversions require the recovery procedure and
+the existing UUID safeguards. Keep application writers stopped throughout qualification and migration.
+
 ## Command safety
 
 | Command | Appropriate use | Production rule |
 |---|---|---|
 | `npm run generate` | Rebuild the generated TypeORM index in a source checkout. | Safe and required before schema commands. |
 | `npm run typeorm -- migration:show migrationDataSource.ts` | List applied and pending migrations. The command can create its tracking table. | Run before and after every upgrade. |
-| `npm run typeorm:migrate` | Apply pending migrations. | Supported existing-database upgrade command. Back up first. |
-| `npm run typeorm:sync` | Create the current schema from entities. | Empty-database bootstrap only. Never use as an upgrade. |
+| `npm run typeorm:migrate` | Create an empty schema or apply the admitted pending migration sequence. | Back up before upgrading an existing database. |
+| `npm run typeorm:sync` | Compare the generated entity schema on a disposable fixture. | Never use on an installed database. |
 | `npm run typeorm:drop` | Drop every table known to the datasource. | Destructive; never use on production. |
-| `npm run typeorm:reset-db` | Generate, drop, synchronize, and migrate a disposable database. | Test/development only; never use on production. |
+| `npm run typeorm:reset-db` | Generate, drop, and migrate a disposable database. | Test and development only. |
 
 Do not use migration reversion as the primary production rollback strategy. A release can contain data transformations
 or application behavior that is not safely reversible one migration at a time. The supported rollback is to restore the

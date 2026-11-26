@@ -21,7 +21,7 @@ import type {
     PermissionPolicyDraft
 } from '../../../../types/server/PermissionTypes';
 
-import {getPermissionOperation, getPermissionPairs} from './catalogue';
+import {getPermissionCapability, getPermissionOperation, getPermissionPairs} from './catalogue';
 import {PERMISSION_AUDIENCES} from './values';
 import {isMandatoryPermissionPair} from '../evaluation/resolution';
 
@@ -116,6 +116,9 @@ function creationAllows(resourceType: PermissionResourceType, eventStarter: Perm
  */
 function knownCreationStarter(resourceType: PermissionResourceType, pair: PermissionPair): boolean {
     if (!selectedStarterResponsibilities.includes(pair.responsibility)) return false;
+    if (getPermissionCapability(pair.capability).initialAudienceValue === 'inherit') {
+        return getPermissionOperation(resourceType, pair.capability) !== null;
+    }
     if (resourceType === 'event') {
         return eventCreationCapabilities.has(pair.capability);
     }

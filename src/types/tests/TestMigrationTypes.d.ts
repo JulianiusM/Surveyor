@@ -8,6 +8,22 @@
 import type {DataSource} from 'typeorm';
 import type {createRequire} from 'node:module';
 
+/** Released table and trigger definitions for an ordered upgrade test whose native history starts empty. */
+export interface TestReleasedPermissionCheckpoint {
+    release: string;
+    commit: string;
+    typeorm: string;
+    engine: string;
+    tableDdl: string[];
+    triggerDdl: string;
+}
+
+/** Raw backing-index clauses printed in different orders for one otherwise equivalent checkpoint table. */
+export interface TestForeignKeyIndexListingDifference {
+    synchronized: string[];
+    migrated: string[];
+}
+
 /**
  * Freeze the historical tables included in this migration predecessor fixture.
  * This cohort is intentionally independent of future entity registrations.

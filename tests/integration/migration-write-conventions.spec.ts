@@ -491,6 +491,10 @@ describe('uniform SQL migration writes retain their physical schema contracts', 
             ['proofs/Receipt.pdf', 'proofs/Receipt.pdf', 'proofs/receipt.pdf']);
         const migration = new AddInvoiceProofFiles1793059200000();
         await migration.up(runner);
+        const columns = await runner.query(`SELECT COLUMN_NAME AS name FROM information_schema.COLUMNS
+            WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'invoice_proof_files' ORDER BY ORDINAL_POSITION`);
+        expect(columns).toEqual(['id', 'path', 'state', 'owner_token', 'attempts', 'retry_at', 'quarantine_path',
+            'manifest_id', 'quarantined_at', 'created_at', 'updated_at'].map(name => ({name})));
         expect((await runner.getTable('invoice_proof_files'))!.indices).toEqual(expect.arrayContaining([
             expect.objectContaining({name: 'idx_invoice_proof_files_scan', columnNames: ['state', 'retry_at']}),
         ]));
