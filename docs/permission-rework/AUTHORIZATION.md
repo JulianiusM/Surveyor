@@ -17,6 +17,39 @@ original conversation, not another answer with the same identifier. An agent's i
 check supplies no approval. Superseded instructions, implementation findings and execution evidence are consolidated
 in [HISTORY](history/HISTORY.md); the [plan](IMPLEMENTATION_PLAN.md) owns present status.
 
+## Operative amendment: R11 final integrated verification — 2026-11-27
+
+The maintainer approved one complete integrated batch on the reviewed R8–R10 candidate under a fresh ten-minute
+relative allowance. Run the existing isolated MariaDB application suite first, then the prepared MySQL suite
+after the MariaDB fixture has drained and the build and test prerequisites have passed. Let the admitted batch
+finish, collect both native reports, and retain earlier verdicts and focused attempt history. This decision
+authorizes disposable verification. Installed execution and release acceptance retain separate authority.
+
+## Operative amendment: interrupted fresh baseline and Event contribution inspection — 2026-11-27
+
+R8 approves resuming fresh setup through the ordinary TypeORM command when there is no migration history and
+the existing, empty application tables match the opening steps of the shipped definitions for the engine.
+Require the expected schema and dependency state before writing. Add only the missing tables and Activity trigger.
+An existing trigger is accepted only after all tables match and its definition is verified.
+
+R9 approves finishing native reversion when the fresh baseline is the sole native record and no application
+objects remain. TypeORM removes its own record. The approved retry does not extend to partially removed or
+adopted schemas. Verify R8 and R9 with interrupted native invocations on disposable MariaDB and MySQL.
+
+R10 approves making the Session cookie optional for Event contribution inspection. Use the existing held
+ordinary Read, Coordination, selected-registration visibility and independent contribution field checks for
+every viewer. Recheck a stored Session when present. The existing Configure Event qualifier governs Finance
+details. Verify the mounted API and live organizer browser action with scoped fixtures. These decisions cover
+source changes and focused verification. Installed execution and release acceptance retain separate authority.
+
+## Operative amendment: R7 resumable forward UUID conversion — 2026-11-27
+
+The maintainer approved proving and implementing forward UUID conversion without operator-supplied backup
+or manifest inputs for the supported baseline. Validate recoverable states against the frozen pre-UUID schema
+and live data. Verify interruption and continuation on disposable MariaDB and MySQL before applying the change
+to the confirmed local `tmp` schema. Continue refusing ambiguous states and retain native TypeORM tracking and
+best-effort reversal. Use the existing migration entry point and no new recovery store.
+
 ## Operative amendment: R4 populated baseline verification — 2026-11-27
 
 The maintainer approved R4, one further exact invocation of the corrected populated baseline round trip on

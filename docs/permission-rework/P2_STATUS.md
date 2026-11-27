@@ -61,19 +61,14 @@ predicates supply no alternate serving path. Exact non-UUID text, declared UUID 
 complete permission frames, reference discovery and actual transaction/lock coordination remain required.
 
 The [consolidated migration](../../src/backend/migrations/1794787200000-CanonicalUuidPermissionStorage.ts)
-runs through the existing settings-aware migration workflow. Stop incompatible writers, verify the database/files
-backup and supply a new exclusive `SURVEYOR_UUID_MANIFEST` path plus `SURVEYOR_UUID_BACKUP_REFERENCE` operator
-attestation before UUID conversion. The manifest retains schema and reconciliation digests, not original row values
-or proof that the backup exists. Preserve it on success/failure. Interrupted DDL requires reviewed manual recovery;
-automatic down refuses before SQL. Restore a backup only without later writes; otherwise use reviewed forward repair.
-Keep any old unpublished execution record: the new identity runs normally without replaying or editing that record.
-The 25 older published/unknown migration identities remain unchanged.
+runs through the existing settings-aware migration workflow with writers stopped. The registered predecessor
+with frozen UUID relationships uses that command without operator-supplied UUID inputs. It validates present
+and missing relationships, checks current rows, and restores supported detached keys before recording completion.
+Other admitted populated UUID graphs retain the earlier forward-input procedure. Native reversal uses current
+data to restore the baseline shape, and the TypeORM ledger retains its existing identities.
 
-Any failed conversion, including reconciliation after every UUID column and FK already looks canonical, requires
-reviewed recovery against the original manifest and backup before re-entry. An already-canonical schema or a
-successful idempotent `up` does not prove the earlier original rows reconciled: a new invocation derives its
-baseline from current rows. Keep writers stopped and retain the original evidence; do not treat a fresh manifest
-path or a repeated command as recovery. The migration provides no universal programmatic refusal of manual re-entry.
+An invocation that resumes checks live rows against the work it performs. Its in-memory digest covers that
+invocation. Disposable interrupted runs compare against independent fixture snapshots across process boundaries.
 
 The eight polymorphic ID columns retain their type/ID structures. The five normalized permission reference families
 address several root namespaces; visibility preferences intentionally retain inert orphan choices; the two legacy

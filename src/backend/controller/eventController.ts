@@ -177,13 +177,12 @@ function requireEvent(event: Event | null): Event {
     return event;
 }
 
-/** Prepare the organizer's one-row contribution read for the selected Event and stored Session. */
+/** Prepare the organizer's one-row contribution read using the original request admission. */
 export async function readPreparedEventParticipantContributions(eventId: string, registration: string,
     admission: ApiSessionAdmissionEvidence, locale?: string) {
     const registrationId = Number(registration);
     if (!contractValidator('Uuid')(eventId) || !contractValidator('DecimalId')(registration)
         || !Number.isSafeInteger(registrationId)) throw new ApiProblem('VALIDATION_FAILED');
-    if (!admission.recognized) throw new ApiProblem('AUTH_REQUIRED');
     const result = await readPermissionParticipantContributions(admission, eventId, registrationId, locale);
     if (!contractValidator('NormalizedPermissionParticipantContributions')(result)) throw new Error('Invalid participant contributions response');
     return result;

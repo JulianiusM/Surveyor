@@ -24,7 +24,7 @@ import {randomUUID} from 'node:crypto';
 import {createE2EActivityPlan, createE2EDriversList, createE2EPackingList} from '../factories/e2eCoreFactory';
 import {createResourceViaForm} from '../keywords/resources/creation';
 import {expectUsableFrontendLayout} from '../keywords/presentation/layout';
-import {updateEntityMetadataForE2E} from '../keywords/resources/commands';
+import {saveResourcePoliciesForE2E, updateEntityMetadataForE2E} from '../keywords/resources/commands';
 import {confirmFrontendEventAttendance, createFrontendEventFixture, frontendEventHeaders} from '../keywords/frontendEventE2EKeywords';
 import {waitForFrontendHydration} from '../keywords/frontendDynamicKeywords';
 import {createTranslator} from '../../src/common/localization/translator';
@@ -127,6 +127,57 @@ async function germanEventWording(page: Page, event: EventViewContract,
             }).format(new Date(value)))};
     }, {event, participant, link});
 }
+
+/** Inspect the selected real registration as a cookie-free Everyone coordinator. */
+test('inspects a permitted Event registration in the browser without a Session', async ({page: ownerPage, browser, baseURL}) => {
+    const {event} = await organizerFixture(ownerPage, {links: false});
+    const resource = {resourceType: 'event', resourceId: event.id} as const;
+    const everyone = {kind: 'audience', audience: 'everyone'} as const;
+    await saveResourcePoliciesForE2E(ownerPage.request, resource, [{target: everyone,
+        changes: (['resource.read', 'assignments.others.manage', 'participants.read'] as const)
+            .map(capability => ({capability, responsibility: 'use', value: 'allow'}))}]);
+    const visitor = await browser.newContext({baseURL});
+    try {
+        expect((await visitor.storageState()).cookies).toEqual([]);
+        const session = await visitor.request.get('/api/v1/session');
+        expect(session.status()).toBe(200);
+        expect(await session.json()).toMatchObject({kind: 'anonymous', context: null, csrfToken: null, activeProfile: null});
+
+        // The same anonymous browser opens the live organizer page and reads the real roster.
+        const page = await visitor.newPage();
+        const rootPath = `/api/v1/events/${event.id}`;
+        const rosterRead = page.waitForResponse(response => response.request().method() === 'GET'
+            && new URL(response.url()).pathname === `${rootPath}/participants`);
+        const document = await page.goto(`/event/${event.id}/admin?locale=en`, {waitUntil: 'domcontentloaded'});
+        expect(document?.status()).toBe(200);
+        await waitForFrontendHydration(page);
+        const rosterSection = page.locator('.event-participants');
+        await rosterSection.locator('.accordion-button').click();
+        const roster = await rosterRead;
+        expect(roster.status()).toBe(200);
+        const {participants}: EventParticipantsContract = await roster.json();
+        expect(participants).toHaveLength(1);
+
+        // The Inspect button must request the selected registration and render the saved projection.
+        const path = `${rootPath}/registrations/${participants[0]!.id}/contributions`;
+        const inspected = page.waitForResponse(response => response.request().method() === 'GET'
+            && new URL(response.url()).pathname === path);
+        await rosterSection.locator('[data-permission-participant-contributions]').click();
+        const response = await inspected;
+        expect(response.status()).toBe(200);
+        const requestHeaders = await response.request().allHeaders();
+        expect(requestHeaders.cookie).toBeUndefined();
+        expect(requestHeaders['x-surveyor-context']).toBeUndefined();
+        expect(await response.headerValue('set-cookie')).toBeNull();
+        expect(await response.json()).toMatchObject({scope: 'event-participant', coverage: 'limited',
+            records: [{context: {title: event.title}, content: {kind: 'event-registration'}}]});
+        const dialog = page.getByRole('dialog', {name: createTranslator('en').t('permissions.ownContributions.inspect')});
+        await expect(dialog.getByRole('heading', {name: event.title, exact: true})).toBeVisible();
+        expect((await visitor.storageState()).cookies).toEqual([]);
+    } finally {
+        await visitor.close();
+    }
+});
 
 /**
  * Delete each linked feature child and compare one JSON command, retained document identity and remaining saved

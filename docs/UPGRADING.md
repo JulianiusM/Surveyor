@@ -31,8 +31,9 @@ A deployable version consists of three matching parts:
 2. A source checkout of the same `vX.Y.Z` tag for TypeORM migration commands.
 3. The database schema and persistent upload data after that release's migration procedure has completed.
 
-Do not mix the runtime bundle, migration workspace, or in-app guides from different versions. Keep the previous release
-and its pre-upgrade backup until the new version has passed validation and the rollback window has closed.
+Use the same version of the runtime bundle, migration workspace, and in-app guides. Keep the previous release until
+the new version has passed validation and the rollback window has closed. If you took a pre-upgrade backup for exact
+restore, keep it through that window.
 
 The runtime bundle includes matching Express/server-rendering output, fingerprinted client assets, generated API
 contracts and language catalogs. Keep these together with the reviewed Help corpora and runtime dependencies.
@@ -49,8 +50,8 @@ Review the release notes and repository diff for:
 - The Node.js and MariaDB compatibility baseline.
 - Changes that make data written by the new release incompatible with the old release.
 
-Confirm that the most recent backup restore rehearsal is successful. Estimate database dump, file archive, migration,
-and validation time using production-sized copies—not an empty development database.
+Estimate migration and validation time using production-sized copies. If you plan for exact restore, verify the restore
+rehearsal and estimate how long the database dump and file archive will take.
 
 Prepare an explicit rollback decision point, responsible operator, and maintenance communication before touching the
 production schema.
@@ -134,7 +135,7 @@ export TZ=UTC
 ```
 
 From the new migration workspace, review the effective host, database and release version against the protected
-settings. Inspect pending migrations during the maintenance window after stopping writers and taking the backup,
+settings. Inspect pending migrations during the maintenance window after stopping writers,
 because TypeORM can create its tracking table when listing migrations.
 
 ## Maintenance-window procedure
@@ -149,9 +150,9 @@ systemctl is-active surveyor
 Proceed only when the service is inactive and the reverse proxy is serving the maintenance response or otherwise
 preventing user traffic.
 
-### 2. Take a complete pre-upgrade backup
+### 2. Optional pre-upgrade backup for exact restore
 
-Follow the [backup procedure](OPERATIONS.md#backup-procedure) after the service is stopped. The set must contain:
+For exact restore, follow the [backup procedure](OPERATIONS.md#backup-procedure) after the service is stopped. The set must contain:
 
 - A dump from the configured database engine, including schema objects and migration history.
 - Both persistent upload directories.
@@ -159,11 +160,16 @@ Follow the [backup procedure](OPERATIONS.md#backup-procedure) after the service 
 - The exact previous release path and version.
 - Checksums and a change manifest.
 
-Verify the checksums before applying a migration. This backup is the primary rollback boundary.
+Verify the checksums before relying on this backup for exact restore.
 
 ### 3. Apply database migrations once
 
-An existing database with noncanonical UUID storage or spelling needs two inputs for the UUID migration. Set
+The registered baseline with its frozen UUID relationships upgrades through the ordinary command without
+operator-supplied UUID inputs. A repeat can restore detached baseline keys when the live schema and data
+pass reconciliation.
+
+Outside the supported direct baseline upgrade, other admitted UUID graphs with noncanonical storage or spelling
+retain the earlier forward-input procedure. Set
 `SURVEYOR_UUID_MANIFEST` to a new file path outside the database that the migration process can create. Set
 `SURVEYOR_UUID_BACKUP_REFERENCE` to the reference for the verified pre-upgrade backup. The reference records
 the operator's attestation. The migration writes schema definitions and reconciliation digests to the manifest
@@ -218,8 +224,8 @@ This browser recovery does not remove the maintenance window, schema checks or r
 ### 5. Start and validate
 
 The ordered migration command applies `1793059200000-AddInvoiceProofFiles.ts` before startup. It preserves invoice
-paths and backfills durable ownership without touching files. Include the proof ledger and complete proof tree, including
-quarantine/recovery copies, in the same rollback snapshot. Reversion removes the ownership ledger, retains invoice
+paths and backfills durable ownership without touching files. If taking an exact-restore backup, include the proof ledger
+and complete proof tree, including quarantine and recovery copies. Reversion removes the ownership ledger, retains invoice
 paths and does no filesystem work. The older schema has no staging, retry or quarantine records. Historical orphan
 cleanup uses the [offline procedure](OPERATIONS.md#invoice-proof-reconciliation).
 
@@ -293,7 +299,7 @@ During the rollback window, monitor:
 - Invoice-retention actions.
 - Entity-archival counts and failures.
 
-Keep the previous runtime directory, migration workspace, and pre-upgrade backup until the change is formally accepted.
+Keep the previous runtime directory and migration workspace until the change is formally accepted.
 
 ## Rollback decision
 
@@ -375,11 +381,14 @@ If `npm run typeorm:migrate` exits unsuccessfully:
 3. Do not run the migration repeatedly without understanding whether it partially applied.
 4. Do not use schema synchronization or ad-hoc SQL to force the application to start.
 5. Determine, from the migration and database transaction state, whether the failed operation rolled back completely.
-6. Either apply a reviewed correction through the same controlled migration path or restore the complete pre-upgrade
-   backup set.
+6. Apply a reviewed correction through the same controlled migration path. If you took a complete pre-upgrade backup,
+   you can use it for exact restore.
 
-When the UUID migration fails after writing its manifest, retain that original manifest and its verified backup.
-Review recovery against both before retrying, even if the columns and foreign keys already look canonical.
+For interrupted first installation, follow the [fresh setup retry procedure](DATABASE.md#initialize-a-new-empty-database).
+
+The UUID migration can continue from recognized interruption states on the registered baseline. If it refuses
+an unexpected schema or relationship, inspect the reported discrepancy. For other admitted UUID graphs that
+wrote a manifest, retain it with its verified backup for recovery.
 
 Starting the old release against an uncertain or partially upgraded schema is not a recovery procedure.
 

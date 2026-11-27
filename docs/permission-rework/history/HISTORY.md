@@ -20,6 +20,46 @@ The current repair request rejects earlier blanket compliance claims; nothing he
 
 ## 27 November independent production-readiness repair verification
 
+The approved R11 integrated batch passed on the working-tree snapshot sealed against base `7e20a31`,
+with source fingerprint `a75121d8fa158a240b6ee5e69a926a52f01f4528089e6247ece99cdb60871b20`.
+The isolated MariaDB run passed build, test contracts, 3,367 Vitest cases, 69 client Chromium cases,
+167 built Chromium cases, the disabled-authentication and source-browser cases, tooling, and advisory checks.
+It verified the previously failing populated migration and Packing Delete cases, the current R7–R9 migration
+recovery cases, and R10 in the mounted API and built browser.
+
+Prepared MySQL 8.0.46 passed all 74 selected cases, including 22 in the conversion preflight file. It started
+after the MariaDB fixture drained and was removed. The MySQL fixture and its private DDL manifest were also
+removed. The source and build checks held through the two native results. Combined native workload time was
+1,937,604 ms, with 1,674,755 ms on MariaDB and 262,849 ms on MySQL. The R11 source seal, lifecycle and
+native evidence are under `artifacts/permission-repair-20261127/r11-*`. Earlier failed verdicts are retained.
+Release acceptance, publication and installed execution retain separate authority.
+
+R8 fresh setup passed on disposable MariaDB 10.11 at the first-table, last-table and post-trigger interruption
+points. Final MySQL 8.0.46 verification also covered nondefault metadata display, restoration before DDL,
+and unchanged refusal for a different column type or collation and for populated tables. The first MySQL
+invocation failed on an invalid `ORDER BY` in the fixture's `SHOW SESSION VARIABLES`. The corrected case passed.
+The final comparison was additionally checked against all 37 frozen MySQL tables on a separate disposable
+schema. The initial MariaDB verdict predates the expanded display-settings witness.
+
+R9 passed native reversion on both disposable engines. A retry after the physical drop removed the sole
+baseline history entry. The case also verified refusal for a surviving baseline table or stored procedure.
+R10 passed the mounted API case for cookie-free admission, field filtering, denied and unrelated registrations,
+and rejection of a Session changed before the held read. Built Chromium used the real Inspect action and
+rendered the selected registration without a Session cookie. All of these fixtures drained and were removed.
+Receipts are under `artifacts/permission-repair-20261127/r8-r10-mariadb/` and `r8-mysql-attempt-*` and
+`r9-mysql-attempt-*` in that same repair directory. These results are focused evidence. The current source's
+complete integrated batch and installed execution retain their separate scope.
+
+R7 established operator-input-free UUID conversion for the registered baseline. The exact populated
+recovery case passed on disposable MariaDB and MySQL after interruptions at foreign-key removal, column
+alteration, data backfill, foreign-key restoration, and ledger insertion. A separate case on both
+engines verified read-only refusal for a missing predecessor table, missing Activity trigger, and an
+unknown incoming UUID foreign key. Focused results are retained under `artifacts/permission-repair-20261127/r7-*`.
+
+The confirmed local MariaDB 10.4 `tmp` schema passed the read-only UUID admission check. The ordinary
+migration command then completed UUID storage, Permission Link confirmation and permission conversion
+with both manual input variables unset. Native status showed all seven migrations applied.
+
 The approved R3 batch sealed the Profile-optional Delete candidate. Build, type contracts and tooling
 passed. MariaDB recorded 3,361 Vitest passes and one failure. Built Chromium recorded 165 passes and
 one failure. Prepared MySQL recorded 69 passes and one failure. The populated baseline witness on

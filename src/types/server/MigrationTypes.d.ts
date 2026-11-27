@@ -197,6 +197,13 @@ export type MigrationObjectRow = {
     kind: string;
 };
 
+/** Object and external-reference inventory for checking fresh baseline continuation. */
+export type MigrationBaselineObjectCounts = {
+    otherObjects: number | string;
+    triggerCount: number | string;
+    externalReferences: number | string;
+};
+
 /** Selected-schema table engine evidence; null or an absent table is not proof of transactional FK support. */
 export type MigrationEngineRow = {
     tableName: string;
@@ -206,8 +213,8 @@ export type MigrationEngineRow = {
 /** Server capability reported by information_schema.ENGINES. */
 export type MigrationEngineSupportRow = {support: string};
 
-/** Effective storage-engine restriction reported by SHOW SESSION VARIABLES. */
-export type MigrationEngineSettingRow = {Variable_name: string; Value: string | null};
+/** Effective connection setting reported by SHOW SESSION VARIABLES. */
+export type MigrationSessionSettingRow = {Variable_name: string; Value: string | null};
 
 /** Physical identifier type and character attributes, independent of primary/default/generation ownership. */
 export interface IdColumnMetadata {
@@ -360,6 +367,8 @@ export interface UuidMigrationPlan {
     database: string;
     tables: UuidMigrationTable[];
     foreignKeys: UuidMigrationForeignKey[];
+    missingForeignKeys: UuidMigrationForeignKey[];
+    resumableBaseline: boolean;
     triggers: Array<Record<string, unknown>>;
     changed: boolean;
 }

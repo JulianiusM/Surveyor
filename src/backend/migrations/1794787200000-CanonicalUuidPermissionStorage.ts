@@ -10,7 +10,7 @@
 
 import type {MigrationInterface, QueryRunner, Table, TableColumn} from 'typeorm';
 import {TableForeignKey} from 'typeorm';
-import {assertMigrationForeignKeyNameAvailable, migrationTablesHaveExternalReferences} from '../modules/database/utils/migrations/references';
+import {assertMigrationForeignKeyNameAvailable, migrationTablesHaveExternalReferences, sameMigrationForeignKey} from '../modules/database/utils/migrations/references';
 import {
     getMigrationChecks, getMigrationPrimaryColumns, getMigrationTableEngines, migrationIndexesHavePrefixes,
     tableExists
@@ -20,7 +20,7 @@ import {
 } from '../modules/database/utils/migrations/columns';
 import type {
     UuidMigrationColumn, UuidMigrationDigestRow, UuidMigrationEvidence, UuidMigrationForeignKey, UuidMigrationPlan,
-    UuidMigrationReferenceRow, UuidMigrationStatement, UuidMigrationTable,
+    UuidMigrationReferenceRow, UuidMigrationStatement, UuidMigrationTable, MigrationHistoryRow,
 } from '../../types/server/MigrationTypes';
 import {UUID_IDENTITY_PATTERN} from '../../common/lib/uuid';
 import {createHash} from 'node:crypto';
@@ -34,7 +34,7 @@ import baselineForeignKeys from './1794787200000-CanonicalUuidPermissionStorage/
  * Owns one stopped-writer UUID conversion and creation of dormant normalized permission storage.
  * The consolidated unpublished identity remains pending when its predecessor is already recorded, without rewriting
  * that history. It preflights the complete source and target schema before its first
- * DDL, retains a durable operator manifest for actual conversions and creates only absent normalized tables.
+ * DDL, supports interruption recovery on the frozen registered baseline and creates only absent normalized tables.
  * Reversal restores the baseline schema around current UUID values after permission down has projected older policies.
  */
 export class CanonicalUuidPermissionStorage1794787200000 implements MigrationInterface {
@@ -395,7 +395,8 @@ async function prepareReferences(runner: QueryRunner, plan: UuidMigrationPlan): 
         const parent = plan.tables.find(table => reference.parentSchema === plan.database && table.original.name === reference.parentTable);
         const childColumn = child?.columns.find(column => column.name === reference.columnName);
         const parentColumn = parent?.columns.find(column => column.name === reference.parentColumn);
-        if (!childColumn?.changed && !parentColumn?.changed) continue;
+        const changed = childColumn?.changed || parentColumn?.changed;
+        if (!changed && !(plan.resumableBaseline && (childColumn || parentColumn))) continue;
         const key = child?.original.foreignKeys.find(candidate => candidate.name === reference.constraintName);
         if (!child || !parent || !childColumn || !parentColumn || !key || key.columnNames.length !== 1
             || key.referencedColumnNames.length !== 1 || parentTable(child.original.name, childColumn.name) !== parent.original.name) {
@@ -405,7 +406,7 @@ async function prepareReferences(runner: QueryRunner, plan: UuidMigrationPlan): 
         if (![key.onDelete ?? 'RESTRICT', key.onUpdate ?? 'RESTRICT'].every(action => ['CASCADE', 'RESTRICT', 'NO ACTION', 'SET NULL'].includes(action))) {
             throw new Error('UUID migration refused unsupported foreign-key actions');
         }
-        if (!plan.foreignKeys.some(candidate => candidate.table === child.original.name && candidate.key.name === key.name)) {
+        if (changed && !plan.foreignKeys.some(candidate => candidate.table === child.original.name && candidate.key.name === key.name)) {
             const retained = key.clone();
             retained.referencedTableName = parent.original.name;
             plan.foreignKeys.push({table: child.original.name, key: retained});
@@ -422,7 +423,10 @@ async function prepareReferences(runner: QueryRunner, plan: UuidMigrationPlan): 
             const found = references.some(reference => reference.schemaName === plan.database && reference.parentSchema === plan.database
                 && reference.tableName === table.original.name && reference.columnName === column.name
                 && reference.parentTable === expected && reference.parentColumn === 'id');
-            if (!found || !parentId) throw new Error(`UUID migration refused missing reference ${table.original.name}.${column.name}`);
+            if (!parentId || (!found && !plan.missingForeignKeys.some(({table: name, key}) =>
+                name === table.original.name && key.columnNames[0] === column.name))) {
+                throw new Error(`UUID migration refused missing reference ${table.original.name}.${column.name}`);
+            }
             const orphans = await runner.query(`SELECT 1 FROM ${migrationIdentifier(table.original.name)} child
                 LEFT JOIN ${migrationIdentifier(expected)} parent ON BINARY ${canonicalValue(column, 'child')} = BINARY ${canonicalValue(parentId, 'parent')}
                 WHERE child.${migrationIdentifier(column.name)} IS NOT NULL AND parent.id IS NULL LIMIT 1`);
@@ -431,11 +435,88 @@ async function prepareReferences(runner: QueryRunner, plan: UuidMigrationPlan): 
     }
 }
 
+/**
+ * Recognize missing keys only on the registered predecessor and reconstruct them from its frozen graph.
+ * Validate the present key definitions, name ownership and retained indexes before scheduling any repair.
+ */
+async function prepareMissingBaselineKeys(runner: QueryRunner, plan: UuidMigrationPlan): Promise<void> {
+    const tables = new Map(plan.tables.map(table => [table.original.name, table.original]));
+    const missing: UuidMigrationForeignKey[] = [];
+
+    // Leave complete observed graphs on their ordinary path, including existing equivalent key names.
+    for (const [name, keys] of Object.entries(baselineForeignKeys)) {
+        const table = tables.get(name);
+        for (const [key, column, parent, onDelete = 'CASCADE', onUpdate = 'CASCADE'] of keys) {
+            if (!table?.findColumnByName(column) || !tables.get(parent)?.findColumnByName('id')) continue;
+            if (table.foreignKeys.some(reference => reference.columnNames.includes(column))) continue;
+            missing.push({table: name, key: new TableForeignKey({name: key, columnNames: [column],
+                referencedTableName: parent, referencedColumnNames: ['id'], onDelete, onUpdate})});
+        }
+    }
+
+    // The real TypeORM ledger proves that the frozen graph was once part of this schema.
+    const ledger = runner.dataSource.options.migrationsTableName ?? 'migrations';
+    if (!await tableExists(runner, ledger)) return;
+    const applied: MigrationHistoryRow[] = await runner.query(
+        `SELECT name, \`timestamp\` FROM ${migrationIdentifier(ledger)} ORDER BY id DESC LIMIT 4`);
+    if (applied.map(row => row.name).join() !== [
+        'AddActivityRecommendationPairing1793232000000', 'AddInvoiceProofFiles1793059200000',
+        'CascadeActivityRoleDependents1792886400000', 'EstablishBaseline1790985600001',
+    ].join() || applied.some(row => Number(row.timestamp) !== Number(row.name.slice(-13)))) return;
+
+    // A valid ledger cannot substitute for an intact predecessor, including UUID-bearing tables without foreign keys.
+    const normalized = new Set<string>(PERMISSION_STORAGE_TABLES);
+    for (const name of Object.keys(UUID_COLUMNS)) {
+        if (!normalized.has(name) && !tables.has(name)) {
+            throw new Error(`UUID recovery refused missing baseline table ${name}`);
+        }
+    }
+
+    // The predecessor must still supply the entire UUID graph, with only known missing keys.
+    const frozenNames = new Set<string>();
+    for (const [name, keys] of Object.entries(baselineForeignKeys)) {
+        const table = tables.get(name);
+        for (const [key, column, parent, onDelete = 'CASCADE', onUpdate = 'CASCADE'] of keys) {
+            if (!table?.findColumnByName(column) || !tables.get(parent)?.findColumnByName('id')) return;
+            frozenNames.add(`${name}:${key}`);
+            const actual = table.foreignKeys.filter(reference => reference.columnNames.includes(column));
+            const expected = new TableForeignKey({name: key, columnNames: [column], referencedTableName: parent,
+                referencedColumnNames: ['id'], onDelete, onUpdate});
+            if (actual.length && (actual.length !== 1 || actual[0].name !== key || !sameMigrationForeignKey(actual[0], expected, plan.database))) {
+                throw new Error(`UUID recovery refused unexpected baseline reference ${name}.${column}`);
+            }
+        }
+    }
+
+    // Pre-existing receiving tables have their own full admission before any UUID write or ledger completion.
+    // Outside those tables only the baseline UUID relationships may already be present.
+    for (const table of tables.values()) {
+        if (normalized.has(table.name)) continue;
+        if (table.foreignKeys.some(key => key.columnNames.some(column => UUID_COLUMNS[table.name].includes(column))
+            && !frozenNames.has(`${table.name}:${key.name}`))) {
+            throw new Error(`UUID recovery refused unclassified baseline references on ${table.name}`);
+        }
+    }
+    for (const {table, key} of missing) {
+        const metadata = tables.get(table)!;
+        const column = key.columnNames[0];
+        const primary = await getMigrationPrimaryColumns(runner, table);
+        if (![primary, ...metadata.indices.map(index => index.columnNames), ...metadata.uniques.map(index => index.columnNames)]
+            .some(columns => columns[0] === column)) {
+            throw new Error(`UUID recovery refused missing supporting index for ${table}.${column}`);
+        }
+        await assertMigrationForeignKeyNameAvailable(runner, table, key.name!);
+    }
+    plan.missingForeignKeys = missing;
+    plan.resumableBaseline = true;
+}
+
 /** Prepare complete source/schema/value admission and projected target metadata without creating files or mutating a database. */
 async function prepareUuidCanonicalization(runner: QueryRunner): Promise<UuidMigrationPlan> {
     const database = await runner.getCurrentDatabase();
     if (!database) throw new Error('UUID migration requires an explicitly selected database');
-    const plan: UuidMigrationPlan = {database, tables: [], foreignKeys: [], triggers: [], changed: false};
+    const plan: UuidMigrationPlan = {database, tables: [], foreignKeys: [], missingForeignKeys: [],
+        resumableBaseline: false, triggers: [], changed: false};
     for (const [name, columns] of Object.entries(UUID_COLUMNS)) {
         const original = await runner.getTable(name);
         if (!original) continue;
@@ -464,7 +545,8 @@ async function prepareUuidCanonicalization(runner: QueryRunner): Promise<UuidMig
     if (engines.length !== names.length || engines.some(row => row.engine?.toLowerCase() !== 'innodb')) {
         throw new Error('UUID migration refused unsupported table engines');
     }
-    if (plan.changed) {
+    await prepareMissingBaselineKeys(runner, plan);
+    if (plan.changed || plan.resumableBaseline) {
         const checks = await getMigrationChecks(runner, names, 'UUID canonicalization');
         if (checks.some(check => check.clause.replace(/[`\s]/gu, '').toLowerCase() !== `json_valid(${JSON_COLUMNS[check.tableName] ?? ''})`)) {
             throw new Error('UUID migration refused unclassified CHECK dependencies');
@@ -478,7 +560,8 @@ async function prepareUuidCanonicalization(runner: QueryRunner): Promise<UuidMig
             DEFINER AS definer, SQL_MODE AS sqlMode, CHARACTER_SET_CLIENT AS characterSet,
             COLLATION_CONNECTION AS connectionCollation, DATABASE_COLLATION AS databaseCollation
             FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA = DATABASE() ORDER BY BINARY TRIGGER_NAME`);
-        if (plan.triggers.some(trigger => trigger.name !== 'trg_check_slot_role_limit' || trigger.tableName !== 'activity_assignment_roles'
+        if (plan.resumableBaseline && plan.triggers.length !== 1
+            || plan.triggers.some(trigger => trigger.name !== 'trg_check_slot_role_limit' || trigger.tableName !== 'activity_assignment_roles'
             || trigger.event !== 'INSERT' || trigger.timing !== 'BEFORE'
             || typeof trigger.statement !== 'string' || trigger.statement.replace(/\s+/gu, ' ').trim() !== ROLE_TRIGGER.replace(/\s+/gu, ' ').trim())) {
             throw new Error('UUID migration refused unclassified trigger dependencies before lowercase backfill');
@@ -553,15 +636,15 @@ async function verifyConvertedSchema(runner: QueryRunner, table: UuidMigrationTa
 
 /**
  * Execute the admitted graph conversion, restoring exact FKs and comparing the saved rows afterward.
- * A data-free setup needs no external backup inputs. Populated storage and explicitly supplied
- * recovery inputs still require the original exclusive manifest before the first schema write.
+ * The frozen registered baseline can recover its detached UUID keys on another invocation.
+ * Other admitted populated graphs retain their existing recovery inputs.
  */
 async function applyUuidCanonicalization(runner: QueryRunner, plan: UuidMigrationPlan): Promise<void> {
-    if (!plan.changed) return;
+    if (!plan.changed && !plan.missingForeignKeys.length) return;
 
     // The stopped-writer preflight counted every participating source table before any DDL.
     const hasSourceRows = plan.tables.some(table => table.evidence.count !== '0');
-    if (hasSourceRows || process.env.SURVEYOR_UUID_MANIFEST || process.env.SURVEYOR_UUID_BACKUP_REFERENCE) {
+    if (!plan.resumableBaseline && (hasSourceRows || process.env.SURVEYOR_UUID_MANIFEST || process.env.SURVEYOR_UUID_BACKUP_REFERENCE)) {
         await saveManifest(plan);
     }
 
@@ -586,6 +669,15 @@ async function applyUuidCanonicalization(runner: QueryRunner, plan: UuidMigratio
         const actual = await tableEvidence(runner, table);
         if (actual.count !== table.evidence.count || actual.sha256 !== table.evidence.sha256) {
             throw new Error(`UUID migration reconciliation failed for ${table.original.name}; keep writers stopped and retain any schema manifest`);
+        }
+    }
+
+    // Restore absent known keys only after verifying the schema and rows against this invocation's source.
+    for (const reference of plan.missingForeignKeys) await addUuidForeignKey(runner, reference);
+    for (const {table, key} of plan.missingForeignKeys) {
+        const actual = (await runner.getTable(table))?.foreignKeys.find(reference => reference.name === key.name);
+        if (!actual || !sameMigrationForeignKey(actual, key, plan.database)) {
+            throw new Error(`UUID recovery failed to restore ${table}.${key.name}`);
         }
     }
 }

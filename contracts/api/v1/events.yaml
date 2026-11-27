@@ -1352,6 +1352,7 @@ paths:
   /events/{eventId}/registrations/{registrationId}/contributions:
     get:
       operationId: getPreparedEventParticipantContributions
+      security: []
       summary: Inspect qualified contributions for one current Event registration
       x-surveyor-command:
         retryPolicy: read

@@ -90,8 +90,10 @@ FLUSH PRIVILEGES;
 ```
 
 The account used for schema setup and upgrades must be able to create and alter tables, indexes and constraints,
-and to record TypeORM migrations. Fresh setup also requires trigger creation. The running application needs normal read/write access to application and
-session tables. The simplest supported arrangement uses the same schema-owning account in the protected settings file.
+and to record TypeORM migrations. It must see application object definitions in the selected schema, including the
+`TRIGGER` privilege on `activity_assignment_roles` to create and inspect the Activity trigger. The running application needs normal
+read/write access to application and session tables. The simplest supported arrangement uses the same schema-owning
+account in the protected settings file.
 A stricter privilege split is possible, but it must preserve the same target identity and be rehearsed by the operator.
 
 ### Storage engine and trigger requirements
@@ -103,10 +105,9 @@ The check accepts another default engine if the server still honors explicit Inn
 confirm the existing Surveyor tables also use InnoDB. That inventory check concerns tables already on disk.
 
 Fresh setup creates the Activity capacity trigger. On hosted MySQL with binary logging, confirm that the migration
-account can create the trigger under the server's logging policy. When upgrading from the baseline, verify that
-`trg_check_slot_role_limit` on `activity_assignment_roles` and its definer survive backup and restore. The baseline
-adoption checks the trigger's timing, event, table and body before accepting the existing ledger. Investigate any
-failure with writers stopped before continuing. Confirm the definer separately for the deployment account.
+account can create the trigger under the server's logging policy. Baseline adoption checks the timing, event,
+table and body of `trg_check_slot_role_limit` before accepting the existing migration history. Investigate a failed
+check with writers stopped. Confirm the trigger definer separately, including after any restore.
 
 Restrict MariaDB to the application network, require transport security when the connection crosses an untrusted
 network, and include the database in normal monitoring and backup policy.
@@ -126,8 +127,7 @@ SETTINGS_FILE=/etc/surveyor/settings.csv
 ```
 
 Confirm the selected host and database through the redacted settings review. List pending migrations at the
-appropriate step below. On an existing database, first stop writers and take the backup, since listing can create
-TypeORM's tracking table.
+appropriate step below. On an existing database, first stop writers, since listing can create TypeORM's tracking table.
 
 ## Initialize a new empty database
 
@@ -159,21 +159,27 @@ Use this procedure only for a database that has never contained Surveyor data.
 The initial migration creates the baseline schema using frozen definitions and `utf8mb4` table defaults.
 The same native migration list then applies the changes after the baseline. Add future schema changes as new migrations.
 
+If fresh setup stops, confirm that its process has exited and keep writers stopped. Retry `npm run typeorm:migrate`
+against the same new database. The baseline migration checks that existing tables are empty and match the first
+steps of the shipped setup, then creates the missing tables and trigger. If the trigger already exists, the migration
+verifies it with the complete table sequence before TypeORM records completion. Recovery checks objects in the selected
+schema and incoming foreign keys visible in the database catalog. Investigate any reported mismatch before proceeding.
+
 ## Upgrade an existing database
 
 For an existing production database:
 
 1. Stage the matching source migration workspace and release bundle.
 2. Prove the migration target.
-3. Stop the application and take one consistent database-and-files backup set.
+3. Stop the application. If you need an exact restore point, take one consistent database-and-files backup set.
 4. Inspect pending migrations:
 
    ```bash
    npm run typeorm -- migration:show migrationDataSource.ts
    ```
 
-5. Follow the [upgrade migration step](UPGRADING.md#3-apply-database-migrations-once) for conditional UUID
-   preconversion inputs, then apply migrations:
+5. Apply migrations using the [upgrade procedure](UPGRADING.md#3-apply-database-migrations-once).
+   The registered baseline uses the ordinary command without operator-supplied UUID inputs:
 
    ```bash
    npm run typeorm:migrate
@@ -195,7 +201,7 @@ migration. Follow the UUID upgrade prerequisites in the [upgrade procedure](UPGR
 |---|---|---|
 | `npm run generate` | Rebuild the generated TypeORM index in a source checkout. | Safe and required before schema commands. |
 | `npm run typeorm -- migration:show migrationDataSource.ts` | List applied and pending migrations. The command can create its tracking table. | Run before and after every upgrade. |
-| `npm run typeorm:migrate` | Create an empty schema or apply the admitted pending migration sequence. | Back up before upgrading an existing database. |
+| `npm run typeorm:migrate` | Create an empty schema or apply the admitted pending migration sequence. | Keep application writers stopped. |
 | `npm run typeorm -- migration:revert migrationDataSource.ts` | Undo the latest recorded migration in the active sequence. | Stop writers and review what the predecessor schema can retain before running. |
 | `npm run typeorm:sync` | Compare the generated entity schema on a disposable fixture. | Never use on an installed database. |
 | `npm run typeorm:drop` | Drop tables and views from the selected database. | Destructive; never use on production. |
@@ -204,6 +210,8 @@ migration. Follow the UUID upgrade prerequisites in the [upgrade procedure](UPGR
 Native reversion works from the current database. It preserves what the predecessor schema can represent and can
 discard data with no predecessor representation. Reverting a baseline adopted from existing native history leaves its
 application tables in place. Reverting a baseline that created its own tables removes those tables and their contents.
+If that removal finished before the revert recorded it, reissue the same native revert with writers stopped. TypeORM
+removes the sole fresh baseline entry after the migration verifies that no application objects remain.
 For exact recovery of the pre-upgrade state, restore the database and persistent-file backup as one set and restart the
 matching previous release.
 
@@ -408,9 +416,9 @@ Stop immediately. Confirm that the command was run through `npm run typeorm…`,
 
 ### A migration fails
 
-Leave the application stopped. Preserve the exact output and database logs. Do not run `schema:sync`, `schema:drop`, or
-an ad-hoc manual alteration. Determine whether the migration transaction rolled back; then either correct the controlled
-migration execution or restore the complete pre-upgrade backup set.
+Leave the application stopped and preserve the exact output and database logs. Follow the
+[migration failure procedure](UPGRADING.md#migration-failure) to identify the recorded and committed state, then
+retry when the migration supports the observed state or apply a reviewed correction through the same command.
 
 ### The service is healthy but database actions fail
 

@@ -38,7 +38,7 @@ import {readPreparedPermissionOwnInvoiceProof} from '../../src/backend/controlle
 import {createGuest, createSessionStore} from '../../src/backend/modules/database/services/UserService';
 import type {DriversListViewContract, EventCreatedRegistrationLinkContract, EventParticipantsContract, EventRegistrationDateBaselineContract, EventThingsToDoContract, FinanceViewContract, IdentityResultContract,
     EventRegistrationReviewCommandContract, NormalizedPermissionAccessEditorContract, NormalizedPermissionChangeReviewContract,
-    NormalizedPermissionOwnContributionsContract, NormalizedPermissionPolicyBaselineContract, OverviewRegionContract,
+    NormalizedPermissionOwnContributionsContract, NormalizedPermissionParticipantContributionsContract, NormalizedPermissionPolicyBaselineContract, OverviewRegionContract,
     PackingListViewContract, PreparedEventRegistrationLinksContract} from '../../src/types/shared/ApiSchemas';
 import {handleApiProblem} from '../../src/backend/modules/api/problem';
 import {entityTag, sendStoredApiBinary} from '../../src/backend/modules/api/transport';
@@ -1007,6 +1007,65 @@ describe('staged normalized actual binary delivery', () => {
             // Never retry an identified Profile as Everyone merely because its exact Read is denied.
             await write(event, {kind: 'personal', profileId: viewer.id}, [{...reading, value: 'deny'}]);
             await expectDenied(await fetch(detail, {headers: identified}), 403, 'Private delivery fixture');
+        } finally {
+            await server.close();
+        }
+    }));
+
+    it('inspects one Event registration under Everyone grants without creating a Session', withIntegrationDatabaseFixture(async function inspectEveryoneContribution() {
+        const owner = await persistIntegrationProfile();
+        const participant = await persistIntegrationProfile();
+        const event = await resource(owner, 'event');
+        const unrelatedEvent = await resource(owner, 'event');
+        const location = 'Selected contribution location';
+        const unrelatedLocation = 'Unrelated Event contribution location';
+        const events = AppDataSource.getRepository(Event);
+        await events.update(event.resourceId, {location});
+        await events.update(unrelatedEvent.resourceId, {location: unrelatedLocation});
+        const [selected, unrelated] = await AppDataSource.getRepository(EventRegistration).save([
+            {event: {id: event.resourceId}, profile: {id: participant.id}, arrivalDate: '2027-06-01', departureDate: '2027-06-02'},
+            {event: {id: unrelatedEvent.resourceId}, profile: {id: participant.id}, arrivalDate: '2027-06-02', departureDate: '2027-06-03'},
+        ]);
+        const everyone = {kind: 'audience', audience: 'everyone'} as const;
+        await write(event, everyone, [reading, {capability: 'assignments.others.manage', responsibility: 'use', value: 'allow'}]);
+        const server = await deliveryServer([]);
+        const registrations = `${server.origin}/events/${event.resourceId}/registrations`;
+        const contributions = `${registrations}/${selected!.id}/contributions`;
+        try {
+            // The cookie-free request still needs independent visibility of the selected registration.
+            await expectDenied(await fetch(contributions), 403, location);
+            await write(event, everyone, [{capability: 'participants.read', responsibility: 'use', value: 'allow'}]);
+            const inspected = await fetch(contributions);
+            expect(inspected.status).toBe(200);
+            expect(inspected.headers.get('set-cookie')).toBeNull();
+            expect(inspected.headers.get('cache-control')).toBe('private, no-store');
+            const details: NormalizedPermissionParticipantContributionsContract = await inspected.json();
+            expect(details).toMatchObject({scope: 'event-participant', coverage: 'limited'});
+            expect(details.records).toHaveLength(1);
+            expect(details.records[0]?.content).toEqual({kind: 'event-registration', startDate: '2027-06-01',
+                endDate: '2027-06-03', location});
+            expect(JSON.stringify(details)).not.toContain(unrelatedLocation);
+            await expectDenied(await fetch(`${registrations}/${unrelated!.id}/contributions`), 404, unrelatedLocation);
+
+            // Rotate an actual recognized Profile-less Session after transport admission and before the held read.
+            const current = await server.seedSession();
+            const snapshot = pauseAfterQuery(statement => statement === 'START TRANSACTION');
+            const pending = fetch(contributions, {headers: {cookie: current.cookie, 'X-Surveyor-Context': current.context}});
+            try {
+                await requireQueryAttempt(snapshot.reached, pending);
+                const rotated = await fetch(`${server.origin}/fixture-session/anonymous`, {method: 'POST', headers: {cookie: current.cookie}});
+                expect(rotated.status).toBe(204);
+                expect(rotated.headers.get('x-surveyor-context')).toBeTruthy();
+                expect(rotated.headers.get('x-surveyor-context')).not.toBe(current.context);
+                snapshot.release();
+                const stale = await pending;
+                expect(await stale.clone().json()).toMatchObject({code: 'SESSION_CONTEXT_CHANGED'});
+                await expectDenied(stale, 409, location);
+            } finally {
+                snapshot.release();
+                snapshot.stop();
+                await pending;
+            }
         } finally {
             await server.close();
         }

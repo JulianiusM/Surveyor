@@ -14,6 +14,11 @@ activation-scope: shared permission rework, permission conversion and migration 
 
 ## Current authorized work
 
+Apply the [fresh baseline and Event inspection amendment](AUTHORIZATION.md#operative-amendment-interrupted-fresh-baseline-and-event-contribution-inspection--2026-11-27).
+Keep continuation in the initial native migration for the exact empty setup sequence and the fully removed
+fresh reversal. Use ordinary Event and record permissions for contribution inspection and recheck any existing
+Session under the same read snapshot.
+
 Apply the [latest Delete actor and verification amendment](AUTHORIZATION.md#operative-amendment-delete-actor-eligibility-and-final-verification--2026-11-27).
 Apply ordinary Read and Delete to any eligible viewer. Retain actor prerequisites where the actual command
 needs them. Use native best-effort reversal and the single approved final verification batch.
@@ -79,8 +84,8 @@ upgrade sequence within its stated scope. TypeORM owns migration application and
 requirement governs this investigation. Continue CT1 release-source work under its own authority.
 Apply the [R5 clarification](AUTHORIZATION.md#operative-clarification-r5-migration-target-and-verification--2026-11-24).
 The production target is the configured installed database. A repeat after a successful migration run uses the
-native ledger to skip every recorded migration. Preserve each migration's approved recovery behavior and use the
-documented recovery procedure for interrupted baseline setup. Verify on prepared disposable databases and reuse
+native ledger to skip every recorded migration. The controlled retry of interrupted fresh baseline setup follows the
+[database guide](../DATABASE.md#initialize-a-new-empty-database). Verify on prepared disposable databases and reuse
 existing tests where they already prove the requirement.
 The native migration replacement supersedes the earlier R6 and R7 wiring and rejects R8's evidence archive.
 Use the ordinary migration inventory and command. Keep shared helpers under `src/backend/modules/database/utils/migrations`

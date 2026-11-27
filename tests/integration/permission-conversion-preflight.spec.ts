@@ -11,10 +11,10 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {promisify} from 'node:util';
 import type {QueryRunner} from 'typeorm';
-import type {MigrationSqlEngine} from '../../src/types/server/MigrationTypes';
+import type {MigrationSessionSettingRow, MigrationSqlEngine} from '../../src/types/server/MigrationTypes';
 import type {PermissionPair} from '../../src/types/server/PermissionTypes';
 import type {CombEntityType} from '../../src/types/shared/UtilityTypes';
-import type {TestValueCallback} from '../../src/types/tests/TestTypes';
+import type {TestValueCallback, TestValueFactory} from '../../src/types/tests/TestTypes';
 import type {TestForeignKeyIndexListingDifference, TestNativeMigrationHistoryRow, TestReleasedPermissionCheckpoint} from '../../src/types/tests/TestMigrationTypes';
 import {ENTITY_ITEMS} from '../../src/common/lib/entityIdentity';
 import {DataSource} from 'typeorm';
@@ -401,6 +401,76 @@ function compareSynchronizedSchemas(synchronized: Awaited<ReturnType<typeof snap
 /** Remove the native history created by this disposable case before the next fixture starts. */
 async function removeFixtureMigrationHistory(): Promise<void> {
     if (await runner.hasTable('migrations')) await runner.query('DROP TABLE migrations');
+}
+
+/** Run only the first native migration on a verified disposable database and restore the suite's schema. */
+async function withFreshBaselineFixture(action: TestValueCallback<DataSource, Promise<void>>): Promise<void> {
+    const connection = AppDataSource.options;
+    const {type, database} = connection;
+    if ((type !== 'mariadb' && type !== 'mysql') || typeof database !== 'string' || !/test/i.test(database)
+        || database !== process.env.TEST_DB_NAME || await runner.getCurrentDatabase() !== database) {
+        throw new Error('Baseline retry requires the selected disposable database');
+    }
+
+    // Keep the suite connection as the schema owner and isolate the native executor in its own datasource.
+    const native = new DataSource({...connection, migrations: [EstablishBaseline1790985600001],
+        migrationsRun: false, migrationsTransactionMode: 'each', synchronize: false});
+    try {
+        await AppDataSource.dropDatabase();
+        await native.initialize();
+        await action(native);
+    } finally {
+        try {
+            if (native.isInitialized) await native.destroy();
+        } finally {
+            await AppDataSource.synchronize(true);
+        }
+    }
+}
+
+/** Lose the result after real baseline DDL, then reconnect before the next native invocation. */
+async function interruptBaselineAfter(source: DataSource, statement: RegExp, run: TestValueFactory<Promise<unknown>>,
+    displaySetup: readonly string[] = []): Promise<void> {
+    const fault = new Error('Lost the result of committed baseline DDL');
+    const displayVariables = `SHOW SESSION VARIABLES
+        WHERE Variable_name IN ('sql_mode', 'sql_quote_show_create', 'show_create_table_skip_secondary_engine', 'show_create_table_verbosity')`;
+    const create = source.createQueryRunner.bind(source);
+    const runners = vi.spyOn(source, 'createQueryRunner').mockImplementation(mode => {
+        const executing = create(mode);
+        const query = executing.query.bind(executing);
+        let initialDisplay: unknown;
+
+        /** Read exact session values independently of the server's row listing order. */
+        async function readDisplay() {
+            const settings: MigrationSessionSettingRow[] = await query(displayVariables);
+            return Object.fromEntries(settings.map(row => [row.Variable_name, row.Value]));
+        }
+
+        // The server completes the DDL before the native executor sees the simulated interruption.
+        vi.spyOn(executing, 'query').mockImplementation(async (sql, values, structured?: true) => {
+            if (displaySetup.length && initialDisplay === undefined) {
+                for (const setup of displaySetup) await query(setup);
+                initialDisplay = await readDisplay();
+            }
+            const checkpoint = statement.test(sql);
+            if (initialDisplay !== undefined && /^CREATE (?:TABLE `|TRIGGER )/u.test(sql)) {
+                expect(await readDisplay()).toEqual(initialDisplay);
+            }
+            const result = structured ? await query(sql, values, true) : await query(sql, values);
+            if (checkpoint) throw fault;
+            return result;
+        });
+        return executing;
+    });
+    try {
+        await expect(run()).rejects.toBe(fault);
+    } finally {
+        runners.mockRestore();
+    }
+
+    // Release the interrupted executor's connection so subsequent assertions are fresh native operations.
+    await source.destroy();
+    await source.initialize();
 }
 
 describe('read-only legacy permission conversion preparation', () => {
@@ -1147,6 +1217,251 @@ describe('read-only legacy permission conversion preparation', () => {
         }
     }), 120_000);
 
+    /** Resume actual committed UUID conversion steps through a fresh native executor on the registered baseline. */
+    it('[mysql] resumes interrupted UUID writes against the registered baseline', withIntegrationDatabaseFixture(async () => {
+        const connection = AppDataSource.options;
+        const ordinaryOptions = OperatorDataSource.options;
+        if ((connection.type !== 'mariadb' && connection.type !== 'mysql')
+            || (ordinaryOptions.type !== 'mariadb' && ordinaryOptions.type !== 'mysql')
+            || typeof connection.database !== 'string' || !/test/i.test(connection.database)
+            || connection.database !== process.env.TEST_DB_NAME || await runner.getCurrentDatabase() !== connection.database) {
+            throw new Error('UUID continuation requires the selected disposable database');
+        }
+        const {type, host, port, username, password, database} = connection;
+        const uuid = CanonicalUuidPermissionStorage1794787200000;
+        const preceding = migrations.slice(0, migrations.indexOf(uuid));
+        const options = {...ordinaryOptions, type, host, port, username, password, database};
+        const prior = new DataSource({...options, migrations: preceding});
+        const reference = new DataSource({...options, migrations: []});
+        const guestId = randomUUID().toUpperCase();
+        const profileId = randomUUID().toUpperCase();
+        const eventId = randomUUID().toUpperCase();
+        const opaque = randomUUID().toUpperCase();
+        const updatedAt = '2026-06-01 12:34:56.123456';
+
+        /** Read actual UUID relationships and actions from the server, independent of frozen migration metadata. */
+        function references() {
+            return runner.query(`SELECT k.TABLE_NAME AS tableName, k.CONSTRAINT_NAME AS name, k.COLUMN_NAME AS columnName,
+                k.REFERENCED_TABLE_NAME AS parent, k.REFERENCED_COLUMN_NAME AS parentColumn,
+                r.DELETE_RULE AS onDelete, r.UPDATE_RULE AS onUpdate
+                FROM information_schema.KEY_COLUMN_USAGE k JOIN information_schema.REFERENTIAL_CONSTRAINTS r
+                ON r.CONSTRAINT_SCHEMA = k.CONSTRAINT_SCHEMA AND r.TABLE_NAME = k.TABLE_NAME AND r.CONSTRAINT_NAME = k.CONSTRAINT_NAME
+                WHERE k.TABLE_SCHEMA = DATABASE() AND k.REFERENCED_TABLE_SCHEMA = DATABASE()
+                    AND LEFT(k.TABLE_NAME, 11) <> 'permission_'
+                ORDER BY BINARY k.TABLE_NAME, BINARY k.CONSTRAINT_NAME, k.ORDINAL_POSITION`);
+        }
+
+        /** Keep physical identity spelling separate from the business values checked across each interruption. */
+        async function retainedRows() {
+            return {
+                guest: await runner.query('SELECT LOWER(id) AS id, token FROM guests'),
+                profile: await runner.query(`SELECT LOWER(id) AS id, LOWER(guest_id) AS guestId,
+                    CAST(updated_at AS CHAR) AS updatedAt FROM profiles`),
+                event: await runner.query('SELECT LOWER(id) AS id, LOWER(owner_id) AS ownerId, title FROM events'),
+                invoice: await runner.query(`SELECT id, CAST(amount AS CHAR) AS amount, proof_path AS path,
+                    LOWER(recorded_by_profile_id) AS recordedBy FROM event_invoices`),
+            };
+        }
+
+        /** Use the ordinary native executor and release its connection after the observed SQL boundary. */
+        async function interruptAfter(statement: RegExp, atLedger = false): Promise<void> {
+            const source = new DataSource({...options, migrations: [...preceding, uuid]});
+            const fault = new Error('Fixture interruption at ' + statement.source);
+            let encountered = false;
+            const create = source.createQueryRunner.bind(source);
+            const runners = vi.spyOn(source, 'createQueryRunner').mockImplementation(mode => {
+                const executing = create(mode);
+                const query = executing.query.bind(executing);
+                vi.spyOn(executing, 'query').mockImplementation(async (sql, values, structured?: true) => {
+                    const matches = !encountered && statement.test(sql) && (!atLedger || values?.includes(uuid.name));
+                    if (matches && atLedger) {
+                        encountered = true;
+                        throw fault;
+                    }
+                    const result = structured ? await query(sql, values, true) : await query(sql, values);
+                    if (matches) {
+                        encountered = true;
+                        throw fault;
+                    }
+                    return result;
+                });
+                return executing;
+            });
+            try {
+                await source.initialize();
+                await expect(source.runMigrations()).rejects.toBe(fault);
+                expect(encountered).toBe(true);
+            } finally {
+                runners.mockRestore();
+                if (source.isInitialized) await source.destroy();
+            }
+        }
+
+        try {
+            await reference.initialize();
+            await reference.dropDatabase();
+            await installReleasedCheckpoint(await readReleasedCheckpoint(type));
+            const originalHistory = await seedRepresentativeBaselineHistory(reference);
+            await runner.query('INSERT INTO guests (id, username, token) VALUES (?, ?, ?)', [guestId, 'Retained guest', opaque]);
+            await runner.query('INSERT INTO profiles (id, name, guest_id, default_for_owner, updated_at) VALUES (?, ?, ?, 1, ?)',
+                [profileId, 'Retained Profile', guestId, updatedAt]);
+            await runner.query('INSERT INTO events (id, title, owner_id, start_date, end_date) VALUES (?, ?, ?, ?, ?)',
+                [eventId, 'Retained Event', profileId, '2026-06-01', '2026-06-02']);
+            await runner.query('INSERT INTO event_invoices (id, amount, proof_path, recorded_by_profile_id) VALUES (3, 12.34, ?, ?)',
+                ['proofs/Retained.pdf', profileId]);
+            await prior.initialize();
+            expect((await prior.runMigrations()).map(entry => entry.name)).toEqual(baselineSequence.slice(0, preceding.length));
+            await prior.destroy();
+            const recorded = await readNativeFixtureHistory();
+            expect(recorded.slice(0, originalHistory.length)).toEqual(originalHistory);
+            const originalReferences = await references();
+            const originalRows = await retainedRows();
+
+            // Every positive interruption is an actual committed prefix. The executor cannot advance the ledger yet.
+            for (const statement of [
+                /^ALTER TABLE `[^\x60]+` DROP FOREIGN KEY /u,
+                /^ALTER TABLE `[^\x60]+` MODIFY /u,
+                /^UPDATE `guests` SET /u,
+                /^ALTER TABLE `[^\x60]+` ADD CONSTRAINT /u,
+            ]) {
+                await interruptAfter(statement);
+                expect(await readNativeFixtureHistory()).toEqual(recorded);
+                expect(await retainedRows()).toEqual(originalRows);
+            }
+            await interruptAfter(/^INSERT INTO .*migrations`/u, true);
+            expect(await readNativeFixtureHistory()).toEqual(recorded);
+            expect(await references()).toEqual(originalReferences);
+            expect(await retainedRows()).toEqual(originalRows);
+
+            // Once the observed schema is complete, native retry records the migration exactly once without changing rows.
+            const source = new DataSource({...options, migrations: [...preceding, uuid]});
+            try {
+                await source.initialize();
+                expect((await source.runMigrations()).map(entry => entry.name)).toEqual([uuid.name]);
+                const finalHistory = await readNativeFixtureHistory();
+                expect(finalHistory.slice(0, recorded.length)).toEqual(recorded);
+                expect(finalHistory.slice(recorded.length).map(entry => entry.name)).toEqual([uuid.name]);
+                expect(await references()).toEqual(originalReferences);
+                expect(await retainedRows()).toEqual(originalRows);
+                expect(await runner.query('SELECT id, token FROM guests')).toEqual([{id: guestId.toLowerCase(), token: opaque}]);
+                expect((await runner.getTable('profiles'))!.findColumnByName('guest_id'))
+                    .toMatchObject({type: 'varchar', length: '36', charset: 'ascii', collation: 'ascii_general_ci', isNullable: true});
+                const complete = await snapshotMigrationDatabase(runner);
+                expect(await source.runMigrations()).toEqual([]);
+                expect(await snapshotMigrationDatabase(runner)).toEqual(complete);
+            } finally {
+                if (source.isInitialized) await source.destroy();
+            }
+        } finally {
+            try {
+                if (prior.isInitialized) await prior.destroy();
+            } finally {
+                if (reference.isInitialized) {
+                    try { await reference.synchronize(true); }
+                    finally { await reference.destroy(); }
+                }
+            }
+        }
+    }), 120_000);
+
+    /** Refuse incomplete or unclassified registered UUID states before the first migration write. */
+    it('[mysql] refuses incomplete or unclassified registered UUID recovery states before writes', withIntegrationDatabaseFixture(async () => {
+        const connection = AppDataSource.options;
+        const ordinaryOptions = OperatorDataSource.options;
+        if ((connection.type !== 'mariadb' && connection.type !== 'mysql')
+            || (ordinaryOptions.type !== 'mariadb' && ordinaryOptions.type !== 'mysql')
+            || typeof connection.database !== 'string' || !/test/i.test(connection.database)
+            || connection.database !== process.env.TEST_DB_NAME || await runner.getCurrentDatabase() !== connection.database) {
+            throw new Error('UUID recovery refusal requires the selected disposable database');
+        }
+        const {type, host, port, username, password, database} = connection;
+        const options = {...ordinaryOptions, type, host, port, username, password, database};
+        const preceding = migrations.slice(0, migrations.indexOf(CanonicalUuidPermissionStorage1794787200000));
+        const prior = new DataSource({...options, migrations: preceding});
+        const reference = new DataSource({...options, migrations: []});
+        const uuid = new CanonicalUuidPermissionStorage1794787200000();
+
+        /** Observe actual SQL and retain the exact incomplete schema, data and ledger on refusal. */
+        async function expectRefusal(message: string): Promise<void> {
+            const before = await snapshotMigrationDatabase(runner);
+            const queries = vi.spyOn(runner, 'query');
+            try {
+                await expect(uuid.up(runner)).rejects.toThrow(message);
+                expect(queries.mock.calls.filter(([sql]) => /^\s*(?:CREATE|ALTER|DROP|UPDATE|INSERT|DELETE)\s/iu.test(sql))).toEqual([]);
+            } finally {
+                queries.mockRestore();
+            }
+            expect(await snapshotMigrationDatabase(runner)).toEqual(before);
+        }
+
+        try {
+            await reference.initialize();
+            await reference.dropDatabase();
+            const released = await readReleasedCheckpoint(type);
+            await installReleasedCheckpoint(released);
+            const originalHistory = await seedRepresentativeBaselineHistory(reference);
+            const guestId = randomUUID();
+            const profileId = randomUUID();
+            await runner.query('INSERT INTO guests (id, username, token) VALUES (?, ?, ?)', [guestId, 'Retained Guest', randomUUID()]);
+            await runner.query('INSERT INTO profiles (id, name, guest_id, default_for_owner) VALUES (?, ?, ?, 1)',
+                [profileId, 'Retained Profile', guestId]);
+            await prior.initialize();
+            expect((await prior.runMigrations()).map(entry => entry.name)).toEqual(baselineSequence.slice(0, preceding.length));
+            await prior.destroy();
+            const recorded = await readNativeFixtureHistory();
+            expect(recorded.slice(0, originalHistory.length)).toEqual(originalHistory);
+
+            // The legacy audience store has no FK, so the complete FK graph cannot prove its presence.
+            const [legacy] = await runner.query('SHOW CREATE TABLE entity_permissions') as Array<Record<string, string>>;
+            const definition = legacy?.['Create Table'];
+            if (!definition) throw new Error('Expected the registered legacy audience table');
+            await runner.query('DROP TABLE entity_permissions');
+            await expectRefusal('missing baseline table entity_permissions');
+            await runner.query(definition);
+
+            // Canonical columns and keys are complete before the next phase creates normalized policy tables.
+            const interruption = new Error('Fixture interruption before normalized storage creation');
+            const query = runner.query.bind(runner);
+            const observer = vi.spyOn(runner, 'query').mockImplementation((sql, values, structured?: true) => {
+                if (/^CREATE TABLE `permission_/u.test(sql)) throw interruption;
+                return structured ? query(sql, values, true) : query(sql, values);
+            });
+            try {
+                await expect(uuid.up(runner)).rejects.toBe(interruption);
+            } finally {
+                observer.mockRestore();
+            }
+            expect(await readNativeFixtureHistory()).toEqual(recorded);
+
+            // Canonical identity storage does not replace the required Activity capacity protection.
+            await runner.query('DROP TRIGGER trg_check_slot_role_limit');
+            await expectRefusal('unclassified trigger dependencies');
+            expect(await readNativeFixtureHistory()).toEqual(recorded);
+            await runner.query(released.triggerDdl);
+
+            const key = (await runner.getTable('profiles'))?.foreignKeys.find(candidate =>
+                candidate.columnNames.join() === 'guest_id' && candidate.referencedTableName === 'guests');
+            if (!key?.name) throw new Error('Expected the frozen Profile-to-Guest reference');
+            await runner.query(`ALTER TABLE profiles DROP FOREIGN KEY ${runner.dataSource.driver.escape(key.name)}`);
+            await runner.query(`CREATE TABLE uuid_fixture_unknown_incoming (
+                id int NOT NULL PRIMARY KEY, profile_id varchar(36) CHARACTER SET ascii COLLATE ascii_general_ci NOT NULL,
+                CONSTRAINT uuid_fixture_unknown_incoming_profile FOREIGN KEY (profile_id) REFERENCES profiles(id)
+                ) ENGINE=InnoDB`);
+            await runner.query('INSERT INTO uuid_fixture_unknown_incoming (id, profile_id) VALUES (?, ?)', [1, profileId]);
+            await expectRefusal('unclassified physical reference');
+            expect(await readNativeFixtureHistory()).toEqual(recorded);
+        } finally {
+            try {
+                if (prior.isInitialized) await prior.destroy();
+            } finally {
+                if (reference.isInitialized) {
+                    try { await reference.synchronize(true); }
+                    finally { await reference.destroy(); }
+                }
+            }
+        }
+    }), 120_000);
+
     /** Refuse server-level engine restrictions before touching application objects. */
     it('refuses InnoDB unavailability or substitution before baseline writes', withIntegrationDatabaseFixture(async () => {
         const migration = new EstablishBaseline1790985600001();
@@ -1267,6 +1582,98 @@ describe('read-only legacy permission conversion preparation', () => {
                 }
             }
         }
+    }), 120_000);
+
+    /** Continue exact fresh setup through the first table, final table and completed trigger boundaries. */
+    it('[mysql] resumes interrupted fresh baseline setup through TypeORM', withIntegrationDatabaseFixture(async () => {
+        await withFreshBaselineFixture(async native => {
+            await interruptBaselineAfter(native, /^CREATE TABLE `entity_permissions` /u, () => native.runMigrations());
+            expect((await snapshotMigrationDatabase(runner)).map(table => table.name)).toEqual(['entity_permissions', 'migrations']);
+            expect(await readNativeFixtureHistory()).toEqual([]);
+
+            // An otherwise matching first step cannot be adopted with a different width or collation.
+            for (const definition of ['varchar(31) NOT NULL', 'varchar(32) COLLATE utf8mb4_bin NOT NULL']) {
+                await runner.query(`ALTER TABLE entity_permissions MODIFY entity_type ${definition}`);
+                const mismatched = await snapshotMigrationDatabase(runner);
+                await expect(native.runMigrations()).rejects.toThrow('table definition differs for entity_permissions');
+                expect(await snapshotMigrationDatabase(runner)).toEqual(mismatched);
+            }
+            await runner.query('ALTER TABLE entity_permissions MODIFY entity_type varchar(32) COLLATE utf8mb4_unicode_ci NOT NULL');
+
+            // Retry with the server's nondefault display settings, then stop again before trigger creation.
+            const displaySetup = ['SET SESSION sql_quote_show_create = 0'];
+            if (native.options.type === 'mariadb') {
+                displaySetup.push("SET SESSION sql_mode = 'ANSI_QUOTES,NO_FIELD_OPTIONS,NO_KEY_OPTIONS,NO_TABLE_OPTIONS'");
+            } else {
+                displaySetup.push("SET SESSION sql_mode = 'ANSI_QUOTES'");
+                const options: MigrationSessionSettingRow[] = await runner.query(`SHOW SESSION VARIABLES
+                    WHERE Variable_name IN ('show_create_table_skip_secondary_engine', 'show_create_table_verbosity')`);
+                if (options.some(option => option.Variable_name === 'show_create_table_skip_secondary_engine')) {
+                    displaySetup.push('SET SESSION show_create_table_skip_secondary_engine = 1');
+                }
+                if (options.some(option => option.Variable_name === 'show_create_table_verbosity')) {
+                    displaySetup.push('SET SESSION show_create_table_verbosity = 1');
+                }
+            }
+            await interruptBaselineAfter(native, /^CREATE TABLE `activity_assignment_roles` /u, () => native.runMigrations(), displaySetup);
+            const completeTables = await snapshotMigrationDatabase(runner, name => name !== 'migrations');
+            expect(completeTables.map(table => table.name)).toEqual(Object.keys(baselineSchema.mysql).sort());
+            expect(completeTables.every(table => table.triggers.length === 0)).toBe(true);
+            expect(await readNativeFixtureHistory()).toEqual([]);
+
+            // Even an exact complete schema is foreign to fresh setup while application rows exist.
+            const guestId = randomUUID();
+            await runner.query('INSERT INTO guests (id, username, token) VALUES (?, ?, ?)', [guestId, 'fixture-guest', 'fixture-token']);
+            const populated = await snapshotMigrationDatabase(runner);
+            await expect(native.runMigrations()).rejects.toThrow('table guests contains application rows');
+            expect(await snapshotMigrationDatabase(runner)).toEqual(populated);
+            await runner.query('DELETE FROM guests WHERE id = ?', [guestId]);
+
+            // Lose the trigger result as well. The next invocation must preserve the same trigger and all tables.
+            await interruptBaselineAfter(native, /^CREATE TRIGGER trg_check_slot_role_limit\s/u, () => native.runMigrations());
+            const completed = await snapshotMigrationDatabase(runner, name => name !== 'migrations');
+            expect(completed.flatMap(table => table.triggers)).toHaveLength(1);
+            expect(completed.map(({triggers: _, ...table}) => table))
+                .toEqual(completeTables.map(({triggers: _, ...table}) => table));
+            expect(await readNativeFixtureHistory()).toEqual([]);
+            expect((await native.runMigrations()).map(entry => entry.name)).toEqual([baselineSequence[0]]);
+            expect((await readNativeFixtureHistory()).map(entry => entry.name)).toEqual([baselineSequence[0]]);
+            expect(await snapshotMigrationDatabase(runner, name => name !== 'migrations')).toEqual(completed);
+        });
+    }), 120_000);
+
+    /** Complete native fresh reversal only after the physical drop is already complete. */
+    it('[mysql] records interrupted fresh baseline reversal through TypeORM', withIntegrationDatabaseFixture(async () => {
+        await withFreshBaselineFixture(async native => {
+            expect((await native.runMigrations()).map(entry => entry.name)).toEqual([baselineSequence[0]]);
+            const recorded = await readNativeFixtureHistory();
+            await interruptBaselineAfter(native, /^DROP TABLE `activity_assignment_roles`,/u, () => native.undoLastMigration());
+            expect((await snapshotMigrationDatabase(runner)).map(table => table.name)).toEqual(['migrations']);
+            expect(await readNativeFixtureHistory()).toEqual(recorded);
+
+            // An exact remaining baseline table still makes the interrupted reverse ambiguous.
+            const {type} = AppDataSource.options;
+            expect(type === 'mariadb' || type === 'mysql').toBe(true);
+            await runner.query(baselineSchema[type === 'mariadb' ? 'mariadb' : 'mysql'].entity_permissions);
+            const partial = await snapshotMigrationDatabase(runner);
+            await expect(native.undoLastMigration()).rejects.toThrow('Cannot revert fresh baseline setup with an unexpected table inventory');
+            expect(await snapshotMigrationDatabase(runner)).toEqual(partial);
+            await runner.query('DROP TABLE entity_permissions');
+
+            // Tables alone do not define an empty application schema.
+            await runner.query('CREATE PROCEDURE baseline_reversal_fixture() SELECT 1');
+            try {
+                await expect(native.undoLastMigration()).rejects.toThrow('Cannot revert fresh baseline setup with an unexpected table inventory');
+                expect(await readNativeFixtureHistory()).toEqual(recorded);
+            } finally {
+                await runner.query('DROP PROCEDURE baseline_reversal_fixture');
+            }
+
+            // The regular native executor removes the same record and writes no application objects.
+            await native.undoLastMigration();
+            expect(await readNativeFixtureHistory()).toEqual([]);
+            expect((await snapshotMigrationDatabase(runner)).map(table => table.name)).toEqual(['migrations']);
+        });
     }), 120_000);
 
     /** Revert the first migration's own schema and retain the adopted installation's tables and ledger. */

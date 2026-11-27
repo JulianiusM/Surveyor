@@ -579,8 +579,8 @@ Remove disposable test data according to normal application and retention proced
 
 ## Backup procedure
 
-Take a consistent backup before every upgrade and on the normal schedule. Stopping the service is the supported way to
-keep database records and uploaded files synchronized during the snapshot.
+Take consistent backups on the normal schedule. Take a consistent pre-upgrade backup if you need an exact restore point.
+Stop the service during a snapshot to keep database records and uploaded files synchronized.
 
 ### 1. Prepare credentials and destination
 
