@@ -42,6 +42,8 @@ import * as driverService from '../../src/backend/modules/database/services/Driv
 import {withLockedPermissionWrite} from '../../src/backend/modules/database/services/EntityAdminService';
 import * as eventService from '../../src/backend/modules/database/services/EventService';
 import * as packingService from '../../src/backend/modules/database/services/PackingService';
+import {rotateFrontendSessionContext} from '../../src/backend/modules/lib/identity/frontendSession';
+import {persistSession} from '../../src/backend/modules/lib/identity/session';
 import {readPermissionListSettings} from '../../src/backend/modules/lists/metadata';
 import {writePermissionDecisions} from '../../src/backend/modules/permissions/management/policies';
 import {inlinePolicyData} from '../factories/permissionStorageFactory';
@@ -102,7 +104,28 @@ afterAll(
  */
 describe('event user stories', () => {
 
-    /** A parent owner needs protected Delete for every independently owned cascading tool. */
+    /** Keep the original stored Session check even when authority comes entirely from Everyone. */
+    it('rejects an obsolete Profile-less Session before a public Event deletion', withIntegrationDatabaseFixture(async function publicEventDeletion() {
+        const eventId = await createIntegrationEvent(owner.id, 'Public Delete with a stored Session');
+        const resource = {resourceType: 'event' as const, resourceId: eventId};
+        await withLockedPermissionWrite(resource, [], manager =>
+            writePermissionDecisions(manager, resource, {kind: 'audience', audience: 'everyone'}, [
+                {capability: 'resource.read', responsibility: 'use', value: 'allow'},
+                {capability: 'resource.delete', responsibility: 'use', value: 'allow'},
+            ]));
+        const request = await persistIntegrationPermissionSession();
+        const previous = captureApiSessionAdmission(request);
+
+        // Rotate only the stored request generation. The Everyone grants would otherwise permit deletion.
+        rotateFrontendSessionContext(request.session);
+        await persistSession(request.session);
+        await expect(removePreparedEvent(eventId, previous)).rejects.toMatchObject({code: 'SESSION_CONTEXT_CHANGED'});
+        expect(await eventService.getEventById(eventId)).not.toBeNull();
+        await removePreparedEvent(eventId, captureApiSessionAdmission(request));
+        expect(await eventService.getEventById(eventId)).toBeNull();
+    }));
+
+    /** An Event's Delete grant does not supply a linked tool's independent authority. */
     it('checks every linked tool owner before an Event cascade clears any rows or access', withIntegrationDatabaseFixture(async function eventCascadeAuthority() {
         const eventId = await createIntegrationEvent(owner.id, 'Protected Event cascade');
         const activityId = randomUUID();
@@ -119,7 +142,7 @@ describe('event user stories', () => {
         ]);
         const originalGroups = await Promise.all(permissionGroups.map(group => groups.findOneByOrFail({id: group.id})));
 
-        // A real named Packing editor can archive and share the title grant, while protected Delete requires its owner.
+        // The named Packing editor can archive and share the title grant, while only the actual owner has Delete here.
         const packingResource = {resourceType: 'packing' as const, resourceId: packingId};
         await withLockedPermissionWrite(packingResource, [owner.id], manager =>
             writePermissionDecisions(manager, packingResource, {kind: 'personal', profileId: owner.id}, [

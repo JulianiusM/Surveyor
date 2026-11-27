@@ -304,9 +304,58 @@ const maxIdentity = 0x7fff_ffff;
 const reversedAudiences: ReadonlyMap<string, string> = new Map([
     ['everyone', 'public'], ['profile', 'guest'], ['fullAccount', 'authenticated'], ['participant', 'participant'],
 ]);
-const rollbackAudiencePriority: ReadonlyMap<string, number> = new Map([
-    ['everyone', 0], ['profile', 1], ['guest', 2], ['fullAccount', 2], ['participant', 3],
+const rollbackSourcePriority: ReadonlyMap<string, number> = new Map([
+    ['everyone', 0], ['profile', 1], ['guest', 2], ['fullAccount', 2], ['participant', 3], ['group', 4], ['personal', 5],
 ]);
+
+// Reverse the effects of the predecessor's coarse bits, including information it delivered
+// with the operation and Reads the current operation requires. These are frozen to the
+// two application versions at this migration boundary.
+const rollbackRead = ['resource.read'] as const;
+const rollbackDescription = [...rollbackRead, 'description.read'] as const;
+const rollbackActivityText = [...rollbackRead, 'activity.sharedText.read'] as const;
+const rollbackEventParticipants = ['participants.read', 'event.attendance.read', 'event.contacts.read', 'event.dietary.read'] as const;
+const rollbackEventConfigure = LEGACY_PERMISSION_BITS.editMetadata | LEGACY_PERMISSION_BITS.editCapacity | LEGACY_PERMISSION_BITS.manageRequirements;
+
+const rollbackOperations: Readonly<Record<PermissionConversionHost, PermissionConversionBitMap>> = {
+
+    // These finite operation pairs match in both directions. Reverse prerequisites are checked separately.
+    packing: legacyUse.packing,
+    drivers: legacyUse.drivers,
+    activity: legacyUse.activity,
+
+    // The predecessor's attachment bit could expose linked cards without checking each child's Read.
+    event: {
+        ...sharedRoot,
+        [rollbackEventConfigure]: ['resource.header.edit', 'resource.archive.manage', 'event.configure'],
+        [LEGACY_PERMISSION_BITS.manageRegistrations]: [eventCoordination],
+        [LEGACY_PERMISSION_BITS.register]: ['self.contribute'],
+        [LEGACY_PERMISSION_BITS.exportData]: ['resource.export'],
+        [LEGACY_PERMISSION_BITS.view]: ['resource.read'],
+        [LEGACY_PERMISSION_BITS.viewParticipants]: rollbackEventParticipants,
+    },
+};
+
+const rollbackRootReads: PermissionConversionBitMap = {
+    [LEGACY_PERMISSION_BITS.editDescription]: rollbackDescription,
+    [LEGACY_PERMISSION_BITS.duplicate]: rollbackDescription,
+    [LEGACY_PERMISSION_BITS.view]: rollbackDescription,
+};
+const rollbackOperationReads: Readonly<Record<PermissionConversionHost, PermissionConversionBitMap>> = {
+    packing: rollbackRootReads,
+    drivers: rollbackRootReads,
+    activity: {
+        ...rollbackRootReads,
+        [LEGACY_PERMISSION_BITS.view]: [...rollbackDescription, 'activity.sharedText.read'],
+        [LEGACY_PERMISSION_BITS.manageRequirements]: rollbackActivityText,
+        [LEGACY_PERMISSION_BITS.exportData]: [...rollbackDescription, 'activity.sharedText.read', 'participants.read'],
+    },
+    event: {
+        ...rollbackRootReads,
+        [LEGACY_PERMISSION_BITS.manageRegistrations]: [...rollbackRead, 'event.attendance.read'],
+        [LEGACY_PERMISSION_BITS.exportData]: [...rollbackDescription, ...rollbackEventParticipants],
+    },
+};
 
 /** Keep exact reconciliation evidence out of the ordinary error message and serialization. */
 function refuse(reason: string, evidence?: PermissionConversionRefusalEvidence): never {
@@ -1183,21 +1232,23 @@ function readRollbackPolicyCells(row: Pick<PermissionConversionStoredPolicy, 'ca
     return {allow, deny, unavailable: false};
 }
 
-/** Select old bits only when every new decision represented by the whole bit is a safe positive grant. */
-function rollbackMask(host: PermissionConversionHost, allowed: ReadonlySet<string>, blocked: ReadonlySet<string>): number {
-
-    // Configure Event requires an indivisible three-bit combination in the predecessor.
-    const configure = eventConfigureSources.reduce((mask, source) => mask | Number(source.bit), 0);
-    const bits = Object.values(LEGACY_PERMISSION_BITS);
-    const candidates = host === 'event' ? [...bits.filter(bit => !(bit & configure)), configure] : bits;
+/** Select representable bits while enforcing the current Reads the older operations did not check. */
+function rollbackMask(host: PermissionConversionHost, allowed: ReadonlySet<string>, blocked: ReadonlySet<string>,
+    prerequisiteReads: ReadonlySet<string>): number {
+    if (blocked.has('*')) return 0;
     let mask = 0;
-    for (const bit of candidates) {
-        const {cells, unresolved} = mapPermissionConversionMask(host, String(bit));
-        if (!cells.length || unresolved.length) continue;
 
-        // Old bits combine operations and delegation responsibilities that can now vary independently.
-        const keys = cells.map(cell => permissionPairKey(cell.capability, cell.responsibility));
-        if (keys.every(key => allowed.has(key) && !blocked.has(key))) mask |= bit;
+    // Old unrestricted delegation and Event administration cannot be expressed as
+    // equivalent grants by selecting a finite set of current operation Allows.
+    for (const [bit, operations] of Object.entries(rollbackOperations[host])) {
+        const uses = operations.map(operation => permissionPairKey(operation, 'use'));
+        if (!uses.every(key => allowed.has(key) && !blocked.has(key))) continue;
+
+        // The effect still belongs to this row. Only its prerequisites can be
+        // supplied by a lower audience guaranteed to apply to all recipients.
+        const reads = (rollbackOperationReads[host][Number(bit)] ?? rollbackRead)
+            .map(capability => permissionPairKey(capability, 'use'));
+        if (reads.every(key => !blocked.has(key) && (allowed.has(key) || prerequisiteReads.has(key)))) mask |= Number(bit);
     }
     return mask;
 }
@@ -1234,19 +1285,21 @@ async function readRollbackDenials(runner: QueryRunner, personal: readonly Permi
 
     // Group and named decisions can qualify within any identified audience. Their Allows
     // do not create persistent grants for other subjects during rollback.
-    for (const row of [...audience, ...personal, ...groups]) {
+    function record(row: Pick<PermissionConversionStoredPolicy, 'resourceType' | 'resourceId' | 'canonical' | 'layout' | 'allowBytes' | 'denyBytes'>,
+        subject: string) {
         const {deny, unavailable} = readRollbackPolicyCells(row);
         if (unavailable) deny.add('*');
-        if (!deny.size) continue;
+        if (!deny.size) return;
         const resource = rollbackRootKey(row.resourceType, row.resourceId);
-        const subject = 'subject' in row && typeof row.subject === 'string' && rollbackAudiencePriority.has(row.subject)
-            ? row.subject : 'named';
         const bySubject = byResource.get(resource) ?? new Map<string, Set<string>>();
         const keys = bySubject.get(subject) ?? new Set<string>();
         for (const key of deny) keys.add(key);
         bySubject.set(subject, keys);
         byResource.set(resource, bySubject);
     }
+    for (const row of audience) record(row, row.subject);
+    for (const row of groups) record(row, 'group');
+    for (const row of personal) record(row, 'personal');
     return byResource;
 }
 
@@ -1285,13 +1338,39 @@ async function readInheritedRollbackDenials(runner: QueryRunner, roots: Awaited<
 function rollbackAudienceDenials(row: PermissionConversionStoredPolicy, own: ReadonlySet<string>,
     denials: ReadonlyMap<string, ReadonlySet<string>> | undefined, inherited: ReadonlySet<string> | undefined): Set<string> {
     const blocked = new Set(own);
-    const priority = rollbackAudiencePriority.get(row.subject)!;
+    const priority = rollbackSourcePriority.get(row.subject)!;
     for (const [subject, keys] of denials ?? []) {
-        if (subject === row.subject || (rollbackAudiencePriority.get(subject) ?? 4) <= priority) continue;
+        const rank = rollbackSourcePriority.get(subject)!;
+        if (subject === row.subject || rank <= priority) continue;
         for (const key of keys) blocked.add(key);
     }
     for (const key of inherited ?? []) blocked.add(key);
     return blocked;
+}
+
+/** Find prerequisite Allows every recipient of the row can use, even if the row does not own them. */
+function rollbackPrerequisiteReads(resource: string, priority: number, broad: ReadonlyMap<string, ReturnType<typeof readRollbackPolicyCells>>,
+    denials: ReadonlyMap<string, ReadonlySet<string>> | undefined, inherited: ReadonlySet<string> | undefined): Set<string> {
+    const reads = new Set<string>();
+    for (const audience of ['everyone', 'profile']) {
+        if (rollbackSourcePriority.get(audience)! >= priority) break;
+        const source = broad.get(resource + ':' + audience);
+        if (!source) continue;
+        if (source.unavailable) reads.clear();
+        for (const key of source.deny) reads.delete(key);
+        for (const key of source.allow) reads.add(key);
+    }
+
+    // Account-branch, Participant and Group decisions may override those broad Allows.
+    // They contribute no guaranteed positive prerequisite because their membership can change.
+    for (const [subject, keys] of denials ?? []) {
+        const rank = rollbackSourcePriority.get(subject)!;
+        if (rank <= rollbackSourcePriority.get('profile')! || rank >= priority) continue;
+        if (keys.has('*')) reads.clear();
+        for (const key of keys) reads.delete(key);
+    }
+    for (const key of inherited ?? []) reads.delete(key);
+    return reads;
 }
 
 /** Project retained policy headers and safe masks, then drain the normalized tables in the same transaction. */
@@ -1303,17 +1382,21 @@ async function restoreLegacyPermissionRows(runner: QueryRunner): Promise<void> {
     const audience = await readPolicies(runner, false);
     const denials = await readRollbackDenials(runner, personal, audience);
     const inherited = await readInheritedRollbackDenials(runner, roots, denials);
+    const broad = new Map(audience.filter(row => row.subject === 'everyone' || row.subject === 'profile')
+        .map(row => [rollbackRootKey(row.resourceType, row.resourceId) + ':' + row.subject, readRollbackPolicyCells(row)]));
     const personalValues: unknown[][] = [];
     const audienceValues: unknown[][] = [];
 
     // Preserve IDs and tracking for representable subjects, including explicitly empty masks.
     for (const row of personal) {
-        const root = roots.get(rollbackRootKey(row.resourceType, row.resourceId));
+        const key = rollbackRootKey(row.resourceType, row.resourceId);
+        const root = roots.get(key);
         const profile = profiles.get(uuidKey(row.subject));
         if (!root || !profile?.id) continue;
         const {allow, deny} = readRollbackPolicyCells(row);
+        const reads = rollbackPrerequisiteReads(key, rollbackSourcePriority.get('personal')!, broad, denials.get(key), inherited.get(key));
         personalValues.push([row.id, root.type, root.id, profile.id, row.createdBy,
-            rollbackMask(root.type, allow, deny), row.createdAt, row.updatedAt]);
+            rollbackMask(root.type, allow, deny, reads), row.createdAt, row.updatedAt]);
     }
     for (const row of audience) {
         const key = rollbackRootKey(row.resourceType, row.resourceId);
@@ -1322,8 +1405,13 @@ async function restoreLegacyPermissionRows(runner: QueryRunner): Promise<void> {
         if (!root || !subject) continue;
         const {allow, deny} = readRollbackPolicyCells(row);
         const blocked = rollbackAudienceDenials(row, deny, denials.get(key), inherited.get(key));
-        audienceValues.push([row.id, root.type, root.id, subject,
-            blocked.has('*') ? 0 : rollbackMask(root.type, allow, blocked), row.createdAt, row.updatedAt]);
+        const reads = rollbackPrerequisiteReads(key, rollbackSourcePriority.get(row.subject)!, broad, denials.get(key), inherited.get(key));
+
+        // The predecessor also applied a child's Participant mask to its Event owner.
+        // A later relink or cancelled registration can make that owner an extra recipient.
+        // On an Event itself, both versions already grant its owner authority independently.
+        const mask = row.subject === 'participant' && root.type !== 'event' ? 0 : rollbackMask(root.type, allow, blocked, reads);
+        audienceValues.push([row.id, root.type, root.id, subject, mask, row.createdAt, row.updatedAt]);
     }
 
     await insertConversionRows(runner, legacyPersonal,

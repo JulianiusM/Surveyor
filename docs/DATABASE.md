@@ -103,8 +103,10 @@ The check accepts another default engine if the server still honors explicit Inn
 confirm the existing Surveyor tables also use InnoDB. That inventory check concerns tables already on disk.
 
 Fresh setup creates the Activity capacity trigger. On hosted MySQL with binary logging, confirm that the migration
-account can create the trigger under the server's logging policy. When upgrading from the baseline, verify that the existing trigger
-and its definer survive backup and restore. The migration retains that trigger.
+account can create the trigger under the server's logging policy. When upgrading from the baseline, verify that
+`trg_check_slot_role_limit` on `activity_assignment_roles` and its definer survive backup and restore. The baseline
+adoption checks the trigger's timing, event, table and body before accepting the existing ledger. Investigate any
+failure with writers stopped before continuing. Confirm the definer separately for the deployment account.
 
 Restrict MariaDB to the application network, require transport security when the connection crosses an untrusted
 network, and include the database in normal monitoring and backup policy.

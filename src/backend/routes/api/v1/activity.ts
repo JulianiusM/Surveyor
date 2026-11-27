@@ -227,7 +227,7 @@ function bindActivityRequirements(router: Router): void {
 function bindPreparedActivityLifecycle(prepared: Router): void {
     prepared.delete('/:planId', asyncHandler(async function deleteActivityPlan(req, res) {
         const admission = captureApiSessionAdmission(req);
-        await requireApiContext(req, res, true);
+        await requireApiContext(req, res);
         validateOperationRequest(req, 'deleteActivityPlan');
         const reply = prepareValidatedJson(req, 'deleteActivityPlan', 200, {changed: true});
         await removePermissionActivityPlan(String(req.params.planId), admission);

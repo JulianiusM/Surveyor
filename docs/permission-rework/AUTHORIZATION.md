@@ -17,6 +17,37 @@ original conversation, not another answer with the same identifier. An agent's i
 check supplies no approval. Superseded instructions, implementation findings and execution evidence are consolidated
 in [HISTORY](history/HISTORY.md); the [plan](IMPLEMENTATION_PLAN.md) owns present status.
 
+## Operative amendment: R4 populated baseline verification — 2026-11-27
+
+The maintainer approved R4, one further exact invocation of the corrected populated baseline round trip on
+disposable MariaDB and one on prepared MySQL. Preserve earlier attempt and R3 records. Keep the original
+assertions and timeout. This approval covers only the two focused invocations.
+
+## Operative amendment: Delete actor eligibility and final verification — 2026-11-27
+
+The maintainer rejected R1 and directed normalized permanent Delete to follow ordinary Read and its configured
+Delete grant for any eligible viewer, including Everyone. A command that needs an actor or owner, such as
+Duplicate creation, keeps its own prerequisite. Preserve independent child Delete and the native Survey rules.
+
+The maintainer rejected R2. Keep native best-effort reversal without adding a separate recovery or service
+admission condition or retaining older records, backups or implementations for the rollback mechanism.
+
+The maintainer approved R3, one final source-bound disposable batch with a new ten-minute relative allowance.
+Run complete isolated MariaDB followed by prepared MySQL with its final JSON report after MariaDB cleanup and
+successful build and test prerequisites. Retain the previous verdicts and exact-case attempts.
+
+## Operative amendment: independent production-readiness repairs — 2026-11-27
+
+The maintainer directed implementation of the independent production-readiness repair plan. Correct native
+permission reversal against the predecessor's effective behavior. Preserve representable data and distinguish
+schema reversal from resuming service on the older runtime. Verify the supported baseline's Activity trigger
+before adoption and propagate launch failure and interruption through the settings-aware migration command.
+Reconcile completed Personal removals in the Access draft without losing other edits or bypassing current-value
+comparison. Verify the resulting source-bound candidate on disposable databases.
+
+The later Delete actor and final verification amendment records the decisions on the previously open Profile
+requirement and recovery proposal. Installed writes and publication retain their separate authority.
+
 ## Operative amendment: K1 and V9 integrated verification
 
 The maintainer approved K1. Wait for the existing Close controls to become enabled in the German Settings

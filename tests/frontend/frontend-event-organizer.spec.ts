@@ -46,6 +46,7 @@ import EntityLifecycleActions from '../../src/frontend/components/entity/EntityL
 beforeAll(() => prepareFrontendInputContracts([
     'getEventThingsToDo',
     'deleteEventChild',
+    'deleteEvent',
     'getEvent',
     'getEventSettings',
     'getEventParticipants',
@@ -294,6 +295,49 @@ describe('Event organizer workflows', () => {
             expect(surface.get(`[href="${destination}"]`).text()).toBe('Teilnehmende (PDF)');
         }
         expect(result.request.mock.calls.every(([input]) => (input as Request).method === 'GET')).toBe(true);
+    });
+
+    /** Exercise a confirmed Profile-less removal through the Event Settings control and the shared destination owner. */
+    it('delivers a confirmed anonymous Event deletion to public home', async () => {
+        const settings: EventSettingsContract = {id: eventId, title: 'Public Event', settingsToken: 'public-settings-fixture',
+            headerUrl: null, headerVersion: null, editableFields: [], access: null,
+            capabilities: {editHeader: false, managePermissions: false, duplicate: false, remove: true,
+                manageArchive: false, archive: false, restore: false, manageAutomation: false, export: false},
+            archive: {direct: false, inherited: false, archivedAt: null, autoArchivePaused: false, eventUrl: null}};
+
+        /** Supply context-free replies for the admitted Settings read and exactly the normal Event DELETE. */
+        async function respond(request: Request): Promise<Response> {
+            const path = new URL(request.url).pathname;
+            expect(request.headers.get('X-Surveyor-Context')).toBeNull();
+            expect(request.headers.get('X-CSRF-Token')).toBeNull();
+            if (request.method === 'DELETE') {
+                expect(path).toBe(`/api/v1/events/${eventId}`);
+                return new Response(JSON.stringify({changed: true}), {headers: {'Content-Type': 'application/json'}});
+            }
+            expect(path).toBe(`/api/v1/events/${eventId}/settings`);
+            return new Response(JSON.stringify(settings), {headers: {'Content-Type': 'application/json'}});
+        }
+
+        /** Give the mounted browser a current anonymous Session view without adding a Profile or server permissions. */
+        function selectPublicActor(context: ReturnType<typeof createFrontendContext>): void {
+            context.session.value = {...session, kind: 'anonymous', context: null, csrfToken: null, activeProfile: null,
+                profiles: [], logoutUrl: null};
+        }
+
+        const {router, wrapper, request, context, dispose} = await mountFrontendEvent(EventSettings, respond,
+            {eventId, eventTitle: settings.title, preparedSettings: true}, undefined, true, selectPublicActor);
+        cleanups.push(dispose);
+        router.addRoute({path: '/', component: defineComponent({template: '<p>Public home</p>'})});
+        const surface = new DOMWrapper(document.body);
+        await vi.waitFor(() => expect(button(surface, 'Delete permanently').attributes('disabled')).toBeUndefined());
+        expect(surface.find(`[href="/event/${eventId}/duplicate"]`).exists()).toBe(false);
+
+        // Anonymous success leaves the deleted page and announces the result without reading private Overview.
+        await button(surface, 'Delete permanently').trigger('click');
+        await vi.waitFor(() => expect(router.currentRoute.value.path).toBe('/'));
+        expect(request.mock.calls.filter(([input]) => (input as Request).method === 'DELETE')).toHaveLength(1);
+        expect(request.mock.calls.some(([input]) => new URL((input as Request).url).pathname.endsWith('/overview'))).toBe(false);
+        expect(wrapper.get('[data-frontend-notices] .alert-success').text()).toContain(context.messages.value.t('event.deleted'));
     });
 
     it('shows qualified organizer linked actions and omits them from Event participant cards', async () => {

@@ -189,7 +189,9 @@ npm run typeorm:migrate
 npm run typeorm -- migration:show migrationDataSource.ts
 ```
 
-Retain the complete command output. Do not use `schema:sync`, `schema:drop`, `typeorm:reset-db`, or direct TypeORM CLI
+Retain the complete command output and confirm that the final status has no pending migrations. Treat an interrupted
+command as failed. Confirm that the migration process has stopped, then inspect the schema and ledger before
+continuing. Do not use `schema:sync`, `schema:drop`, `typeorm:reset-db`, or direct TypeORM CLI
 commands on an existing production database.
 
 If migration execution fails, do not start either application version until the schema state is understood. Follow
@@ -308,9 +310,10 @@ confirm the target and matching migration workspace, and run the settings-aware 
 npm run typeorm -- migration:revert migrationDataSource.ts
 ```
 
-Review each step and confirm its schema and ledger result before continuing or starting the older release. Reversion
-uses the database as it stands and can discard fields or records the older schema cannot represent. It does not read
-a backup. Reverting a baseline that created the database drops the tables it created and their contents. Reverting a
+Review each step and confirm its schema and ledger result before continuing. Native reversion uses the current
+database and retains what the older schema can represent. Child Participant policy headers survive with their masks
+cleared because the older Participant audience also admits the Event owner. Reverting a baseline that created the
+database drops the tables it created and their contents. Reverting a
 baseline adopted from the matching existing installation leaves its application tables in place. Use the full restore
 procedure below to recover the exact pre-upgrade database and files. Account separately for any writes after the backup.
 

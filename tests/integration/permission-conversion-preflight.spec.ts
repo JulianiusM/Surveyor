@@ -4,9 +4,12 @@
  * target physical storage. Only the explicit write preparation deletes verified orphans.
  */
 
+import {execFile} from 'node:child_process';
 import {randomUUID} from 'node:crypto';
-import {readFile} from 'node:fs/promises';
+import {mkdtemp, readFile, rmdir, unlink, writeFile} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
 import {join} from 'node:path';
+import {promisify} from 'node:util';
 import type {QueryRunner} from 'typeorm';
 import type {MigrationSqlEngine} from '../../src/types/server/MigrationTypes';
 import type {PermissionPair} from '../../src/types/server/PermissionTypes';
@@ -959,9 +962,22 @@ describe('read-only legacy permission conversion preparation', () => {
             await runner.query(`INSERT INTO event_invoices (id, amount, proof_path, recorded_by_profile_id)
                 VALUES (3, 12.34, 'proofs/Baseline.pdf', ?)`, [ownerProfileId]);
 
+            await ordinary.initialize();
+
+            // Matching history alone cannot adopt a baseline whose required trigger is missing or ineffective.
+            await runner.query('DROP TRIGGER trg_check_slot_role_limit');
+            await expect(ordinary.runMigrations()).rejects.toThrow('Baseline adoption requires the existing Activity role-capacity trigger');
+            expect(await readNativeFixtureHistory()).toEqual(originalHistory);
+            expect(await runner.hasTable('permission_personal_policies')).toBe(false);
+            await runner.query(`CREATE TRIGGER trg_check_slot_role_limit BEFORE INSERT ON activity_assignment_roles
+                FOR EACH ROW SET NEW.role_id = NEW.role_id`);
+            await expect(ordinary.runMigrations()).rejects.toThrow('Baseline adoption requires the existing Activity role-capacity trigger');
+            expect(await readNativeFixtureHistory()).toEqual(originalHistory);
+            await runner.query('DROP TRIGGER trg_check_slot_role_limit');
+            await runner.query(released.triggerDdl);
+
             // The only new entries must be real records from running the ordinary static sequence.
             const beforeUpgrade = await snapshotMigrationDatabase(runner);
-            await ordinary.initialize();
             try {
                 const applied = await withPermissionIdentityMigrationEvidence(runner, () => ordinary.runMigrations());
                 expect(applied.map(entry => entry.name)).toEqual(expectedMigrations);
@@ -1026,7 +1042,10 @@ describe('read-only legacy permission conversion preparation', () => {
             await group.save({id: randomUUID(), resourceType: 'activity', resourceId: planId, name: 'Later permission group',
                 policyData: inlinePolicyData('activity', [{capability: 'description.read', responsibility: 'use', value: 'deny'}])});
             await ordinary.getRepository(PermissionPersonalPolicy).update({id: 1}, {
-                policyData: inlinePolicyData('activity', [{capability: 'resource.title.edit', responsibility: 'use', value: 'allow'}]),
+                policyData: inlinePolicyData('activity', [
+                    {capability: 'resource.read', responsibility: 'use', value: 'allow'},
+                    {capability: 'resource.title.edit', responsibility: 'use', value: 'allow'},
+                ]),
             });
             await runner.query('INSERT INTO session (id, expiredAt, json, permission_link_confirmation) VALUES (?, ?, ?, ?)',
                 ['post-upgrade-session', 1_900_000_000_000, '{"fixture":true}', 'a'.repeat(64)]);
@@ -1034,6 +1053,59 @@ describe('read-only legacy permission conversion preparation', () => {
             await runner.query(`INSERT INTO activity_assignment_recommendations
                 (id, entity_id, item_id, profile_id, operation, pairing_known, swap_group)
                 VALUES (?, ?, ?, ?, 'REASSIGN', 1, ?)`, [recommendationId, planId, slotId, guestProfileId, randomUUID()]);
+
+            // The older View renders a linked list's description with the page.
+            // Its description write also uses one independent legacy bit.
+            const owner = {id: ownerProfileId};
+            const event = await ordinary.getRepository(Event).save({
+                id: randomUUID(), title: 'Rollback policy parent', owner, startDate: '2026-06-01', endDate: '2026-06-02',
+            });
+            const lists = ordinary.getRepository(PackingList);
+            const [local, inherited, allowed] = await lists.save([
+                {id: randomUUID(), owner, event, title: 'List with a personal privacy decision', description: 'Protected description'},
+                {id: randomUUID(), owner, event, title: 'List with an inherited privacy decision', description: 'Protected description'},
+                {id: randomUUID(), owner, event, title: 'List with permitted description', description: 'Shared description'},
+            ]);
+            if (!local || !inherited || !allowed) throw new Error('Expected three linked lists for the reversal witness');
+            const personal = ordinary.getRepository(PermissionPersonalPolicy);
+            const descriptionRead = {capability: 'description.read', responsibility: 'use'} as const;
+            const resourceRead = {capability: 'resource.read', responsibility: 'use'} as const;
+            const descriptionEdit = {capability: 'resource.description.edit', responsibility: 'use'} as const;
+            const descriptionDeny = {...descriptionRead, value: 'deny'} as const;
+            const listGrants = [
+                {...resourceRead, value: 'allow'}, {...descriptionEdit, value: 'allow'},
+                {capability: 'self.contribute', responsibility: 'use', value: 'allow'},
+                {capability: 'participants.read', responsibility: 'use', value: 'allow'},
+            ] as const;
+            const protectedPersonal = await personal.save({
+                resourceType: 'packing', resourceId: local.id, profile: {id: guestProfileId}, createdBy: 1,
+                policyData: inlinePolicyData('packing', [...listGrants, descriptionDeny]),
+            });
+            const eventPersonal = await personal.save({resourceType: 'event', resourceId: event.id, profile: {id: guestProfileId},
+                policyData: inlinePolicyData('event', [
+                    {...resourceRead, value: 'allow'}, descriptionDeny,
+                    {capability: 'event.attachments.read', responsibility: 'use', value: 'allow'},
+                    {capability: 'assignments.others.manage', responsibility: 'use', value: 'allow'},
+                    {capability: 'event.attendance.read', responsibility: 'use', value: 'deny'},
+                ])});
+            await ordinary.getRepository(PermissionAcceptance).insert({
+                resourceType: 'packing', resourceId: inherited.id, ...descriptionRead,
+            });
+            await ordinary.getRepository(PermissionAudiencePolicy).insert([inherited, allowed].map(list => ({
+                resourceType: 'packing', audience: 'profile', resourceId: list.id,
+                policyData: inlinePolicyData('packing', [...listGrants, {...descriptionRead, value: 'allow'}]),
+            })));
+            await ordinary.transaction(async manager => {
+                for (const list of [local, inherited, allowed]) {
+                    const evaluated = await getPreparedPermissionsOnManager(manager, {
+                        resource: {resourceType: 'packing', resourceId: list.id},
+                        recipient: {profileId: guestProfileId, accountKind: 'guest'},
+                    });
+                    if (evaluated.status !== 'complete') throw new Error('Expected complete Packing permissions before native reversal');
+                    expect(preparedPermissionsAllow(evaluated.policy, [resourceRead])).toBe(true);
+                    expect(preparedPermissionsAllow(evaluated.policy, [descriptionRead])).toBe(list.id === allowed.id);
+                }
+            });
 
             await revertNativeSequence(ordinary, completedHistory, originalHistory.length);
             const restored = await snapshotMigrationDatabase(runner);
@@ -1052,8 +1124,17 @@ describe('read-only legacy permission conversion preparation', () => {
                 .toEqual([{id: recommendationId, operation: 'REASSIGN'}]);
             expect(await runner.query('SELECT id, perms FROM entity_permissions WHERE id = 7 AND audience = ?', ['authenticated']))
                 .toEqual([{id: 7, perms: 8192}]);
-            expect(await runner.query('SELECT id, perms, created_by AS createdBy FROM entity_admin_assignments WHERE profile_id = ?', [ownerProfileId]))
+            expect(await runner.query('SELECT id, perms, created_by AS createdBy FROM entity_admin_assignments WHERE entity_id = ? AND profile_id = ?',
+                [planId, ownerProfileId]))
                 .toEqual([{id: 1, perms: 1, createdBy: 1}]);
+            expect(await runner.query('SELECT id, perms, created_by AS createdBy FROM entity_admin_assignments WHERE id = ?', [protectedPersonal.id]))
+                .toEqual([{id: protectedPersonal.id, perms: 0, createdBy: 1}]);
+            expect(await runner.query('SELECT perms FROM entity_admin_assignments WHERE id = ?', [eventPersonal.id]))
+                .toEqual([{perms: 0}]);
+            expect(await runner.query('SELECT perms FROM entity_permissions WHERE entity_id = ? AND audience = ?', [inherited.id, 'guest']))
+                .toEqual([{perms: 0}]);
+            expect(await runner.query('SELECT perms FROM entity_permissions WHERE entity_id = ? AND audience = ?', [allowed.id, 'guest']))
+                .toEqual([{perms: 8192 | 2}]);
         } finally {
             try {
                 if (ordinary.isInitialized) await ordinary.destroy();
@@ -1114,7 +1195,22 @@ describe('read-only legacy permission conversion preparation', () => {
         const options = {...ordinaryOptions, type, host, port, username, password, database};
         const reference = new DataSource({...options, migrations: []});
         const ordinary = new DataSource(options);
+        const configuration = await mkdtemp(join(tmpdir(), 'surveyor-migration-command-'));
+        const settingsFile = join(configuration, 'settings.csv');
+        const environment = {...process.env, NODE_ENV: 'test', SETTINGS_FILE: settingsFile, E2E_DOTENV_FILE: settingsFile,
+            DB_TYPE: type, DB_HOST: host, DB_PORT: String(port), DB_NAME: database, DB_USER: username, DB_PASSWORD: password,
+            TS_NODE_PROJECT: './tsconfig.server.json'};
+
+        /** Run the exact settings-aware entry used by npm on the already admitted disposable target. */
+        async function runOperator(command: string): Promise<string> {
+            const result = await promisify(execFile)(process.execPath,
+                ['--require', require.resolve('ts-node/register'), 'scripts/runMigration.ts', command, 'migrationDataSource.ts'],
+                {env: environment});
+            return result.stdout;
+        }
+
         try {
+            await writeFile(settingsFile, '', {flag: 'wx'});
             await reference.initialize();
             await reference.synchronize(true);
             const synchronized = await snapshotMigrationDatabase(runner);
@@ -1135,30 +1231,39 @@ describe('read-only legacy permission conversion preparation', () => {
             expect(OperatorDataSource.constructor).toBe(DataSource);
             const expectedMigrations = migrations.map(entry => entry.name);
             expect(expectedMigrations.slice(0, baselineSequence.length)).toEqual(baselineSequence);
-            const applied = await ordinary.runMigrations();
-            expect(applied.map(entry => entry.name)).toEqual(expectedMigrations);
+            await runOperator('migration:run');
             expect(await runner.query('SELECT name FROM migrations ORDER BY id')).toEqual(expectedMigrations.map(name => ({name})));
             const established = await snapshotMigrationDatabase(runner);
             await expectReleasedStayReference();
             expect(compareSynchronizedSchemas(synchronized, established,
                 {allowForeignKeyIndexReordering: true, allowColumnReordering: true, releasedDefinitions: true}))
                 .toEqual({added: [], removed: [], changed: []});
-            expect(await ordinary.showMigrations()).toBe(false);
+            const shown = await runOperator('migration:show');
+            expect(shown).not.toMatch(/^\[ \]/mu);
+            for (const name of expectedMigrations) expect(shown).toContain(name);
             expect(await ordinary.runMigrations()).toEqual([]);
             expect(await snapshotMigrationDatabase(runner)).toEqual(established);
 
             // Empty setup can be undone even after the current application has stored data.
             await runner.query(`INSERT INTO users (id, username, name, email)
                 VALUES (1, 'fresh-owner', 'Fresh owner', 'fresh@example.invalid')`);
-            await revertNativeSequence(ordinary, await readNativeFixtureHistory(), 0);
+            const history = await readNativeFixtureHistory();
+            await runOperator('migration:revert');
+            expect(await readNativeFixtureHistory()).toEqual(history.slice(0, -1));
+            await revertNativeSequence(ordinary, history.slice(0, -1), 0);
             expect((await snapshotMigrationDatabase(runner)).map(table => table.name)).toEqual(['migrations']);
         } finally {
             try {
                 if (ordinary.isInitialized) await ordinary.destroy();
             } finally {
-                if (reference.isInitialized) {
-                    try { await reference.synchronize(true); }
-                    finally { await reference.destroy(); }
+                try {
+                    if (reference.isInitialized) {
+                        try { await reference.synchronize(true); }
+                        finally { await reference.destroy(); }
+                    }
+                } finally {
+                    await unlink(settingsFile).catch(error => { if (error.code !== 'ENOENT') throw error; });
+                    await rmdir(configuration);
                 }
             }
         }
@@ -1463,6 +1568,88 @@ describe('read-only legacy permission conversion preparation', () => {
             await removeFixtureMigrationHistory();
         }
     }), 120_000);
+
+    /** Native reversal preserves Participant headers without enrolling an additional child recipient. */
+    it('[mysql] retains Participant policy headers without broadening child grants on native reversal', withIntegrationDatabaseFixture(async () => {
+        const options = AppDataSource.options;
+        if ((options.type !== 'mariadb' && options.type !== 'mysql')
+            || typeof options.database !== 'string' || !/test/i.test(options.database)
+            || options.database !== process.env.TEST_DB_NAME || await runner.getCurrentDatabase() !== options.database) {
+            throw new Error('Native reversal requires the selected disposable database');
+        }
+
+        const migration = ConvertPermissions1795564800000;
+        const ordinary = new DataSource({...options, migrations: [migration], migrationsTransactionMode: 'each',
+            synchronize: false, migrationsRun: false, dropSchema: false});
+        try {
+            await ordinary.initialize();
+            await dropPredecessorPermissionTables(predecessor);
+            expect(await runner.hasTable('migrations')).toBe(false);
+            expect((await ordinary.runMigrations()).map(entry => entry.name)).toEqual([migration.name]);
+
+            const eventOwner = await persistIntegrationProfile();
+            const listOwner = await persistIntegrationProfile();
+            const registrant = await persistIntegrationProfile();
+            const day = '2027-06-01';
+            const event = await ordinary.getRepository(Event).save({
+                id: randomUUID(), owner: eventOwner, title: 'Reversal participant scope',
+                startDate: day, endDate: day,
+            });
+            const linked = await ordinary.getRepository(PackingList).save({
+                id: randomUUID(), owner: listOwner, event, title: 'Linked list with a different owner',
+            });
+            const standalone = await ordinary.getRepository(PackingList).save({
+                id: randomUUID(), owner: eventOwner, title: 'Standalone list eligible for a later association',
+            });
+            const registration = await ordinary.getRepository(EventRegistration).save({
+                event, profile: registrant, arrivalDate: day, departureDate: day,
+            });
+            const titleEdit = {capability: 'resource.title.edit', responsibility: 'use'} as const;
+            const decisions = [
+                {capability: 'resource.read', responsibility: 'use', value: 'allow'},
+                {capability: 'description.read', responsibility: 'use', value: 'allow'},
+                {...titleEdit, value: 'allow'},
+            ] as const;
+            const audience = ordinary.getRepository(PermissionAudiencePolicy);
+            await audience.save([
+                {resourceType: 'event', resourceId: event.id, audience: 'participant', policyData: inlinePolicyData('event', decisions)},
+                ...[linked, standalone].map(list => ({
+                    resourceType: 'packing' as const, resourceId: list.id, audience: 'participant' as const,
+                    policyData: inlinePolicyData('packing', decisions),
+                })),
+            ]);
+            const headers: Array<Pick<PermissionAudiencePolicy, 'id' | 'resourceType' | 'resourceId' | 'audience'>> = await runner.query(`SELECT
+                resource_type AS resourceType, resource_id AS resourceId, id, audience,
+                DATE_FORMAT(created_at, '%Y-%m-%d %H:%i:%s.%f') AS createdAt,
+                DATE_FORMAT(updated_at, '%Y-%m-%d %H:%i:%s.%f') AS updatedAt
+                FROM permission_audience_policies ORDER BY id`);
+
+            await ordinary.transaction(async manager => {
+                for (const profile of [registrant, eventOwner]) {
+                    const result = await getPreparedPermissionsOnManager(manager, {
+                        resource: {resourceType: 'packing', resourceId: linked.id},
+                        recipient: {accountKind: 'fullAccount', profileId: profile.id},
+                    });
+                    if (result.status !== 'complete') throw new Error('Expected complete Participant scope evidence');
+                    expect(preparedPermissionsAllow(result.policy, [titleEdit])).toBe(profile.id === registrant.id);
+                }
+            });
+
+            await ordinary.undoLastMigration();
+            expect(await runner.query(`SELECT entity_type AS resourceType, entity_id AS resourceId, id, audience,
+                DATE_FORMAT(created_at, '%Y-%m-%d %H:%i:%s.%f') AS createdAt,
+                DATE_FORMAT(updated_at, '%Y-%m-%d %H:%i:%s.%f') AS updatedAt, perms
+                FROM entity_permissions ORDER BY id`)).toEqual(headers.map(row => ({
+                ...row, perms: row.resourceType === 'event' ? 8192 | 1 : 0,
+            })));
+            expect(await audience.count()).toBe(0);
+            expect(await readNativeFixtureHistory()).toEqual([]);
+            expect(await ordinary.getRepository(EventRegistration).existsBy({id: registration.id})).toBe(true);
+        } finally {
+            try { if (ordinary.isInitialized) await ordinary.destroy(); }
+            finally { await removeFixtureMigrationHistory(); }
+        }
+    }));
 
     /** Preserve receiving layouts and absolute predecessor times on conversion, interruption and no-op retry. */
     it('[mysql] preserves existing receiving column positions while converting tracked rows', withIntegrationDatabaseFixture(async () => {

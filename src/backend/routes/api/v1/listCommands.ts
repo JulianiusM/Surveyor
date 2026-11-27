@@ -112,9 +112,9 @@ function bindListRootCommands(router: Router, type: ListType): void {
     const name = type === 'packing' ? 'Packing' : 'Drivers';
     const deleteList = `delete${name}List` as const;
     const headerBaseline = `get${name}HeaderBaseline` as const;
-    router.delete('/:listId', asyncHandler(async function deleteOwnedList(req, res) {
+    router.delete('/:listId', asyncHandler(async function deleteListRoot(req, res) {
         const admission = captureApiSessionAdmission(req);
-        await requireApiContext(req, res, true);
+        await requireApiContext(req, res);
         validateOperationRequest(req, deleteList);
 
         // Prepare the invariant receipt before entering the native list deletion transaction.

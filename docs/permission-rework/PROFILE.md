@@ -14,6 +14,10 @@ activation-scope: shared permission rework, permission conversion and migration 
 
 ## Current authorized work
 
+Apply the [latest Delete actor and verification amendment](AUTHORIZATION.md#operative-amendment-delete-actor-eligibility-and-final-verification--2026-11-27).
+Apply ordinary Read and Delete to any eligible viewer. Retain actor prerequisites where the actual command
+needs them. Use native best-effort reversal and the single approved final verification batch.
+
 Apply the [migration companion ownership amendment](AUTHORIZATION.md#operative-amendment-migration-companion-ownership--2026-11-27).
 Discover top-level migration entries and freeze each entry with its private inputs in its optional same-stem
 directory. Place reusable tools in the existing database migration utilities.

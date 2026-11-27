@@ -1054,7 +1054,7 @@ test('honors Everyone Packing method grants with independent Read and protected 
             data: {title: 'Protected property'}}), 403, 'FORBIDDEN');
         await expectProblem(await first.put(`${itemPath}/self-assignment`, {headers: publicHeaders}), 401, 'AUTH_REQUIRED');
         await expectProblem(await first.post(`${rootPath}/archive`, {headers: publicHeaders}), 403, 'FORBIDDEN');
-        await expectProblem(await first.delete(rootPath, {headers: publicHeaders}), 401, 'AUTH_REQUIRED');
+        await expectProblem(await first.delete(rootPath, {headers: publicHeaders}), 403, 'FORBIDDEN');
 
         const itemRead = await first.get(`${itemPath}/edit-baseline`, {headers: publicHeaders});
         expect(itemRead.status()).toBe(200);
@@ -1143,9 +1143,80 @@ test('honors Everyone Packing method grants with independent Read and protected 
             changes: [{capability: 'resource.read', responsibility: 'use', value: 'inherit'}]}]);
         await expectProblem(await first.get(`${itemPath}/edit-baseline`, {headers: {...publicHeaders, 'If-None-Match': confirmed.headers().etag}}), 403, 'FORBIDDEN');
         await expectProblem(await first.patch(itemPath, {headers: {...publicHeaders, 'If-Match': confirmed.headers().etag}, data: {title: 'Revoked public edit'}}), 403, 'FORBIDDEN');
+
+        // Delete requires current Read and its separate grant. Anonymous transport still requires the configured origin.
+        const remove = {capability: 'resource.delete', responsibility: 'use', value: 'allow'} as const;
+        await saveResourcePoliciesForE2E(request, resource, [{target: everyone, changes: [remove]}]);
+        await expectProblem(await first.delete(rootPath, {headers: publicHeaders}), 403, 'FORBIDDEN');
+        await saveResourcePoliciesForE2E(request, resource, [{target: everyone,
+            changes: [{capability: 'resource.read', responsibility: 'use', value: 'allow'}]}]);
+        const removable = await first.get(`${rootPath}/settings`, {headers: publicHeaders});
+        expect(removable.status()).toBe(200);
+        expect(await removable.json()).toMatchObject({capabilities: {remove: true}});
+        await expectProblem(await first.delete(rootPath, {headers: {...publicHeaders, Origin: 'https://other.example'}}), 403, 'CSRF_INVALID');
+        const deleted = await first.delete(rootPath, {headers: publicHeaders});
+        expect(deleted.status()).toBe(200);
+        expect(await deleted.json()).toEqual({changed: true});
+        expect(deleted.headers()['set-cookie']).toBeUndefined();
+        await expectProblem(await request.get(rootPath, {headers: ownerHeaders}), 404, 'NOT_FOUND');
     } finally {
         await firstContext.close();
         await secondContext.close();
+    }
+});
+
+test('honors Everyone Event and hosted Delete grants while requiring every affected child', async ({request, playwright, baseURL}) => {
+    await loginForE2E(request, createE2ELogin());
+    const event = await createResourceViaForm(request, createE2EEvent());
+    const eventResource = {resourceType: 'event', resourceId: event.id} as const;
+    const everyone = {kind: 'audience', audience: 'everyone'} as const;
+    const root = `/api/v1/events/${event.id}`;
+    const anonymous = await playwright.request.newContext({baseURL});
+
+    /** Establish the real Event relationship and explicit ordinary child permissions through creation. */
+    async function createChild(canDelete: boolean) {
+        return createResourceViaForm(request, createE2EPackingList({
+            createPath: `/packing/create?eventId=${encodeURIComponent(event.id)}`,
+            permissions: {groups: [], policies: [canDelete
+                ? initialAudienceAllows('everyone', 'resource.read', 'resource.delete')
+                : initialAudienceAllows('everyone', 'resource.read')], optionalPairs: []},
+        }));
+    }
+
+    try {
+        const hosted = await createChild(true);
+        const cascade = await createChild(false);
+        const publicHeaders = headersFor(await bootstrap(anonymous));
+        const ownerHeaders = headersFor(await bootstrap(request));
+        const hostPath = `${root}/things-to-do/packing/${hosted.id}?view=admin`;
+        const eventAuthority = ['resource.read', 'resource.delete', 'assignments.others.manage'] as const;
+        await saveResourcePoliciesForE2E(request, eventResource, [{target: everyone,
+            changes: eventAuthority.map(capability => ({capability, responsibility: 'use', value: 'allow'}))}]);
+
+        // A direct Event grant cannot substitute for either hosting authority or a child's local Delete.
+        await expectProblem(await anonymous.delete(hostPath, {headers: publicHeaders}), 403, 'FORBIDDEN');
+        await expectProblem(await anonymous.delete(root, {headers: publicHeaders}), 403, 'FORBIDDEN');
+        for (const child of [hosted, cascade]) {
+            expect((await request.get(`/api/v1/packing-lists/${child.id}`, {headers: ownerHeaders})).status()).toBe(200);
+        }
+
+        await saveResourcePoliciesForE2E(request, eventResource, [{target: everyone,
+            changes: [{capability: 'event.attachments.read', responsibility: 'use', value: 'allow'}]}]);
+        const childRemoved = await anonymous.delete(hostPath, {headers: publicHeaders});
+        expect(childRemoved.status()).toBe(200);
+        expect(await childRemoved.json()).toEqual({changed: true});
+        await expectProblem(await request.get(`/api/v1/packing-lists/${hosted.id}`, {headers: ownerHeaders}), 404, 'NOT_FOUND');
+
+        // Once the surviving child has its own Delete, the shared Event command can remove it with the Event.
+        await saveResourcePoliciesForE2E(request, {resourceType: 'packing', resourceId: cascade.id}, [{target: everyone,
+            changes: [{capability: 'resource.delete', responsibility: 'use', value: 'allow'}]}]);
+        const eventRemoved = await anonymous.delete(root, {headers: publicHeaders});
+        expect(eventRemoved.status()).toBe(200);
+        expect(await eventRemoved.json()).toEqual({changed: true});
+        await expectProblem(await request.get(root, {headers: ownerHeaders}), 404, 'NOT_FOUND');
+        await expectProblem(await request.get(`/api/v1/packing-lists/${cascade.id}`, {headers: ownerHeaders}), 404, 'NOT_FOUND');
+    } finally {
+        await anonymous.dispose();
     }
 });
 

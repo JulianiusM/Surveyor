@@ -59,8 +59,9 @@ export class PermissionAccessDrafts {
         this.receive(snapshot);
     }
 
-    /** Reconcile one admitted same-resource projection without discarding edited or confirmed-awaiting removed policies. */
-    receive(snapshot: NormalizedPermissionAccessEditorContract): boolean {
+    /** Reconcile the complete same-resource inventory, keeping submitted uncertain removals until deliberate release. */
+    receive(snapshot: NormalizedPermissionAccessEditorContract,
+        uncertainEntries?: PermissionAccessMaintenanceSubmitted['entries']): boolean {
         if (snapshot.resource.resourceType !== this.snapshot.resource.resourceType
             || !sameUuid(snapshot.resource.resourceId, this.snapshot.resource.resourceId)) return false;
         const captured = copySnapshot(snapshot);
@@ -82,6 +83,19 @@ export class PermissionAccessDrafts {
         for (const [key, row] of Object.entries(this.rows)) {
             if (present.has(key)) continue;
             if (this.entries[key] === 'add' && !row.draft.awaitingAuthority) continue;
+
+            // Absence fulfills a staged whole-header removal, including any superseded edits to its own cells.
+            // An uncertain or confirmed submission still owns its settlement.
+            if (this.entries[key] === 'remove') {
+                if (uncertainEntries?.[key] === 'remove' || row.draft.awaitingAuthority) {
+                    row.present = false;
+                } else {
+                    delete this.entries[key];
+                    delete this.rows[key];
+                }
+                continue;
+            }
+
             if (!row.draft.dirty && !row.draft.awaitingAuthority) delete this.rows[key];
             else row.present = false;
         }
@@ -292,7 +306,7 @@ export class PermissionAccessDrafts {
         for (const [key, values] of Object.entries(submitted.groups)) if (values.created) delete this.groups[key];
         for (const [key, entry] of Object.entries(submitted.entries)) {
             if (this.entries[key] === entry) delete this.entries[key];
-            if (entry === 'add' && !current.has(key)) delete this.rows[key];
+            if (!current.has(key)) delete this.rows[key];
         }
     }
 }

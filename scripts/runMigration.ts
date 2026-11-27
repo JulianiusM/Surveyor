@@ -12,8 +12,8 @@ import {spawn} from 'node:child_process';
 /**
  * Execute the TypeORM action selected by this invocation's command-line arguments.
  * Initialize settings once, transfer the effective connection fields to the child environment and inherit
- * its terminal output. Configuration/launch preparation failures exit unsuccessfully; the child exit event
- * supplies the command's completion code. No retry, schema synchronization or rollback is added here.
+ * its terminal output. Only a normal zero exit reports success. Report launch errors and interruptions
+ * so an operator can inspect the target before continuing an incomplete migration.
  */
 async function main() {
     try {
@@ -28,19 +28,47 @@ async function main() {
         process.env.DB_NAME = settings.value.dbName || '';
 
         // Preserve the selected action and datasource arguments at the existing TypeORM command boundary.
-        const cliArgs = process.argv.slice(2); // forward all args after script name
+        const cliArgs = process.argv.slice(2);
         const cmd = cliArgs.shift();
+        if (!cmd) throw new Error('A TypeORM command is required');
 
+        // Invoke the installed CLI directly so the observed process is the TypeORM process.
         const typeormProcess = spawn(
-            'npx',
-            ['ts-node', '--project ./tsconfig.server.json', './node_modules/typeorm/cli.js', cmd as string, '-d', ...cliArgs],
-            {stdio: 'inherit', shell: true, env: process.env}
+            process.execPath,
+            ['--require', require.resolve('ts-node/register'), require.resolve('typeorm/cli'), cmd, '-d', ...cliArgs],
+            {stdio: 'inherit', env: {...process.env, TS_NODE_PROJECT: './tsconfig.server.json'}}
         );
 
-        typeormProcess.on('exit', code => process.exit(code));
+        let interrupted = false;
+
+        /** Forward a parent interruption and keep waiting for the child to stop writing. */
+        function interrupt(signal: NodeJS.Signals): void {
+            if (interrupted) return;
+            interrupted = true;
+            console.error(`TypeORM was interrupted by ${signal}. Inspect migration state before continuing.`);
+            typeormProcess.kill(signal);
+        }
+
+        process.on('SIGINT', interrupt);
+        process.on('SIGTERM', interrupt);
+
+        // A launch failure emits an error before the terminal close event.
+        let childError = false;
+        typeormProcess.once('error', error => {
+            childError = true;
+            console.error('TypeORM process error:', error.message);
+        });
+
+        // Wait for closure in both ordinary and interrupted runs before publishing the result.
+        typeormProcess.once('close', (code, signal) => {
+            process.off('SIGINT', interrupt);
+            process.off('SIGTERM', interrupt);
+            if (signal && !interrupted) console.error(`TypeORM was interrupted by ${signal}. Inspect migration state before continuing.`);
+            process.exitCode = interrupted || childError ? 1 : code ?? 1;
+        });
     } catch (err) {
         console.error('Error:', err);
-        process.exit(1);
+        process.exitCode = 1;
     }
 }
 

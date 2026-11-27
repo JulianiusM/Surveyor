@@ -128,7 +128,7 @@ function permissionMetadataResult(id: string, baseline: PermissionEventMetadataB
 function bindPreparedEventRootCommands(router: Router): void {
     router.delete('/:eventId', asyncHandler(async function deletePreparedEvent(req, res) {
         const admission = captureApiSessionAdmission(req);
-        await requireApiContext(req, res, true);
+        await requireApiContext(req, res);
         validateOperationRequest(req, 'deleteEvent');
 
         // Prepare the invariant receipt before the shared Event owner deletes any records.
@@ -194,7 +194,7 @@ function bindPreparedEventChildCommands(router: Router): void {
     const path = '/:eventId/things-to-do/:entityType/:entityId';
     router.delete(path, asyncHandler(async function deletePreparedEventChild(req, res) {
         const admission = captureApiSessionAdmission(req);
-        await requireApiContext(req, res, true);
+        await requireApiContext(req, res);
         validateOperationRequest(req, 'deleteEventChild');
 
         // Prepare the invariant receipt before deleting the selected source.

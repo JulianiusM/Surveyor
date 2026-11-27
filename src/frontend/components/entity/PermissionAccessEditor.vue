@@ -120,7 +120,7 @@ const awaitingAuthority = computed(() => !!confirmation.value || Object.values(s
 const conflict = computed(() => Object.values(state.rows).some(row => row.draft.dirty && (!row.present || row.draft.overlappingChanges))
     || Object.values(state.groups).some(group => group.draft.overlappingChanges || group.policy?.overlappingChanges
         || !group.qualified && (group.draft.dirty || group.remove))
-    || (Object.keys(state.entries).length > 0 && !state.snapshot.maintenance?.personalEntries)
+    || Object.keys(state.entries).some(key => !state.snapshot.maintenance?.personalEntries || !state.rows[key]?.present)
     || (Object.values(state.groups).some(group => !group.baseline) && !state.snapshot.maintenance?.createGroup));
 const invalid = computed(() => Object.values(state.groups).some(group => !group.remove
     && (!group.draft.values.name.trim() || group.draft.values.name.length > 255)));
@@ -131,8 +131,8 @@ const policyBlocked = computed(() => !current.value || props.blocked || command.
     || command.uncertain.value || awaitingAuthority.value);
 const blocked = computed(() => policyBlocked.value || !!linkEditor.value?.busy || !!inheritanceEditor.value?.busy);
 
-// Dispatch locks disable controls, including during this review's own read. Only a changed draft or authority retires its result.
-const reviewInput = computed(() => current.value && !awaitingAuthority.value && !conflict.value && !invalid.value && dirty.value
+// A pending review may still complete. Unknown Save delivery requires explicit reconciliation before a new review.
+const reviewInput = computed(() => current.value && !command.uncertain.value && !awaitingAuthority.value && !conflict.value && !invalid.value && dirty.value
     ? JSON.stringify(props.maintenance ? state.maintenanceSubmission() : state.submission()) : null);
 const currentConsequence = computed(() => consequence.value && consequence.value.input === reviewInput.value
     && context.isCurrent(consequence.value.scope, true) ? consequence.value : null);
@@ -167,6 +167,7 @@ const unknownReview = useCommandReview(command, readForReview, {eligible: () => 
         } else if (uncertainSubmission.value) {
             state.releaseUncertain(uncertainSubmission.value);
             uncertainSubmission.value = null;
+            selectAvailableDraft();
         }
     }});
 const remedyReview = usePermissionRemedyReview({
@@ -194,7 +195,12 @@ function receive(snapshot: NormalizedPermissionAccessEditorContract, scope: Fron
     // The caller hands off the causal 412 read directly. Observer updates cannot supply that rejected command's authority.
     const pendingRejection = command.pending.value && command.outcome.value?.confirmation === 'rejected';
     if (fromCommandRead ? !pendingRejection : command.pending.value) return;
-    if (state.receive(snapshot) && !state.rows[selected.value]) selected.value = Object.keys(state.rows)[0] ?? '';
+    if (state.receive(snapshot)) selectAvailableDraft();
+}
+
+/** Keep a valid policy selection after reconciliation removes the selected row. */
+function selectAvailableDraft(): void {
+    if (!state.rows[selected.value]) selected.value = Object.keys(state.rows)[0] ?? '';
 }
 
 // The mounted caller admits each new projection under the current resource and request scope.
@@ -254,12 +260,13 @@ async function readCurrent(scope: FrontendRequestScope, isCurrentRead: FrontendV
         if (result.status === 'rejected' && isReadDenial(result.reason)) state.withdrawGroup(groupIds[index]!);
     }
     for (const result of results) if (result.status === 'rejected' && !isReadDenial(result.reason)) throw result.reason;
-    state.receive(snapshot);
+    state.receive(snapshot, command.uncertain.value ? uncertainSubmission.value?.entries : undefined);
     for (const result of results) if (result.status === 'fulfilled') state.receiveGroup(result.value);
     if (confirmation.value) {
         state.completeMaintenanceRead(confirmation.value.submitted, confirmation.value.result);
         confirmation.value = null;
     }
+    selectAvailableDraft();
 }
 
 /** Inspect the exact saved source owned by this unknown action before deliberate release. */

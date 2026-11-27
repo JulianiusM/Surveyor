@@ -966,7 +966,9 @@ paths:
     delete:
       operationId: deleteEventChild
       x-surveyor-command: {retryPolicy: reconcile-only, precondition: none}
-      summary: Delete an owned child from its admitted Event host
+      summary: Delete an admitted linked tool from its Event host
+      description: Requires the applicable Event view, the current Event relationship, and Read and Delete on the linked tool. An applicable Everyone grant can admit a visitor without an active Profile.
+      security: []
       parameters:
         - {$ref: "./common.yaml#/parameters/Context"}
         - {$ref: "./common.yaml#/parameters/Locale"}
@@ -1098,6 +1100,8 @@ paths:
         retryPolicy: reconcile-only
         precondition: none
       summary: delete Event
+      description: Requires Read and Delete on the Event and independent admission for each cascading child. An applicable Everyone grant can admit a visitor without an active Profile.
+      security: []
       parameters:
         - $ref: "./common.yaml#/parameters/Context"
         - $ref: "./common.yaml#/parameters/Locale"

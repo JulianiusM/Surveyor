@@ -66,6 +66,22 @@ async function readApplicationTables(runner: QueryRunner, ledger: string): Promi
         WHERE BINARY TABLE_SCHEMA = BINARY DATABASE() AND BINARY TABLE_NAME <> BINARY ?`, [ledger]);
 }
 
+/** Require the frozen capacity trigger before adopting existing baseline data. */
+async function assertBaselineActivityTrigger(runner: QueryRunner): Promise<void> {
+    const [trigger] = await runner.query(`SELECT ACTION_STATEMENT AS statement FROM information_schema.TRIGGERS
+        WHERE BINARY TRIGGER_SCHEMA = BINARY DATABASE() AND BINARY TRIGGER_NAME = 'trg_check_slot_role_limit'
+        AND BINARY EVENT_OBJECT_TABLE = 'activity_assignment_roles' AND EVENT_MANIPULATION = 'INSERT'
+        AND ACTION_TIMING = 'BEFORE' AND ACTION_ORIENTATION = 'ROW'`);
+
+    // Both engines expose the body without the CREATE statement's final delimiter. Preserve definer
+    // and other server-owned metadata while comparing the actual capacity rule with the frozen definition.
+    const expected = baseline.triggerDdl.slice(baseline.triggerDdl.indexOf('BEGIN')).replace(/;$/u, '');
+    if (typeof trigger?.statement !== 'string'
+        || trigger.statement.replace(/\s+/gu, ' ').trim() !== expected.replace(/\s+/gu, ' ').trim()) {
+        throw new Error('Baseline adoption requires the existing Activity role-capacity trigger with its released definition');
+    }
+}
+
 /** Select the frozen definitions for the engine running this migration. */
 function baselineTables(runner: QueryRunner): Readonly<Record<string, string>> {
     const engine = runner.dataSource.options.type;
@@ -83,7 +99,10 @@ export class EstablishBaseline1790985600001 implements MigrationInterface {
         const ledger = runner.dataSource.options.migrationsTableName ?? 'migrations';
         const definitions = baselineTables(runner);
         await assertInnoDBAvailable(runner);
-        if (await hasBaselineHistory(runner, ledger, false)) return;
+        if (await hasBaselineHistory(runner, ledger, false)) {
+            await assertBaselineActivityTrigger(runner);
+            return;
+        }
 
         // Reject a partial or unrelated schema before creating its first released table.
         const observed = await readApplicationTables(runner, ledger);

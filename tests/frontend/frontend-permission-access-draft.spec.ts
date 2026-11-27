@@ -120,13 +120,21 @@ async function mountMaintenance(initial: NormalizedPermissionAccessEditorContrac
     const projection = ref(initial);
     let command!: ReturnType<typeof useCommand>;
     const Host = defineComponent({setup() {
-        command = useCommand(async () => {}, false, {dirty: () => !!editor.value?.dirty, unknownMessage: 'draft.leaveUnknown'});
+        command = useCommand(refreshRejectedAccess, false, {dirty: () => !!editor.value?.dirty, unknownMessage: 'draft.leaveUnknown'});
         return () => h(PermissionAccessEditor, {ref: editor, snapshot: projection.value, command, labels: accessLabels, blocked: false, read, maintenance, consequences, remedies,
             review: async () => { throw new Error('Complete maintenance must use the actual full review'); },
             save: async () => { throw new Error('Complete maintenance must use the actual full adapter'); },
             maintenanceLabels: {addPerson: 'Add person', removePerson: 'Remove person', search: 'Search', selectPerson: 'Select person',
                 group: 'Group', createGroup: 'Create Group', editGroup: 'Edit Group', deleteGroup: 'Delete Group', name: 'Name', members: 'Members',
                 addMember: 'Add member', removeMember: 'Remove member', cancel: 'Cancel', selectedEffective: 'Selected result', acknowledge: 'Acknowledge'}});
+
+        /** Publish a fresh command reconciliation through the same rejection boundary as Settings. */
+        async function refreshRejectedAccess(): Promise<void> {
+            const scope = context.capture();
+            const target = editor.value;
+            const current = await read(scope);
+            if (target === editor.value) target?.receive(current, scope, true);
+        }
     }});
     const router = createRouter({history: createMemoryHistory(), routes: [{path: '/', component: Host}]});
     await router.push('/');
@@ -511,6 +519,118 @@ describe('prepared normalized Access drafts', () => {
             expect(harness.wrapper.find('[data-permission-group]').exists()).toBe(false);
             expect(harness.editor.value!.dirty).toBe(false);
             expect(writes).toBe(1);
+        } finally { harness.wrapper.unmount(); harness.context.queryClient.clear(); }
+    });
+
+    it('reconciles a rejected Personal removal while preserving a separate Audience edit', async () => {
+        const initial = snapshot();
+        initial.maintenance = {personalEntries: true, createGroup: true};
+        const personal = {kind: 'personal' as const, profileId: '33333333-3333-4333-8333-333333333333'};
+        const audience = initial.policies[0]!.baseline.target;
+        initial.policies.push({baseline: {target: personal, exists: true, cells: [], editToken: 'personal-policy'},
+            name: 'Concurrent person', memberCount: null});
+        const current = {...initial, policies: [{...initial.policies[0]!,
+            baseline: {...initial.policies[0]!.baseline, editToken: 'renewed-audience'}}]};
+        const reviews: NormalizedPermissionAccessSaveContract[] = [];
+        const writes: NormalizedPermissionAccessSaveContract[] = [];
+        let readback = 0;
+        const harness = await mountMaintenance(initial, {
+            readPolicy: async () => { throw new Error('Unexpected policy read'); },
+            readGroup: async () => { throw new Error('Unexpected Group read'); },
+            readRecipient: async () => { throw new Error('Unexpected recipient read'); }, candidates: async () => [],
+            async review(input) {
+                reviews.push(input);
+                return {...await emptyAssessment(), reviewToken: `review-${reviews.length}`};
+            },
+            async save(input, acknowledgement) {
+                writes.push(input);
+                expect(acknowledgement.reviewToken).toBe(`review-${writes.length}`);
+                if (writes.length === 1) throw new ApiFailure(412, null, null, 'Concurrent change', true);
+                current.policies[0]!.baseline.cells = [{capability: 'resource.read', responsibility: 'use', value: 'deny'}];
+                return {createdGroupIds: []};
+            },
+        }, async () => { readback++; return current; });
+        try {
+            const policies = harness.wrapper.get('select.form-select');
+            await readUseControl(harness.wrapper).setValue('deny');
+            await policies.setValue(permissionAccessTargetKey(personal));
+            await harness.wrapper.findAll('button').find(button => button.text() === 'Remove person')!.trigger('click');
+            await readUseControl(harness.wrapper).setValue('allow');
+            await harness.wrapper.get('[data-permission-review-request]').trigger('click');
+            await flushFrontendPromises();
+            expect(reviews[0]?.policies).toContainEqual({profileId: personal.profileId, entry: 'remove', editToken: 'personal-policy', changes: []});
+
+            // A known comparison rejection returns the complete current snapshot without the Personal header.
+            await harness.wrapper.get('[data-permission-review-confirm]').trigger('click');
+            await flushFrontendPromises();
+            expect(writes).toEqual([reviews[0]]);
+            expect(readback).toBe(1);
+            expect(harness.wrapper.text()).not.toContain('Concurrent person');
+            expect(harness.wrapper.find('[data-permission-review-confirm]').exists()).toBe(false);
+            expect(harness.editor.value!.dirty).toBe(true);
+            expect(policies.element).toHaveProperty('value', permissionAccessTargetKey(audience));
+            expect(readUseControl(harness.wrapper).element).toHaveProperty('value', 'deny');
+
+            // A new human review includes only the preserved edit under its fresh comparison.
+            await harness.wrapper.get('[data-permission-review-request]').trigger('click');
+            await flushFrontendPromises();
+            expect(reviews[1]).toEqual({policies: [{target: audience, editToken: 'renewed-audience',
+                changes: [{capability: 'resource.read', responsibility: 'use', value: 'deny'}]}], groups: []});
+            expect(writes).toHaveLength(1);
+            await harness.wrapper.get('[data-permission-review-confirm]').trigger('click');
+            await flushFrontendPromises();
+            expect(writes).toEqual(reviews);
+            expect(readback).toBe(2);
+            expect(harness.editor.value!.dirty).toBe(false);
+        } finally { harness.wrapper.unmount(); harness.context.queryClient.clear(); }
+    });
+
+    it('preserves an unknown Personal removal until its absence is inspected and acknowledged', async () => {
+        const initial = snapshot();
+        initial.maintenance = {personalEntries: true, createGroup: true};
+        const personal = {kind: 'personal' as const, profileId: '33333333-3333-4333-8333-333333333333'};
+        initial.policies.push({baseline: {target: personal, exists: true, cells: [], editToken: 'personal-policy'},
+            name: 'Removed person', memberCount: null});
+        const present = {...initial, policies: [initial.policies[0]!]};
+        const reviews: NormalizedPermissionAccessSaveContract[] = [];
+        let writeCount = 0;
+        const harness = await mountMaintenance(initial, {
+            readPolicy: async () => { throw new Error('Unexpected policy read'); },
+            readGroup: async () => { throw new Error('Unexpected Group read'); },
+            readRecipient: async () => { throw new Error('Unexpected recipient read'); }, candidates: async () => [],
+            async review(input) { reviews.push(input); return emptyAssessment(); },
+            async save() { writeCount++; throw new Error('Unconfirmed delivery'); },
+        }, async () => present);
+        try {
+            await readUseControl(harness.wrapper).setValue('deny');
+            await harness.wrapper.get('select.form-select').setValue(permissionAccessTargetKey(personal));
+            await harness.wrapper.findAll('button').find(button => button.text() === 'Remove person')!.trigger('click');
+            await harness.wrapper.get('[data-permission-review-request]').trigger('click');
+            await flushFrontendPromises();
+            await harness.wrapper.get('[data-permission-review-confirm]').trigger('click');
+            await flushFrontendPromises();
+
+            // A successful read establishes current absence, while the write outcome stays unknown.
+            expect(harness.command().uncertain.value).toBe(true);
+            await harness.wrapper.get('[data-permission-inspect]').trigger('click');
+            await flushFrontendPromises();
+            expect(harness.command().uncertain.value).toBe(true);
+            expect(harness.wrapper.find('[data-permission-review-request]').exists()).toBe(false);
+            expect(harness.wrapper.text()).toContain('Removed person');
+
+            // Only explicit acknowledgement releases the attempted removal. It sends no write.
+            await harness.wrapper.get('[data-permission-acknowledge]').trigger('click');
+            await flushFrontendPromises();
+            expect(harness.command().uncertain.value).toBe(false);
+            expect(harness.wrapper.text()).not.toContain('Removed person');
+            expect(readUseControl(harness.wrapper).element).toHaveProperty('value', 'deny');
+            await harness.wrapper.get('[data-permission-review-request]').trigger('click');
+            await flushFrontendPromises();
+            expect(reviews[1]?.policies).toEqual([{
+                target: initial.policies[0]!.baseline.target, editToken: 'original',
+                changes: [{capability: 'resource.read', responsibility: 'use', value: 'deny'}],
+            }]);
+            expect(writeCount).toBe(1);
         } finally { harness.wrapper.unmount(); harness.context.queryClient.clear(); }
     });
 

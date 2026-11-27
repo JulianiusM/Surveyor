@@ -84,6 +84,7 @@
   "ciE2EReason": "Every retained application test file runs in routine CI, including historical migrations, compiler/watchers and source-runtime checks. Documentation suites execute separately with advisory verdicts.",
   "tooling": [
     "scripts/tests/release-publication.test.mjs",
+    "scripts/tests/run-migration.test.mjs",
     "scripts/tests/test-suites.test.mjs",
     "scripts/tests/development-policy-check.test.mjs",
     "scripts/tests/typeorm-index-generation.test.mjs"

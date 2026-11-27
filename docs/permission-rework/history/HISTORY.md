@@ -18,6 +18,43 @@ This is the single consolidated evidence record for the permission rework. Curre
 scope in [authorization](../AUTHORIZATION.md). Historical execution and review do not grant implementation authority.
 The current repair request rejects earlier blanket compliance claims; nothing here restores them.
 
+## 27 November independent production-readiness repair verification
+
+The approved R3 batch sealed the Profile-optional Delete candidate. Build, type contracts and tooling
+passed. MariaDB recorded 3,361 Vitest passes and one failure. Built Chromium recorded 165 passes and
+one failure. Prepared MySQL recorded 69 passes and one failure. The populated baseline witness on
+both engines stopped at a fixture insert that supplied a relation ID without the owning Profile relation.
+The built Packing witness completed Delete and then used an obsolete Session context for its final
+absence assertion. The built Event hosted and cascading Delete witness, stale Session check, and native
+Participant reversal witnesses passed. Both R3 fixtures drained and were removed. The batch consumed
+1,828,453 ms of broad execution. See `artifacts/permission-repair-20261127/r3-result.json`.
+
+The post-R3 corrections change only the test fixture writes and request context. The exact built Packing case
+passed on a disposable MariaDB fixture and confirmed a strict 404 after the public deletion. Its fixture drained
+and was removed. See `artifacts/permission-repair-20261127/r3-packing-focus-result.json`.
+
+The two approved R4 invocations passed the corrected populated baseline round trip, in 8.846 seconds
+on disposable MariaDB 10.11 and 17.622 seconds on prepared MySQL 8.0.46. Both native results report one
+selected case and zero failures. Both fixtures drained and were removed. The complete upgrade, native
+reversal, schema parity and permission assertions passed. The R3 production source and API contracts
+match the source used for the focused corrections. The original R3 verdict is retained. R4 receipts are
+under `artifacts/permission-repair-20261127/r4-mariadb/` and `artifacts/permission-repair-20261127/r4-populated-mysql-result.json`.
+
+The integrated repair batch used a sealed worktree based on `a6ffff3`. Build, test contracts, application
+tooling and all 165 built Chromium cases passed. MariaDB had 3,358 passing Vitest cases and one failure.
+Prepared MySQL had 68 passing cases and one failure. Both engines stopped the populated upgrade witness
+at fixture insertion because the new Event had no allocated UUID. The distinct fresh operator-command
+witness passed. Both disposable fixtures drained and were removed. The batch consumed 1,842,671 ms of
+broad execution. Its failed verdict and source seal are in
+`artifacts/permission-repair-20261127/integrated-result.json`.
+
+Independent review then confirmed that the predecessor's child Participant audience included the Event
+owner independently of registration. The follow-up preserves those policy headers and their tracking
+while clearing the unsafe masks. It also supplies the required UUIDs for the populated witness. The
+new exact native reversal case passed on disposable MySQL and MariaDB and both fixtures were removed.
+The focused receipts are retained under `artifacts/permission-review-7a6633d/focused-participant-reversal-*`.
+The earlier integrated verdict applies to its recorded source. Final integrated verification remains outstanding.
+
 ## V9 integrated verification
 
 The approved post-K1 batch passed in 1,720,476 ms, with 1,695,917 ms of broad execution. Isolated MariaDB

@@ -3,7 +3,7 @@
  * Features supply actual lifecycle operations, current saved state and command owners; this module
  * chooses established localized confirmation/success wording and keeps archive/automation distinct
  * from personal visibility and permanent deletion. Removal obtains whole-page draft consent, dispatches
- * DELETE once and hands a confirmed result to the common Overview read/destination receipt. That
+ * DELETE once and hands a confirmed result to the common destination receipt. That
  * receipt recovers failed reads/navigation without repeating DELETE, while original discard consent
  * ends after the first settlement/delivery attempt rather than authorizing later departures indefinitely.
  */
@@ -17,7 +17,7 @@ import type {useCommand} from '../commands/command';
 import type {EntityAutomationMessages, EntityLifecycleOperations, EntityRemovalRequest} from '../../../types/browser/FrontendEntityTypes';
 import {useActionState, useFrontend} from '../../app/context';
 import {overviewKeys} from '../../app/queries/queryKeys';
-import {frontendOverviewPath} from '../../../common/lib/frontendIdentity';
+import {frontendOverviewPageEntry, frontendOverviewPath} from '../../../common/lib/frontendIdentity';
 
 // These existing Event/Activity messages describe one shared schedule action.
 // A feature may supply its established override without duplicating its policy.
@@ -111,7 +111,7 @@ export function createEntityLifecycle(api: EntityLifecycleOperations,
 /**
  * Create one permanent-removal action combining the feature's command admission and confirmed-destination capacity.
  * Obtain root draft consent before irreversible confirmation, retain it through DELETE settlement
- * and the first Overview read/navigation attempt, then release it in finally. A confirmed write
+ * and the first destination read/navigation attempt, then release it in finally. A confirmed write
  * uses the existing common destination receipt for read-only Retry, while rejected/unknown outcomes
  * retain their command semantics and unmount cannot prematurely release an admitted pending deletion.
  */
@@ -131,7 +131,7 @@ export function useEntityRemoval(command: Pick<ReturnType<typeof useCommand>, 'r
      * Attempt one supplied resource-removal request after action admission, whole-page departure consent and localized confirmation.
      * Cancel consent immediately if the native confirmation is declined. Capture actor/origin, execute
      * request.operation once without a duplicate success notice, then hand confirmed current deletion
-     * to Overview delivery with selected Overview query families. Return only this attempt's confirmed
+     * to the admitted Overview or home destination. Return only this attempt's confirmed
      * current boolean; destination failure does not undo DELETE, and finally ends original draft approval.
      */
     async function remove(request: EntityRemovalRequest): Promise<boolean> {
@@ -154,15 +154,16 @@ export function useEntityRemoval(command: Pick<ReturnType<typeof useCommand>, 'r
             const confirmed = await command.run(deleteResource, false, false, {success: null});
             if (confirmed && context.isCurrent(scope)) {
 
-                // Every deletion consumer returns to the actor's Overview. The
-                // delivery owner installs its receipt synchronously, then marks
-                // warm variants stale/cancels older reads under that lifetime.
-                const readFamilies = [overviewKeys.all(scope.context)];
+                // Refresh the personal Overview only when the current actor can enter it.
+                // Readers deleting through an Everyone grant can receive feedback on public home.
+                const session = context.session.value;
+                const overviewAvailable = session !== null && frontendOverviewPageEntry(session).kind === 'render';
+                const readFamilies = overviewAvailable ? [overviewKeys.all(scope.context)] : [];
 
-                // The write is already confirmed. A failed current Overview read
+                // The write is already confirmed. A failed destination read
                 // belongs to the existing delivery receipt, whose Retry repeats
                 // only admitted reads/navigation and never this DELETE.
-                await destination.navigate(frontendOverviewPath, scope, origin,
+                await destination.navigate(overviewAvailable ? frontendOverviewPath : '/', scope, origin,
                     {kind: 'success', messageKey: request.success}, false, readFamilies);
             }
 

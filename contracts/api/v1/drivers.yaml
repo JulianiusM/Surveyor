@@ -520,6 +520,8 @@ paths:
         retryPolicy: reconcile-only
         precondition: none
       summary: delete Drivers List
+      description: Requires Read and Delete on the list. An applicable Everyone grant can admit a visitor without an active Profile.
+      security: []
       parameters:
         - $ref: "./common.yaml#/parameters/Context"
         - $ref: "./common.yaml#/parameters/Locale"
