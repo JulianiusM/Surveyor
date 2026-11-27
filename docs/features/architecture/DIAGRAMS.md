@@ -898,7 +898,7 @@ flowchart LR
   TR --> Q["reads assignment.item_id<br/>and slot-role max_qty"]
 ```
 
-Source owners: [`src/backend/modules/database/entities/archive/EntityVisibilityPreference.ts`](../../../src/backend/modules/database/entities/archive/EntityVisibilityPreference.ts), [`src/types/server/UtilTypes.d.ts`](../../../src/types/server/UtilTypes.d.ts), [`src/types/server/express.d.ts`](../../../src/types/server/express.d.ts), [`src/types/server/InvoicePoolTypes.d.ts`](../../../src/types/server/InvoicePoolTypes.d.ts), [`src/backend/modules/invoice/proofs/proofs.ts`](../../../src/backend/modules/invoice/proofs/proofs.ts), [`src/backend/modules/database/entities/event/InvoiceProofFile.ts`](../../../src/backend/modules/database/entities/event/InvoiceProofFile.ts), [`src/backend/migrations/1785689525000-UpdateCheckSlotRoleTrigger.ts`](../../../src/backend/migrations/1785689525000-UpdateCheckSlotRoleTrigger.ts).
+Source owners: [`src/backend/modules/database/entities/archive/EntityVisibilityPreference.ts`](../../../src/backend/modules/database/entities/archive/EntityVisibilityPreference.ts), [`src/types/server/UtilTypes.d.ts`](../../../src/types/server/UtilTypes.d.ts), [`src/types/server/express.d.ts`](../../../src/types/server/express.d.ts), [`src/types/server/InvoicePoolTypes.d.ts`](../../../src/types/server/InvoicePoolTypes.d.ts), [`src/backend/modules/invoice/proofs/proofs.ts`](../../../src/backend/modules/invoice/proofs/proofs.ts), [`src/backend/modules/database/entities/event/InvoiceProofFile.ts`](../../../src/backend/modules/database/entities/event/InvoiceProofFile.ts), [`src/backend/migrations/1790985600001-EstablishBaseline/schema.json`](../../../src/backend/migrations/1790985600001-EstablishBaseline/schema.json).
 
 ### ORM class inheritance
 

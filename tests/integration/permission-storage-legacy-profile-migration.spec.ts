@@ -2637,10 +2637,10 @@ describe('minimal historical permission migration predecessors', () => {
     }));
 
     /**
-     * Rehearse each historical text parent through real bootstrap/retry, populated reversal refusal, FK actions and
-     * empty reversal refusal while retaining an independent parent sentinel.
+     * Rehearse each historical text parent through bootstrap/retry, FK actions and a populated reversal
+     * that keeps ordinary Profile data.
      */
-    it.each(['char', 'varchar'] as const)('[mysql] canonicalizes %s Profile data and preserves real FK actions through upgrade and reversal refusal', withIntegrationDatabaseFixture(async storage => {
+    it.each(['char', 'varchar'] as const)('[mysql] canonicalizes %s Profile data and preserves real FK actions and Profile rows across rollback', withIntegrationDatabaseFixture(async storage => {
 
         // Build a genuinely historical parent shape instead of synchronizing modern UUID metadata.
         // The setup hook cleared the selected name-guarded schema; dedicated credentials
@@ -2692,10 +2692,6 @@ describe('minimal historical permission migration predecessors', () => {
             VALUES (?, 'survey', ?, 'Historical direct membership', ?, ?, ?, ?)`,
             [groupId, resourceId, JSON.stringify(groupData.canonical), groupData.layout, groupData.allow, groupData.deny]);
         await runner.query('INSERT INTO permission_group_members (group_id, profile_id) VALUES (?, ?)', [groupId, profileId]);
-        const populated = await snapshotMigrationDatabase(runner);
-        await expect(migration.down(runner)).rejects.toThrow('Cannot revert UUID canonicalization without original schema and source spelling');
-        expect(await snapshotMigrationDatabase(runner)).toEqual(populated);
-
         // Actual FK updates retain the numeric policy identity/attribution and direct membership.
         await runner.query('UPDATE profiles SET id = ? WHERE id = ?', [nextProfileId, profileId]);
         expect(await runner.query('SELECT id, profile_id AS profileId, created_by AS createdBy FROM permission_personal_policies'))
@@ -2705,13 +2701,13 @@ describe('minimal historical permission migration predecessors', () => {
         expect(await runner.hasTable('permission_personal_decisions')).toBe(false);
         expect(await runner.query('SELECT id FROM permission_groups')).toEqual([{id: groupId}]);
 
-        // R4 refuses reversal even after fixture rows are empty: original spelling/schema cannot be
-        // reconstructed. Preserve a parent sentinel and every empty table rather than dropping them.
-        await runner.query('DELETE FROM permission_personal_policies WHERE id = 7');
-        await runner.query('DELETE FROM permission_groups WHERE id = ?', [groupId]);
-        await runner.query('INSERT INTO profiles (id, source_note) VALUES (?, ?)', [profileId, 'Retained through empty down']);
-        const sourceBeforeDown = await snapshotMigrationDatabase(runner);
-        await expect(migration.down(runner)).rejects.toThrow('Cannot revert UUID canonicalization without original schema and source spelling');
-        expect(await snapshotMigrationDatabase(runner)).toEqual(sourceBeforeDown);
+        // Later normalized writes cannot survive removal of their storage. Keep both ordinary Profile rows.
+        await runner.query('INSERT INTO profiles (id, source_note) VALUES (?, ?)', [profileId, 'Written after upgrade']);
+        await migration.down(runner);
+        expect(await runner.hasTable('permission_personal_policies')).toBe(false);
+        expect(await runner.hasTable('permission_groups')).toBe(false);
+        expect(await runner.query('SELECT id, source_note AS note FROM profiles ORDER BY note')).toEqual([
+            {id: nextProfileId, note: 'Exact historical parent evidence'}, {id: profileId, note: 'Written after upgrade'},
+        ]);
     }), 30_000);
 });

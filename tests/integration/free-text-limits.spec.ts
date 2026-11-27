@@ -1,21 +1,18 @@
 /**
  * Exercises long Unicode prose through actual Event, Activity and list input/persistence owners on the guarded schema.
- * A populated historical migration rehearsal checks six inherited storage fields, preserved short/null values and
- * all-before-DDL lossy-down refusal. Native content journeys separately check text/note limits and short titles;
- * repository fixture writes establish storage evidence rather than HTTP/browser validation coverage.
+ * Repository fixtures check short, null and long values in six inherited storage fields.
+ * Native content journeys exercise the independent text, note and title limits.
  */
 
 import type {FreeTextLimitsItemsEntityItem} from '../../src/types/tests/TestDomainTypes';
 import {Request} from 'express';
 import {randomUUID} from 'node:crypto';
-import {EntityTarget, ObjectLiteral} from 'typeorm';
 import {afterAll, beforeAll, describe, expect, it, afterEach} from 'vitest';
 afterEach(drainIntegrationDatabaseFixtures);
 import * as activityController from '../../src/backend/controller/activityController';
 import * as driversController from '../../src/backend/controller/driversController';
 import * as eventController from '../../src/backend/controller/eventController';
 import * as packingController from '../../src/backend/controller/packingController';
-import {IncreaseFreeTextLimits1789776000000} from '../../src/backend/migrations/1789776000000-IncreaseFreeTextLimits';
 import {AppDataSource} from '../../src/backend/modules/database/dataSource';
 import {ActivityRole} from '../../src/backend/modules/database/entities/activity/ActivityRole';
 import {ActivitySlot} from '../../src/backend/modules/database/entities/activity/ActivitySlot';
@@ -47,7 +44,7 @@ let owner: Profile;
 const description = 'Plan 食 🥜\n'.repeat(1600);
 const notes = 'Allergies: ä 食 🥜\n'.repeat(250).slice(0, 4000);
 
-/** Track schema initialization and one saved owner through settlement before native content/migration scenarios start. */
+/** Track schema initialization and one saved owner before the content and persistence cases start. */
 beforeAll(async () => {
     await drainIntegrationDatabaseFixtures();
 
@@ -62,18 +59,13 @@ beforeAll(async () => {
 /** Await registered SQL/cleanup before closing the shared datasource; draining does not change a failed case's verdict. */
 afterAll(async () => { await drainIntegrationDatabaseFixtures(); await closeIntegrationDatabase(); });
 
-/** Register physical migration preservation and native content stories against the same actual entity schema. */
+/** Register storage and native content cases against the actual entity schema. */
 describe('long free-text persistence and validation', () => {
 
-    // This populated-schema rehearsal executes down/up DDL for six columns and
-    // checks refusal/recovery. Await that bounded schema work before ordinary
-    // content cases begin, rather than applying their default workflow deadline.
+    /** Read existing short and null values, then save long Unicode text in the six inherited fields. */
+    it('stores short, null, and long content in inherited description and dietary columns', withIntegrationDatabaseFixture(async () => {
 
-    /** Populate every migrated owner, round-trip predecessor/current widths and compare short/null values before long writes.
-     * Long last-column notes must refuse downgrade before earlier columns narrow; long descriptions then retain the same refusal. */
-    it('upgrades existing short and null values, stores longer content in every inherited column, and refuses lossy reversion', withIntegrationDatabaseFixture(async () => {
-
-        // Save real feature rows and retain their existing descriptions before changing any physical column definition.
+        // Save real feature rows and keep their initial descriptions for the persistence check.
         const planId = await createActivityPlanWithSlot(owner.id);
         const [slot] = await activityService.getActivitySlotsFlat(planId);
         const [role] = await activityService.ensureRoleId(planId, 'Preparation', false);
@@ -89,8 +81,8 @@ describe('long free-text persistence and validation', () => {
         ];
         const originalDescriptions = items.map(({item}) => item.description ?? null);
 
-        // Dietary ALLERGIES and MEAT provide independent short-text and null-value witnesses in the final migrated column.
-        const eventId = await createIntegrationEvent(owner.id, 'Dietary migration');
+        // Dietary ALLERGIES and MEAT provide independent short-text and null-value cases.
+        const eventId = await createIntegrationEvent(owner.id, 'Dietary text storage');
         await registerEventAttendance(eventId, owner, {
             arrivalDate: '2027-06-01', departureDate: '2027-06-03',
             dietary: ['MEAT', 'ALLERGIES'], allergyNotes: 'Peanuts',
@@ -98,22 +90,10 @@ describe('long free-text persistence and validation', () => {
         const registration = (await eventService.getRegistrationFor(owner.id, eventId))!;
         const allergy = registration.dietaryChoices.find(choice => choice.choice === 'ALLERGIES')!;
         const dietaryRepo = AppDataSource.getRepository(EventRegistrationDietary);
-        const migration = new IncreaseFreeTextLimits1789776000000();
         const runner = AppDataSource.createQueryRunner();
         try {
 
-            // Rehearse the predecessor widths, then repeated upgrade and unchanged saved values on current entities.
-            await migration.down(runner);
-            for (const {entity} of items) {
-                const table = AppDataSource.getMetadata(entity).tableName;
-                const [column] = await runner.query(
-                    "SELECT CHARACTER_MAXIMUM_LENGTH AS maximum FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = 'description'",
-                    [table],
-                );
-                expect(Number(column.maximum)).toBe(255);
-            }
-            await migration.up(runner);
-            await migration.up(runner); // Also supports a schema already created from current entities.
+            // Reload the initial values through the same repositories that will save the longer text.
             for (const [index, {entity, item}] of items.entries()) {
                 const repo = AppDataSource.getRepository(entity);
                 expect((await repo.findOneByOrFail({id: item.id})).description).toBe(originalDescriptions[index]);
@@ -121,9 +101,8 @@ describe('long free-text persistence and validation', () => {
             expect((await dietaryRepo.findOneByOrFail({id: allergy.id})).additionalInfo).toBe('Peanuts');
             expect((await dietaryRepo.findOneByOrFail({id: registration.dietaryChoices.find(choice => choice.choice === 'MEAT')!.id})).additionalInfo).toBeNull();
 
-            // Dietary notes are the last migration column: a refusal must leave earlier columns wide.
+            // Verify long text round-trips without widening the independent title fields.
             await dietaryRepo.update(allergy.id, {additionalInfo: notes});
-            await expect(migration.down(runner)).rejects.toThrow('event_registration_dietary.additional_info');
             expect((await dietaryRepo.findOneByOrFail({id: allergy.id})).additionalInfo).toBe(notes);
             for (const {entity, item} of items) {
                 const repo = AppDataSource.getRepository(entity);
@@ -132,11 +111,7 @@ describe('long free-text persistence and validation', () => {
                 const table = await runner.getTable(repo.metadata.tableName);
                 expect(table?.findColumnByName('title')?.length).toBe('255');
             }
-            await expect(migration.down(runner)).rejects.toThrow('activity_roles.description');
         } finally {
-
-            // Retain the existing restore-before-release order; a restore rejection still propagates from this sequence.
-            await migration.up(runner);
             await runner.release();
         }
     }), 120_000);

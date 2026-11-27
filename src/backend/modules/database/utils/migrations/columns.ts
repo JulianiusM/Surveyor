@@ -68,29 +68,6 @@ export async function getMigrationColumnEncoding(queryRunner: QueryRunner, table
 }
 
 /**
- * Render the supplied historical UUID column type, using identity only to identify refusal diagnostics.
- * Accept positive-length character/binary types or native UUID; character storage additionally requires safe charset/collation names.
- * Return physical SQL type text or throw Error for unsupported metadata, without reading entities or changing stored identifiers.
- */
-export function migrationUuidStorageDefinition(column: IdColumnMetadata, identity: string): string {
-
-    // Historical text, binary and native UUID storage remain distinct accepted representations.
-    const text = /^(?:var)?char\([1-9][0-9]*\)$/iu.test(column.columnType);
-    const binary = /^(?:var)?binary\([1-9][0-9]*\)$/iu.test(column.columnType);
-    if (!text && !binary && !/^uuid$/iu.test(column.columnType)) {
-        throw new Error(`Unexpected column type in ${identity.toLowerCase()} ID metadata`);
-    }
-    if (!text) return column.columnType;
-
-    // Character identifiers cannot be bound as values; validate before rendering DDL.
-    if (!column.characterSet || !column.collation) throw new Error(`${identity} text ID character metadata is missing`);
-    for (const [label, value] of [['character set', column.characterSet], ['collation', column.collation]]) {
-        if (!/^[A-Za-z0-9_]+$/u.test(value!)) throw new Error(`Unexpected ${label} in ${identity.toLowerCase()} ID metadata`);
-    }
-    return `${column.columnType} CHARACTER SET ${column.characterSet} COLLATE ${column.collation}`;
-}
-
-/**
  * Render attributes from the supplied TableColumn under the physical-copy or authored-schema contract.
  * physical retains historical character metadata, generated expressions and escaped comments; emitNullability controls its NULL clause.
  * Return only the attribute suffix, retaining default/update/generation behavior; the caller owns the type, identifier and eventual DDL.
@@ -158,12 +135,12 @@ export async function migrationColumnDefinition(queryRunner: QueryRunner, table:
 /**
  * Read and admit one selected-schema identifier column's complete physical storage through queryRunner.
  * Return null for absence; otherwise require an unambiguous supported text, binary, integer or UUID type with coherent character/nullability metadata.
- * Return normalized comparison fields plus a safe storage definition, preserving defaults and extra attributes for later admission; never alter rows.
+ * Return normalized comparison fields, preserving defaults and extra attributes for later admission; never alter rows.
  */
 export async function getMigrationColumnStorage(queryRunner: QueryRunner, table: string,
     column: string): Promise<MigrationColumnStorage | null> {
 
-    // Keep metadata lookup and any later rendered definition within the migration identifier grammar.
+    // Check table and column names before reading metadata on the selected runner.
     migrationIdentifier(table);
     migrationIdentifier(column);
     const rows = await queryRunner.query(`SELECT COLUMN_TYPE AS columnType,
@@ -184,37 +161,18 @@ export async function getMigrationColumnStorage(queryRunner: QueryRunner, table:
         throw new Error(`Unsupported identifier storage for ${table}.${column}`);
     }
 
-    // Character identifiers cannot be SQL-bound; validate metadata before DDL.
-    let definition = columnType;
+    // Character storage requires an admitted encoding and collation.
     if (text) {
         if (typeof row.characterSet !== 'string' || typeof row.collation !== 'string'
             || !/^[A-Za-z0-9_]+$/u.test(row.characterSet) || !/^[A-Za-z0-9_]+$/u.test(row.collation)) {
             throw new Error(`Missing or unsupported character storage for ${table}.${column}`);
         }
-        definition = migrationUuidStorageDefinition({columnType, characterSet: row.characterSet, collation: row.collation}, `${table}.${column}`);
     } else if (row.characterSet !== null || row.collation !== null) {
         throw new Error(`Unexpected character attributes for ${table}.${column}`);
     }
     if (!['YES', 'NO'].includes(row.nullable)) throw new Error('Missing migration column nullability');
     return {columnType, characterSet: row.characterSet, collation: row.collation,
-        isNullable: row.nullable === 'YES', extra: String(row.extra ?? ''), defaultValue: row.defaultValue, definition};
-}
-
-/**
- * Compare supplied physical type, charset and collation for reference compatibility.
- * caseInsensitive preserves the historical alignment comparison by folding those metadata strings; the default compares them exactly.
- * Return a boolean without comparing nullability/defaults or proving FK validity, parent uniqueness or row integrity.
- */
-export function sameMigrationColumnStorage(left: IdColumnMetadata, right: IdColumnMetadata, caseInsensitive = false): boolean {
-    if (caseInsensitive) {
-
-        // Historical Activity alignment compares metadata spelling without case;
-        // stricter reference admission compares its already-normalized values exactly.
-        return left.columnType.toLowerCase() === right.columnType.toLowerCase()
-            && (left.characterSet ?? '').toLowerCase() === (right.characterSet ?? '').toLowerCase()
-            && (left.collation ?? '').toLowerCase() === (right.collation ?? '').toLowerCase();
-    }
-    return left.columnType === right.columnType && left.characterSet === right.characterSet && left.collation === right.collation;
+        isNullable: row.nullable === 'YES', extra: String(row.extra ?? ''), defaultValue: row.defaultValue};
 }
 
 /**

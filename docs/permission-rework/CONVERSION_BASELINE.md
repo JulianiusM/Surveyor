@@ -7,7 +7,7 @@ status: current
 last-verified: 2026-11-24
 verification-baseline: docs-baseline-2026-09-06-d14
 verification-scope: historical P0 mask, schema and conversion-state inventory with current MC3 preservation boundary
-source-anchors: docs/permission-rework/PROFILE.md; docs/permission-rework/AUTHORIZATION.md; src/backend/modules/lib/permissions.ts; src/backend/migrations/1795564800000-ConvertPermissions.ts; tests/fixtures/permissions/predecessorEntities.ts; src/backend/migrations/1785610467095-AddProfiles.ts; src/backend/modules/database/utils/migrations/; contracts/api/v1/common.yaml; package.json
+source-anchors: docs/permission-rework/PROFILE.md; docs/permission-rework/AUTHORIZATION.md; src/backend/modules/lib/permissions.ts; src/backend/migrations/1795564800000-ConvertPermissions.ts; tests/fixtures/permissions/predecessorEntities.ts; src/backend/modules/database/utils/migrations/; contracts/api/v1/common.yaml; package.json
 next-review: next-authorized-permission-rework-phase-or-source-change
 -->
 
@@ -167,12 +167,12 @@ removed from history or replayed by this work.
 
 | Existing identity | Relevance and constraint |
 |---|---|
-| [AddItemOwners1785163809347](../../src/backend/migrations/1785163809347-AddItemOwners.ts) | Historical nullable Packing/Activity User/Guest ownership references; helper preflight preserves physical reference storage and refuses populated destructive reversal. Its legacy columns are not a second current permission source to invent. |
-| [AddProfiles1785610467095](../../src/backend/migrations/1785610467095-AddProfiles.ts) | Introduces Profile ownership/membership mappings and current profile-based uniqueness/FKs. Existing application baseline is the post-conversion Profile model. |
-| [UpdateTracking1785614240136](../../src/backend/migrations/1785614240136-UpdateTracking.ts) | Policy and other tracking columns use historical `timestamp(6)` preservation. Future copying must not reset timestamps through ORM save/upsert side effects. |
-| [AddRegistrationDeadlineSettings1786335515684](../../src/backend/migrations/1786335515684-AddRegistrationDeadlineSettings.ts) | Existing Event settings consumed through `EDIT_META`/requirements authority; preserve migration identity and approved R7 historical correction, do not replay it. |
-| [IncreaseFreeTextLimits1789776000000](../../src/backend/migrations/1789776000000-IncreaseFreeTextLimits.ts) | Current full descriptions/text can exceed older widths. Migration evidence must preserve full text bytes/values and file references. |
-| [AddEntityArchival1789862400000](../../src/backend/migrations/1789862400000-AddEntityArchival.ts) | Current archival/preference storage and related queries remain; changing permission semantics does not delete or move business/lifecycle data. |
+| [AddItemOwners1785163809347](https://github.com/JulianiusM/Surveyor/blob/3590f85ffca4a933679f8393bf3d6bbbc3258650/src/migrations/1785163809347-AddItemOwners.ts) | Historical nullable Packing/Activity User/Guest ownership references; helper preflight preserves physical reference storage and refuses populated destructive reversal. Its legacy columns are not a second current permission source to invent. |
+| [AddProfiles1785610467095](https://github.com/JulianiusM/Surveyor/blob/3590f85ffca4a933679f8393bf3d6bbbc3258650/src/migrations/1785610467095-AddProfiles.ts) | Introduces Profile ownership/membership mappings and current profile-based uniqueness/FKs. Existing application baseline is the post-conversion Profile model. |
+| [UpdateTracking1785614240136](https://github.com/JulianiusM/Surveyor/blob/3590f85ffca4a933679f8393bf3d6bbbc3258650/src/migrations/1785614240136-UpdateTracking.ts) | Policy and other tracking columns use historical `timestamp(6)` preservation. Future copying must not reset timestamps through ORM save/upsert side effects. |
+| [AddRegistrationDeadlineSettings1786335515684](https://github.com/JulianiusM/Surveyor/blob/3590f85ffca4a933679f8393bf3d6bbbc3258650/src/migrations/1786335515684-AddRegistrationDeadlineSettings.ts) | Existing Event settings consumed through `EDIT_META`/requirements authority; preserve migration identity and approved R7 historical correction, do not replay it. |
+| [IncreaseFreeTextLimits1789776000000](https://github.com/JulianiusM/Surveyor/blob/3590f85ffca4a933679f8393bf3d6bbbc3258650/src/migrations/1789776000000-IncreaseFreeTextLimits.ts) | Current full descriptions/text can exceed older widths. Migration evidence must preserve full text bytes/values and file references. |
+| [AddEntityArchival1789862400000](https://github.com/JulianiusM/Surveyor/blob/3590f85ffca4a933679f8393bf3d6bbbc3258650/src/migrations/1789862400000-AddEntityArchival.ts) | Current archival/preference storage and related queries remain; changing permission semantics does not delete or move business/lifecycle data. |
 | [AddInvoiceProofFiles1793059200000](../../src/backend/migrations/1793059200000-AddInvoiceProofFiles.ts) and [AddActivityRecommendationPairing1793232000000](../../src/backend/migrations/1793232000000-AddActivityRecommendationPairing.ts) | Existing proof and recommendation dependents are preservation sentinels. Permission migration neither reimports files nor rewrites recommendation/financial histories. |
 
 `AddProfiles` names current personal uniqueness `uk_entity_admin_assignment_user` and Profile FK
@@ -284,10 +284,10 @@ applied migration records, or implement a second conversion runner.
 6. **Recover to a known state.** A failed conversion transaction restores the original rows. MariaDB DDL can commit
    a prefix even if later statements fail. Verify committed normalized state and empty predecessor tables before
    continuing table retirement. Use forward repair for unresolved states.
-   A down migration must refuse removal of populated target policy, Group or Link state or any dependent information.
-   Do not clear target data to make a downgrade pass. Do not restore an older backup over newer committed writes as a
-   task completion strategy. Backups are protection, not authorization to discard post-backup changes. Any future
-   lossless reverse conversion requires its own representability proof; this task selects no such mechanism.
+   The [best-effort reversal amendment](AUTHORIZATION.md#operative-amendment-best-effort-native-reversal) requires
+   rebuilding predecessor permissions from representable current data and completing reversal with newer-only state
+   present. Group and Link records and incompatible decisions have no predecessor storage. An operator backup protects
+   exact recovery separately from native reversal.
 
 The [native migration replacement](AUTHORIZATION.md#operative-amendment-native-permission-migration-replacement--2026-11-25)
 uses the ordinary migration command. It writes normalized rows and consumes the covered source rows in one data
@@ -315,10 +315,9 @@ Historical-schema fixtures represent the supported source state of the new migra
 uses the configured installed database under the [R5 clarification](AUTHORIZATION.md#operative-clarification-r5-migration-target-and-verification--2026-11-24).
 
 Reuse the established [full schema/row/trigger snapshot helper](../../tests/support/migrationSnapshot.ts) and
-the preservation/refusal patterns in [owner preservation tests](../../tests/integration/migration-owner-preservation.spec.ts)
-and [item-reference migration tests](../../tests/integration/item-owner-reference-migration.spec.ts).
-Their SQL timestamp projection preserves six fractional digits that a JavaScript Date-only comparison could miss.
-Read these as testing patterns, not authorization to replay the older migrations or widen supported source versions.
+the preservation and refusal cases in the [active permission conversion tests](../../tests/integration/permission-conversion-preflight.spec.ts).
+Their SQL timestamp projection preserves six fractional digits. The [historical record](history/HISTORY.md)
+retains earlier evidence from the owner and item-reference migration suites.
 
 | Fixture family | Required observable evidence |
 |---|---|
@@ -334,7 +333,7 @@ Read these as testing patterns, not authorization to replay the older migrations
 | Profile transfer and numeric Event registrations/Finance relationships | Same UUID and business references survive; branch re-evaluation is live; no registration or financial identity reassignment. |
 | Target populated before retry, matching and conflicting states | Identical continuation is reconciled; conflicting authored decisions preserved and refused; no duplicate rows or reset link budgets. |
 | Injected failure after each additive DDL and conversion stage | Known partial-state inventory, no unintended loss of originals or business data, safe continuation and exact history status. |
-| Populated target downgrade attempt | Refusal before deletion, including target Deny/group/link data and newer writes; no backup restore invoked to claim reversibility. |
+| Populated native downgrade | Revert each native step after new writes. Preserve compatible rows and grants, retire newer-only state, and verify the original application schema and ledger. |
 | Source descriptions/files/finance/recommendations/preferences/session sentinels | Full values, IDs, tracking and file references remain; no application-side deletion or permission migration rewrite of canonical domain data. |
 | Activation client/query agreement | Stale mask commands rejected; direct/batch/SQL results agree; intentional approved differences documented, every unexplained difference blocks activation. |
 

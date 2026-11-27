@@ -8,7 +8,7 @@ status: current
 last-verified: 2026-11-25
 verification-baseline: docs-baseline-2026-09-05-d00
 verification-scope: native permission migration wiring and configured database target
-source-anchors: src/backend/migrations/1793232000000-AddActivityRecommendationPairing.ts; src/backend/modules/database/entities/activity/ActivityAssignmentRecommendation.ts; src/backend/modules/activity/recommendations/recommendations.ts; src/backend/migrations/1789862400000-AddEntityArchival.ts; src/backend/modules/database/entities/archive/EntityVisibilityPreference.ts; src/backend/modules/database/services/EntityLifecycleService.ts; src/backend/modules/database/dataSource.ts; migrationDataSource.ts; scripts/runMigration.ts; scripts/genTypeormIdx.ts; scripts/generate-api.mjs; scripts/generate-locales.mjs; src/backend/controller/packingController.ts; src/backend/modules/database/services/PackingService.ts; src/backend/modules/api/contracts.ts; src/backend/modules/database/entities/session/Session.ts; src/backend/migrations; package.json; .github/workflows/ci.yml; src/backend/migrations/1785163809347-AddItemOwners.ts; src/backend/migrations/1785610467095-AddProfiles.ts; src/backend/modules/database/utils/migrations/
+source-anchors: src/backend/migrations/1793232000000-AddActivityRecommendationPairing.ts; src/backend/modules/database/entities/activity/ActivityAssignmentRecommendation.ts; src/backend/modules/activity/recommendations/recommendations.ts; src/backend/modules/database/entities/archive/EntityVisibilityPreference.ts; src/backend/modules/database/services/EntityLifecycleService.ts; src/backend/modules/database/dataSource.ts; migrationDataSource.ts; scripts/runMigration.ts; scripts/genTypeormIdx.ts; scripts/generate-api.mjs; scripts/generate-locales.mjs; src/backend/controller/packingController.ts; src/backend/modules/database/services/PackingService.ts; src/backend/modules/api/contracts.ts; src/backend/modules/database/entities/session/Session.ts; src/backend/migrations; package.json; .github/workflows/ci.yml; src/backend/modules/database/utils/migrations/; src/backend/migrations/1790985600001-EstablishBaseline.ts
 next-review: database-schema-or-targeting-change
 -->
 
@@ -89,10 +89,22 @@ GRANT ALL PRIVILEGES ON surveyor.* TO 'surveyor'@'application-host';
 FLUSH PRIVILEGES;
 ```
 
-The account used for schema setup and upgrades must be able to create and alter tables, indexes, constraints, and
-triggers, and to record TypeORM migrations. The running application needs normal read/write access to application and
+The account used for schema setup and upgrades must be able to create and alter tables, indexes and constraints,
+and to record TypeORM migrations. Fresh setup also requires trigger creation. The running application needs normal read/write access to application and
 session tables. The simplest supported arrangement uses the same schema-owning account in the protected settings file.
 A stricter privilege split is possible, but it must preserve the same target identity and be rehearsed by the operator.
+
+### Storage engine and trigger requirements
+
+The MySQL and MariaDB migration definitions explicitly create InnoDB tables. Foreign keys, transactional writes and
+row locks depend on that engine. The first migration checks engine availability and effective server restrictions
+on its own connection before changing application tables. It refuses a server that cannot create InnoDB tables.
+The check accepts another default engine if the server still honors explicit InnoDB declarations. For an upgrade,
+confirm the existing Surveyor tables also use InnoDB. That inventory check concerns tables already on disk.
+
+Fresh setup creates the Activity capacity trigger. On hosted MySQL with binary logging, confirm that the migration
+account can create the trigger under the server's logging policy. When upgrading from the baseline, verify that the existing trigger
+and its definer survive backup and restore. The migration retains that trigger.
 
 Restrict MariaDB to the application network, require transport security when the connection crosses an untrusted
 network, and include the database in normal monitoring and backup policy.
@@ -111,16 +123,9 @@ DB_USER=<expected account>
 SETTINGS_FILE=/etc/surveyor/settings.csv
 ```
 
-After confirming the redacted target values, list migrations without applying pending steps. Listing can create
-TypeORM's tracking table if it is absent:
-
-```bash
-npm run typeorm -- migration:show migrationDataSource.ts
-```
-
-Stop if the command cannot connect or reports a migration set that does not belong to the release being deployed.
-The command proves connectivity and migration state; the redacted settings review above is what proves the intended host
-and database name.
+Confirm the selected host and database through the redacted settings review. List pending migrations at the
+appropriate step below. On an existing database, first stop writers and take the backup, since listing can create
+TypeORM's tracking table.
 
 ## Initialize a new empty database
 
@@ -149,8 +154,8 @@ Use this procedure only for a database that has never contained Surveyor data.
 6. Start Surveyor and complete the health, authentication, upload, and email checks in the
    [operations runbook](OPERATIONS.md#post-start-validation).
 
-The initial migration uses frozen schema definitions. Keep later schema changes in new migrations so empty installations
-and upgrades follow the same sequence after the initial migration.
+The initial migration creates the baseline schema using frozen definitions and `utf8mb4` table defaults.
+The same native migration list then applies the changes after the baseline. Add future schema changes as new migrations.
 
 ## Upgrade an existing database
 
@@ -177,11 +182,10 @@ For an existing production database:
 
 The complete maintenance-window and rollback sequence is in [Upgrading Surveyor](UPGRADING.md).
 
-The direct-upgrade floor is the qualified `v0.2.3-rc.12` physical checkpoint. The migration command checks the schema
-and existing native history before selecting the six post-release migrations. It retains earlier recorded identities and
-then joins the common sequence used for fresh setup. The command also admits an exact current synchronized schema when
-its invoice proofs already have ownership records. Ambiguous partial conversions require the recovery procedure and
-the existing UUID safeguards. Keep application writers stopped throughout qualification and migration.
+The supported direct upgrade starts with the complete native migration history for the baseline. The initial migration
+recognises those recorded identities and leaves the baseline schema and data in place. TypeORM retains the existing
+records and applies the same later migrations used by fresh setup. Keep application writers stopped throughout
+migration. Follow the UUID upgrade prerequisites in the [upgrade procedure](UPGRADING.md#3-apply-database-migrations-once).
 
 ## Command safety
 
@@ -190,19 +194,21 @@ the existing UUID safeguards. Keep application writers stopped throughout qualif
 | `npm run generate` | Rebuild the generated TypeORM index in a source checkout. | Safe and required before schema commands. |
 | `npm run typeorm -- migration:show migrationDataSource.ts` | List applied and pending migrations. The command can create its tracking table. | Run before and after every upgrade. |
 | `npm run typeorm:migrate` | Create an empty schema or apply the admitted pending migration sequence. | Back up before upgrading an existing database. |
+| `npm run typeorm -- migration:revert migrationDataSource.ts` | Undo the latest recorded migration in the active sequence. | Stop writers and review what the predecessor schema can retain before running. |
 | `npm run typeorm:sync` | Compare the generated entity schema on a disposable fixture. | Never use on an installed database. |
-| `npm run typeorm:drop` | Drop every table known to the datasource. | Destructive; never use on production. |
+| `npm run typeorm:drop` | Drop tables and views from the selected database. | Destructive; never use on production. |
 | `npm run typeorm:reset-db` | Generate, drop, and migrate a disposable database. | Test and development only. |
 
-Do not use migration reversion as the primary production rollback strategy. A release can contain data transformations
-or application behavior that is not safely reversible one migration at a time. The supported rollback is to restore the
-pre-upgrade database and persistent-file backup as one set and restart the matching previous release.
+Native reversion works from the current database. It preserves what the predecessor schema can represent and can
+discard data with no predecessor representation. Reverting a baseline adopted from existing native history leaves its
+application tables in place. Reverting a baseline that created its own tables removes those tables and their contents.
+For exact recovery of the pre-upgrade state, restore the database and persistent-file backup as one set and restart the
+matching previous release.
 
-## Pending owner migrations
+## Historical owner migrations
 
-Run `1785163809347-AddItemOwners.ts` and `1785610467095-AddProfiles.ts` only through the normal settings-aware migration
-workflow. Migration history determines whether they are pending; these repairs do not replay migrations already recorded
-as applied. They do not authorize removing migration records or changing an installed release archive.
+`1785163809347-AddItemOwners.ts` and `1785610467095-AddProfiles.ts` remain available in the release tag for
+historical reference. The active sequence starts with the baseline that already includes their results.
 
 The item-owner migration checks all four User/Guest references on Packing items and Activity slots before its first
 schema write. Its shared helper matches each referenced identifier's physical type, length, numeric signedness,
@@ -239,13 +245,14 @@ Titles, names, locations, identifiers, and file metadata retain their existing c
 The HTTP JSON and URL-encoded form parsers accept requests up to 1 MB so Unicode encoding and collections
 of longer items can reach field validation.
 
-Existing installations need `1789776000000-IncreaseFreeTextLimits.ts` through the normal upgrade procedure.
-The migration preserves existing text and null values. Reversion checks all affected columns first and refuses
-to narrow them if any value exceeds the previous 255-character limit.
+The baseline includes the text storage from
+`1789776000000-IncreaseFreeTextLimits.ts`. The released migration preserves existing text and null values.
+Its historical reversal checks the affected columns before narrowing them to the old 255-character limit.
 
 ## Entity archival state
 
-Migration `1789862400000-AddEntityArchival.ts` introduces the matching entity schema:
+The baseline includes the matching entity schema introduced by
+`1789862400000-AddEntityArchival.ts`.
 
 | Storage | Purpose |
 |---|---|
@@ -254,10 +261,9 @@ Migration `1789862400000-AddEntityArchival.ts` introduces the matching entity sc
 | `entity_visibility_preferences` | One `HIDDEN` or `SHOWN` override per `(profile_id, entity_type, entity_id)`; absence means default. |
 | Dated-root eligibility indexes and preference target/profile indexes | Automatic candidate selection, preference lookup, and uniqueness. |
 
-Existing rows begin directly active and unpaused, with no preference rows. The migration does not backfill archival
-from dates; the application job owns eligibility. Its conditional additions also support the documented fresh-schema
-synchronization followed by migration-history bootstrap. The preference Profile FK copies the actual `profiles.id`
-type and collation. The services enforce polymorphic target validity.
+The released archival migration left existing rows directly active and unpaused, with no preference rows. The
+application job owns date eligibility. The baseline includes the resulting archive columns and preference table.
+The preference Profile FK uses the same storage as `profiles.id`. The services enforce polymorphic target validity.
 
 Inherited archival is computed from the current event relation, never copied to children. Metadata projections use a
 consistent `REPEATABLE READ` snapshot. Manual lifecycle changes and personal visibility writes lock the parent event
@@ -268,20 +274,17 @@ serialize with the preference transaction; deletion does not call the archival s
 The polymorphic target reference has no cascading FK. A preference may remain stored after its entity is deleted,
 but it cannot create an overview entry or authorize access: discovery starts from existing entities, and new preference
 writes require an existing target and current membership. Normal creation and duplication allocate fresh UUIDs.
-Detaching account or guest control keeps the Profile and its stored preferences.
+Detaching account or guest control keeps the Profile and its stored preferences. After membership loss, the
+overview can reset a retained preference once membership is restored.
 
 Automatic updates repeat the current date, direct-state, pause, and standalone predicates after selecting candidates.
 Restore clears direct archival and pauses an independent automatic schedule atomically. Linked activities acquire no
 independent pause. Neither operation saves a stale full entity,
 changes business records, or deletes files.
 
-The down migration preflights all affected tables before DDL and refuses to discard any archived root, non-default
-pause, or personal preference. Use explicit restore/resume/default-visibility operations when an intentional empty-state
-reversal is appropriate, or the [reviewed full rollback](UPGRADING.md#full-rollback-procedure). Do not delete user state
-to bypass the guard. A retained personal preference after membership loss cannot be reset through the overview until
-that membership is restored. Preferences for deleted entities are also retained; use the reviewed full rollback when
-an explicit empty-state reversal is unavailable or inappropriate. Migration SQL must
-be rehearsed separately from tests that only synchronize entity metadata.
+The historical archival migration refused to remove its schema while an archived root, a manual pause or a personal
+preference remained. Archival is part of the baseline schema now. Reversing the baseline adoption leaves the
+installed archival columns, preferences and data intact.
 
 ## Activity recommendation pairing
 
@@ -291,11 +294,9 @@ starting the matching application release. It adds `pairing_known`, initially fa
 remain unresolved, even when their source and destination slots are reciprocal; an organizer must explicitly choose
 a swap partner or an independent move before applying an unresolved reassignment.
 
-Newly reviewed independent moves have known intent with no group; an explicit swap has one shared group for its two
-legs. The down migration checks every present pairing column before dropping either column and refuses reversal if
-any known intent or non-null group exists, including a partially applied schema. Do not clear these values or delete
-recommendations to bypass the guard. Use the [paired full rollback](UPGRADING.md#full-rollback-procedure) to restore the
-pre-upgrade database and persistent files with their matching previous release.
+Newly reviewed independent moves have known intent with no group. An explicit swap has one shared group for its two
+legs. Reversion retains the recommendation and assignment rows and removes the two pairing fields, including any
+reviewed intent stored there.
 
 ## Sessions are database data
 
@@ -339,10 +340,9 @@ abandoned work. Cleanup verifies live references and durable state before claimi
 retryable. An unavailable configured proof root defers cleanup and retains ownership evidence. File deletion follows committed
 record removal, so a database rollback retains a valid invoice's proof.
 
-The down migration refuses to discard a nonempty ledger. Do not delete ownership/recovery rows merely to bypass it.
-Use the paired database, files, configuration and release rollback procedure. Backups must include ledger rows and the
-entire proof tree, including `.proof-quarantine`, until recovery and final purge are complete. This does not make
-database and filesystem operations one atomic transaction.
+Reversion removes the proof ownership ledger and retains the invoice proof paths and files. The older schema cannot
+store the ledger's staging, retry and quarantine state. Backups must include the ledger and the entire proof tree,
+including `.proof-quarantine`, until recovery and final purge are complete.
 
 Historical files with no surviving reference use the explicit [offline reconciliation workflow](OPERATIONS.md#invoice-proof-reconciliation).
 Ordinary startup never scans and blindly purges untracked directory contents.

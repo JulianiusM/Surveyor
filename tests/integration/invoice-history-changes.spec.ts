@@ -1,8 +1,7 @@
 /**
  * Exercises confirmed corrections, retroactive rejection and submitter retraction with real persisted invoice history.
- * Guarded migration fixtures retain physical enum behavior; native commands preserve original evidence, proof bytes,
- * signed settlement credit and frozen calculations while current revisions/ownership serialize decisions. Only mail
- * delivery is replaced. The file does not establish browser confirmation or permission-admitted HTTP behavior.
+ * Native commands preserve original evidence, proof bytes, signed settlement credit and frozen calculations.
+ * Current revisions and ownership serialize decisions. Only mail delivery is replaced.
  */
 
 import * as invoiceOperations from '../../src/backend/modules/invoice/operations/invoiceOperations';
@@ -15,8 +14,6 @@ import {afterAll, beforeAll, beforeEach, describe, expect, it, vi, afterEach} fr
 afterEach(drainIntegrationDatabaseFixtures);
 import * as eventPoolController from '../../src/backend/controller/eventPoolController';
 import {captureApiSessionAdmission} from '../../src/backend/modules/api/session';
-import {AddInvoiceRetraction1789689600000} from '../../src/backend/migrations/1789689600000-AddInvoiceRetraction';
-import {AppDataSource} from '../../src/backend/modules/database/dataSource';
 import {Profile} from '../../src/backend/modules/database/entities/user/Profile';
 import * as invoiceService from '../../src/backend/modules/database/services/EventInvoiceService';
 import * as eventService from '../../src/backend/modules/database/services/EventService';
@@ -99,34 +96,6 @@ async function confirmation(poolId: string) {
 
 /** Register actual history/revision/ownership transitions, keeping saved financial evidence separate from later recalculation. */
 describe('confirmed invoice revisions, rejection, and retraction', () => {
-
-    // Complete this real down/up/repeated-up DDL and its recovery before later
-    // workflow cases use the enum. Schema rehearsal has its own bounded budget.
-
-    /** Rehearse down/up/repeated-up before RETRACTED history exists, retaining real closed invoice/share/payment/snapshot values.
-     * Physical enum inspection confirms the upgraded status vocabulary without discarding financial evidence. */
-    it('upgrades the status enum and safely downgrades before any invoices have been retracted', withIntegrationDatabaseFixture(async () => {
-        const {event, poolId, invoiceId} = await context();
-        await invoiceOperations.acceptSavedInvoice(poolId, invoiceId);
-        await eventPoolController.closePool(event, poolId, {sendEmails: false});
-        const initial = (await invoiceService.getPoolWithInvoices(poolId))!;
-        await poolOperations.recordShareSettlement(poolId, initial.shares[0].id, true);
-        const before = (await invoiceService.getPoolWithInvoices(poolId))!;
-        const runner = AppDataSource.createQueryRunner();
-        const migration = new AddInvoiceRetraction1789689600000();
-        await runner.connect();
-        try {
-            await migration.down(runner);
-            await migration.up(runner);
-            await migration.up(runner);
-            const after = (await invoiceService.getPoolWithInvoices(poolId))!;
-            expect(after.invoices).toEqual(before.invoices);
-            expect(after.shares).toEqual(before.shares);
-            expect(after.calculationRevision).toBe(before.calculationRevision);
-            expect(after.calculationSnapshot).toEqual(before.calculationSnapshot);
-            expect((await runner.getTable('event_invoices'))!.findColumnByName('status')!.enum).toContain('RETRACTED');
-        } finally { await migration.up(runner); await runner.release(); }
-    }), 120_000);
 
     /** Correct an approved/closed organizer cost, compare effective preview amounts, then reject the counted cost.
      * Original amount/description and recorder attribution remain saved separately from overrides and rejection history. */
@@ -278,22 +247,14 @@ describe('confirmed invoice revisions, rejection, and retraction', () => {
         expect(sendEmail).toHaveBeenCalledOnce();
     }));
 
-    /** Reject invalid retraction evidence, persist a valid RETRACTED row and attempt the actual enum downgrade.
-     * Lossy rollback must refuse while that saved history exists, and repeated upgrade must preserve the row. */
-    it('rejects stale or unconfirmed retractions and blocks enum rollback while retracted history exists', withIntegrationDatabaseFixture(async () => {
+    /** Reject invalid retraction evidence and persist the retraction after a valid confirmation. */
+    it('rejects stale or unconfirmed retractions and saves the confirmed retraction', withIntegrationDatabaseFixture(async () => {
         const {event, poolId, invoiceId} = await context();
         const confirm = await confirmation(poolId);
         await expect(eventPoolController.retractInvoice(event, poolId, String(invoiceId), {...confirm, confirmed: false}, sessionFor(participant))).rejects.toMatchObject({status: 400});
         await expect(eventPoolController.retractInvoice(event, poolId, String(invoiceId), {...confirm, expectedRevision: confirm.expectedRevision + 1}, sessionFor(participant))).rejects.toMatchObject({status: 409});
         await eventPoolController.retractInvoice(event, poolId, String(invoiceId), confirm, sessionFor(participant));
-        const before = await invoiceService.getInvoiceWithRegistration(poolId, invoiceId);
-        const runner = AppDataSource.createQueryRunner();
-        const migration = new AddInvoiceRetraction1789689600000();
-        await runner.connect();
-        try {
-            await expect(migration.down(runner)).rejects.toThrow(/Cannot revert invoice retraction/);
-            await migration.up(runner);
-            expect(await invoiceService.getInvoiceWithRegistration(poolId, invoiceId)).toEqual(before);
-        } finally { await runner.release(); }
+        expect(await invoiceService.getInvoiceWithRegistration(poolId, invoiceId))
+            .toMatchObject({status: 'RETRACTED'});
     }));
 });

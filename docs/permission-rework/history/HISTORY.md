@@ -5,9 +5,9 @@ documentation-metadata
 audience: maintainers investigating prior decisions, defects and verification
 owner: permission rework maintainers
 status: historical
-last-verified: 2026-11-26
+last-verified: 2026-11-27
 verification-baseline: docs-baseline-2026-09-06-d14
-verification-scope: retained decisions and source reviews, frozen V3 verdict and exact repair evidence
+verification-scope: retained decisions and source reviews, frozen V6 verdict and exact repair evidence
 source-anchors: docs/permission-rework/AUTHORIZATION.md; docs/permission-rework/HANDOVER_AUDIT.md; docs/permission-rework/CONCEPT_ADAPTATION_HANDOFF.md; docs/permission-rework/FUTURE_PHASE_CONTRACTS.md; docs/permission-rework/IMPLEMENTATION_PLAN.md
 next-review: material-new-history-or-correction
 -->
@@ -17,6 +17,165 @@ This is the single consolidated evidence record for the permission rework. Curre
 [concept](../SURVEYOR_PERMISSION_CONCEPT.md) and [phase contracts](../FUTURE_PHASE_CONTRACTS.md), and actual decision
 scope in [authorization](../AUTHORIZATION.md). Historical execution and review do not grant implementation authority.
 The current repair request rejects earlier blanket compliance claims; nothing here restores them.
+
+## V9 integrated verification
+
+The approved post-K1 batch passed in 1,720,476 ms, with 1,695,917 ms of broad execution. Isolated MariaDB
+passed 3,357 Vitest cases, 69 client Chromium cases and all 165 built Chromium cases. All thirteen required
+witnesses passed, including B1, K1 and both native migration round trips. Build, test prerequisites, the
+authentication-disabled and source-browser checks, required tooling and advisory checks completed successfully.
+
+Prepared MySQL 8.0.46 passed all 69 selected cases and seven required migration witnesses after the MariaDB
+fixture was removed. Both databases drained and were removed. Temporary settings and the MySQL manifest were
+removed. V9 consumed its one approved batch. The result and lifecycle are under
+`artifacts/permission-review-7a6633d/v9-reconciliation-*`. Installed execution was outside this batch.
+
+## K1 German Settings keyboard test
+
+The existing case now waits for Close readiness before checking keyboard order and focus wrapping. Its exact
+built Chromium invocation passed in 15.561 seconds on disposable MariaDB. The native report confirms one case
+and the fixture receipt confirms removal. The earlier V8 failure remains recorded below.
+
+## V8 integrated verification
+
+The approved post-B1 batch finished in 1,767,376 ms, with 1,741,649 ms of broad execution. MariaDB passed all
+3,357 Vitest cases and all twelve required witnesses, including the exact B1 Chromium case. The built Chromium
+suite passed 164 of 165 cases. The separate German Settings keyboard case failed its initial Close focus
+assertion. It had no wait for Close readiness. Prepared MySQL 8.0.46 passed all 69 selected cases and all seven
+required witnesses. Both databases drained and were removed along with temporary settings and the MySQL
+manifest. The integrated verdict remains failed. See `artifacts/permission-review-7a6633d/v8-reconciliation-result.json`.
+
+## Settings Close guard repair
+
+B1 connects both Settings Close controls to the existing local departure guard. The exact built Chromium case
+passed on its second focused attempt in 24.638 seconds. It held the genuine Event Permission Links response,
+observed both Close buttons disabled, then released the response and verified dismissal on one click and
+successful navigation. Frontend build, test typechecking and scoped development checks passed. The disposable
+MariaDB fixture was removed. The focused result is linked in the attempt ledger. The earlier full V7 verdict
+remains recorded separately.
+
+## 27 November best-effort native reversal and V7 verification
+
+The maintainer rejected migration-owned rollback history and populated-data refusals. Every active migration now
+has a native reverse operation. The two existing forward witnesses also revert every ledger entry after application
+writes, without repeating forward setup in new cases. The adopted sequence verifies predecessor schema and retained
+ledger records, business rows, new Session and recommendation rows, invoice proof paths, and representable grants.
+Fresh setup reverses its application schema and leaves TypeORM's native tracking table.
+
+The approved V7 batch finished in 1,884,049 ms, with 1,858,758 ms of broad execution. MariaDB passed all 3,357
+Vitest cases and all eleven migration witnesses. Built Chromium passed 164 of 165. In the mobile Overview case,
+the Event Settings dialog remained open after Close and intercepted the Administration link until the test timed out.
+Prepared MySQL 8.0.46 passed all 69 selected cases, including seven migration witnesses. Both databases and the
+temporary settings and MySQL manifest were removed. The result is under
+`artifacts/permission-review-7a6633d/v7-reconciliation-result.json`.
+
+The exact Chromium case was then run once on a separate disposable MariaDB fixture using the retained build. The
+Drivers Settings dialog remained open at the case's later Overview return assertion. The trace records an enabled
+Close click beside a Permission Links read. The exact case failed and the fixture was removed. The native report and
+trace are under `artifacts/permission-review-7a6633d/v7-focused/`. The application-wide V7 verdict remains failed.
+
+## 27 November baseline identity and engine admission
+
+The approved first migration now uses the native identity `EstablishBaseline1790985600001`. It checks server
+support and effective restrictions for explicit InnoDB creation before either adopting the baseline ledger or
+creating application tables. The frozen table and trigger definitions and genuine installed ledger identities
+are unchanged. The migration and independent fixtures use baseline terminology. Historical source commits and
+native receipts retain their evidence identities.
+
+Two focused cases passed on disposable MySQL 8.0.46. The engine case simulated unavailable, forbidden and
+substituted InnoDB and verified acceptance of an alternate server default through real server metadata. The
+reversal case exercised the renamed migration through native TypeORM, including empty setup reversal and
+adoption with genuine ledger preservation. Both fixtures drained and were removed. The focused ledger links
+the new test names to their prior attempts. No new full run or installed execution took place.
+
+## 27 November shared schema cleanup and V6 verification
+
+R3–R5 removed nine unused migration utility functions. Independent source review confirmed that every retained
+function body was unchanged and that no callers of the removed functions remain. Scoped TypeScript, development
+diagnostics and whitespace checks passed.
+
+The single approved additional batch passed in 1,639,369 ms end to end, with 1,615,758 ms of broad execution.
+The isolated MariaDB command passed in 1,462,611 ms. Build, test contracts, 3,356 Vitest cases, 69 client Chromium
+cases, 165 built Chromium cases, the authentication-disabled case and all three source-browser cases passed.
+Required tooling and advisory checks passed. The three additional migration checks covered Activity quota and SQL
+trigger enforcement and generated-column metadata cleanup on rollback.
+
+Prepared MySQL 8.0.46 ran after MariaDB fixture removal and passed 69 selected cases in 153,147 ms. Both engines
+passed the six named migration cases, including empty setup, upgrade from the populated baseline, existing column-position
+preservation and isolated native baseline reversal. Both containers drained and were removed. The private MySQL
+DDL manifest and temporary settings were removed. Admission, native reports and cleanup evidence are referenced
+by `artifacts/permission-review-7a6633d/v6-reconciliation-result.json` and its adjacent lifecycle record. Hosted
+verification and installed execution were outside this batch.
+
+Independent review found that the isolated baseline reversal test bypasses the unconditional `down` refusals
+of permission conversion and UUID canonicalization. The full empty setup cannot currently be reverted through
+those two steps. The populated upgrade continues to require the paired backup procedure for rollback during
+the stopped-writer window because its original permission rows and UUID spelling cannot be derived from the
+converted schema.
+
+## 27 November unused owner migration reference tools
+
+R2 removed the retired reference preparation and application path and its exclusive declarations. The active
+foreign-key equality, orphan and name checks retained their original implementations. Independent review
+confirmed that the physical column reader retained its validation. Server and test typechecking, registry
+generation, the registry test and the scoped development check passed. No database cases ran.
+
+## 27 November retired migration test coverage
+
+The maintainer approved R1 after the earlier coverage refusal. The two dedicated historical owner migration
+specs were retired. Mixed specs retained the applicable application, physical schema and active migration
+checks, and the two Activity fixtures use the baseline trigger. Test typechecking passed, the full runner
+inventory listed 211 files, and Vitest collected 989 integration cases across 68 files. Collection executed
+no database test cases.
+
+## 27 November migration companions and P1 verification
+
+The maintainer approved same-stem private companion directories and top-level migration discovery. The
+baseline's schema payload was restored byte for byte to its owning directory. The native registry retains the
+same seven identities. Twenty-two released migration implementations were removed from the current source tree.
+Automatic approval review refused the proposed retirement of two historical test suites and refused restoring
+the removed sources. Remaining references from historical tests require a separate coverage disposition.
+
+The approved fourth focused P1 invocation passed on MySQL 8.0.46 in 6.219 seconds of case time. It exercised
+receiving layout and value preservation, metadata refusal and interruption before predecessor retirement.
+The owned container and private manifest were removed. The three earlier attempts and former title remain
+in the focused ledger. Native results are under
+`artifacts/permission-review-7a6633d/focused-p1-preserved-layout-mysql-attempt-4*`.
+
+## 26 November V5 integrated static baseline verification
+
+The approved batch for the reviewed static baseline sequence passed in 1,802,204 ms end to end, using
+1,777,599 ms of broad execution. MariaDB native execution took 1,589,709 ms. It passed 3,429 Vitest cases,
+69 client-browser cases, 165 built Chromium cases, disabled authentication and source-browser coverage.
+The build, test contracts, required tooling and advisory checks passed.
+
+Prepared MySQL 8.0.46 passed 71 cases in 187,890 ms after MariaDB fixture cleanup. Both engines passed all
+five named migration witnesses, including empty setup, upgrade from the populated baseline and native baseline reversal.
+Both owned containers drained and were removed, along with the private MySQL DDL manifest and temporary settings.
+The admission, native report references and cleanup receipts are under
+`artifacts/permission-review-7a6633d/v5-reconciliation-*`. MySQL 8.4 execution and installed activation were outside
+this disposable batch.
+
+## 26 November completed baseline
+
+The maintainer supplied the MySQL 8.4 structure and all 22 native release records and approved one static
+TypeORM sequence. The fresh baseline uses utf8mb4 and the shipped required stay reference, foreign keys and
+trigger. The installed-shaped route keeps its original records and existing table defaults. The empty UUID
+conversion checks that every participating source table has no rows before it can proceed without recovery inputs.
+
+The settings-aware command created the fresh schema on disposable MariaDB 10.11.14. Native TypeORM also
+created it on MySQL 8.0.46 and round-tripped a four-byte character. Both completed seven migrations with
+zero pending on repeat. The MySQL export rehearsal used the supplied structure and ledger with independently
+seeded rows. It preserved the 22 original records, the stay reference and existing encoding, backfilled invoice
+proof ownership and verified legacy conversion and the approved Activity Profile default. The first two rehearsal
+attempts stopped at fixture trigger installation and an incomplete expected permission set respectively. The
+corrected rehearsal passed and the owned fixtures and temporary files were removed.
+
+The new focused MySQL case exercised native baseline rollback on empty fresh setup and on the adopted release
+fixture. It passed on its first attempt, including refusal with retained rows, preserving the released schema
+and records on adoption reversal, and fixture cleanup. The native receipt for the focused MySQL baseline reversal
+is retained under `artifacts/permission-review-7a6633d/`. These checks used disposable
+databases. The earlier V4 batch predates this sequence.
 
 ## 26 November reconciliation baseline
 
@@ -52,7 +211,7 @@ migration. The fixture receipts and both focused attempts are retained under `ar
 
 ## 26 November R12P released installation rehearsal
 
-The single approved serial MariaDB and MySQL rehearsal used `v0.2.3-rc.12` commit `3590f85` and pinned TypeORM
+The single approved serial MariaDB and MySQL rehearsal used commit `3590f85ffca4a933679f8393bf3d6bbbc3258650` and pinned TypeORM
 1.1.0. The released `schema:sync` command completed on both engines. The released registry stopped during its own
 `migration:run` on each engine. MariaDB 10.11.14 recorded four migrations before `AddItemOwners` attempted a
 foreign key from `packing_items.guest_id` (`varchar(36)`) to `guests.id` (`uuid`) and received InnoDB errno 150.
@@ -61,13 +220,13 @@ required by the foreign key from `activity_slot_role.item_id` to `activity_slots
 
 The engine fixtures drained and all four containers were removed. The rehearsal never entered the populated
 upgrade, UUID conversion, current schema comparison or retry. The refusals describe the released sync-then-migrate
-route, not an examined rc.12 installation. The native results and cleanup receipts are in
-`artifacts/permission-review-7a6633d/rc12-rehearsal-23ca0870de173226/`. V1 remained unstarted.
+route. No installation matching the baseline was examined. The native results and cleanup receipts from rehearsal
+`23ca0870de173226` are in `artifacts/permission-review-7a6633d/`. V1 remained unstarted.
 
-The maintainer rejected R12I and clarified that the forward proof starts at the rc.12 checkpoint with the earlier
-migrations outside its scope. Neither refusal establishes whether the post-rc.12 sequence works from that checkpoint.
+The maintainer rejected R12I and clarified that the forward proof starts at the baseline with the earlier
+migrations outside its scope. Neither refusal establishes whether the later migrations work from the baseline.
 
-The captured rc.12 recommendation table ends with tracking timestamps on both engines. The later pairing
+The captured baseline recommendation table ends with tracking timestamps on both engines. The later pairing
 migration appends two fields, whereas the entity places both between `is_manual` and `is_hidden`. No subsequent
 migration repositions them. This source inspection establishes an expected physical schema difference. No new
 rehearsal or migration edit occurred. The pairing migration first appears in `a28dfe3`, after the latest published
@@ -82,9 +241,9 @@ the A4 pairing case.
 
 ## 26 November R12C checkpoint rehearsal
 
-The approved disposable run began at the populated pinned rc.12 schema and installed its Activity capacity
+The approved disposable run began at the populated frozen baseline schema and installed its Activity capacity
 trigger as fixture DDL. MariaDB 10.11.14 and MySQL 8.0.46 each restored and matched their disposable backup,
-then applied the six post-rc.12 migrations in native order from an empty ledger. No older migration ran.
+then applied the six later migrations in native order from an empty ledger. No older migration ran.
 Both native repeats reported zero pending migrations and preserved the full schema, rows, ledger and UUID
 manifest. The subsequent checks found no retained-row differences and passed the policy conversion, default
 and invoice proof backfill, Activity capacity trigger and four role cascades.
@@ -105,7 +264,7 @@ their exact positions. It also rechecked backup equality, six genuine records, t
 and behavior receipts. The separate `r12e-adjudication.json` records both results and input hashes. The original
 witness failures remain intact. No schema command or new database execution was needed for this comparison.
 
-The existing populated-upgrade case now uses two physical rc.12 fixture variants built from the captured release
+The existing populated-upgrade case now uses two physical baseline fixture variants built from the captured
 schema and trigger. They create 37 tables in foreign-key dependency order, use an empty ledger and the native
 post-release sequence, and keep the independent current-sync oracle. The fixtures preserve the exact released
 trigger SQL; MySQL uses the verified inherited collation rendering. Hosted integration now selects and verifies
@@ -113,14 +272,14 @@ the same schema defaults as the local runners. The previous rc.6 case title and 
 two retained focused attempts. The standing case has not run again. The exact DDL assertion still reports the
 known declaration-order difference until its prospective comparison contract is resolved.
 
-R12G then applied the index-listing rule only in the populated rc.12 case. The existing exact conversion test
+R12G then applied the index-listing rule only in the populated baseline case. The existing exact conversion test
 kept its original comparison, and the corrected case reports the raw index lines. On MySQL 8.0.46 the exact
 focused case passed in 20.068 seconds on attempt three. The former title's two rc.6 failures retain the same
 attempt identity. The framework reported one passed case and 22 out-of-selection cases. The fixture drained,
 and its container and scoped DDL manifest were removed. The focused fixture itself showed no index-order moves.
 An offline exercise of the actual comparison on both retained R12C snapshots accepted the 33 reported moves
-and rejected deliberately changed columns, indexes and foreign keys. The native and cleanup receipts are under
-`artifacts/permission-review-7a6633d/focused-r12g-rc12-mysql-*`.
+and rejected deliberately changed columns, indexes and foreign keys. The native and cleanup receipts for the focused
+R12G MySQL check are under `artifacts/permission-review-7a6633d/`.
 
 ## 26 November V1 prerequisite failure and ordinary repair
 
@@ -153,8 +312,8 @@ five-second timeouts and nine failed assertions. Client Chromium passed 69 of 69
 165, disabled authentication passed one of one, and source Chromium passed three of three. Executable tooling
 passed and all three documentation advisory summaries were clean.
 
-Prepared MySQL passed 68 of 69 cases in 281,234 ms of native execution. Both engines passed the populated
-rc.12 upgrade, the authored fresh-sync path and predecessor conversion. The same receiving-column interruption
+Prepared MySQL passed 68 of 69 cases in 281,234 ms of native execution. Both engines passed the upgrade from the
+populated baseline, the authored fresh-sync path and predecessor conversion. The same receiving-column interruption
 case failed on both engines: its expected DDL kept the fixture's table-level `AUTO_INCREMENT` counter, while
 the result removed that counter. The schema lines otherwise agreed. Both database containers drained and were
 removed, along with the private DDL manifest and settings file. Complete V2 elapsed time was 3,416,550 ms.
@@ -204,7 +363,7 @@ The four other failures were framework deadlines in the Finance row-owner, Packi
 accent-expanded UUID and held orphan conversion cases. No application assertion failure was reported. Built
 Chromium passed all 165, and client, disabled-login, source browser, required tooling and advisory checks passed.
 
-Prepared MySQL passed all 69 selected cases in 292,500 ms. The receiving-column case, populated rc.12 upgrade,
+Prepared MySQL passed all 69 selected cases in 292,500 ms. The receiving-column case, upgrade from the populated baseline,
 fresh-sync preservation and predecessor retirement passed. Both owned containers drained and were removed, along
 with the private MySQL DDL manifest and settings file. The native MySQL command was under five minutes. The
 whole interval from MariaDB cleanup to MySQL cleanup took about 316 seconds, including handoff overhead.
@@ -236,7 +395,7 @@ artifact directory. All of their owned fixtures and runtimes were removed.
 ## 26 November migration-only implementation and verification
 
 The migration-only continuation introduced a frozen first schema and an ordinary TypeORM command that selects it
-for empty setup. The populated rc.12 route applies the six fixed transitions before it joins that schema. Later
+for empty setup. The populated baseline route applies the six fixed transitions before it joins that schema. Later
 migrations share the common sequence. The disposable browser setup used the same fresh migration path.
 
 The focused MariaDB bootstrap passed. MySQL's first focused invocation loaded the new selector while its matching
@@ -245,7 +404,7 @@ the native ledger's inherited collation rendering. The reviewed ledger compariso
 native forms on both engines. All three focused attempts and their removed fixtures remain in the attempt ledger.
 
 The one additional complete run passed. MariaDB Vitest passed 3,428 cases, and built Chromium passed all 165.
-The separate prepared MySQL stage passed all 70 selected cases. Both engines passed the populated rc.12 upgrade,
+The separate prepared MySQL stage passed all 70 selected cases. Both engines passed the upgrade from the populated baseline,
 fresh bootstrap and resume, predecessor conversion and current schema preservation cases. The runner drained and
 removed its disposable fixtures, MySQL DDL manifest and temporary settings. Total batch elapsed time was
 1,938,665 ms. The reviewed receipt and native report identities are under
@@ -262,8 +421,8 @@ native ledger. Mapping a historical state requires the physical schema and live 
 
 The destination proved by R12C and R12E is the candidate for a new frozen initial-schema migration. For empty
 setup, create the declared tables in dependency order and the required Activity trigger, and allow a retry only
-from an exact, unpopulated prefix of those statements. For a qualified rc.12 installation, preserve genuine
-history, execute the compatible post-release suffix, then admit the same destination. A current synchronized
+from an exact, unpopulated prefix of those statements. For an installation qualifying from the baseline, preserve genuine
+history, execute the later compatible migrations, then admit the same destination. A current synchronized
 schema requires its own proof of the complete catalog, data state and trigger before adoption. Keep one common
 sequence for future migrations. Older lineages remain outside the C1 direct path.
 

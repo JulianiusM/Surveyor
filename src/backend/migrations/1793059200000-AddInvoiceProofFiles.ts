@@ -4,8 +4,8 @@
  * Introduces durable invoice-proof file ownership and recovery bookkeeping independently of filesystem work.
  * A missing ledger is created without an invoice FK so cascade deletion cannot erase cleanup evidence.
  * The upgrade backfills each exact nonempty saved proof-path spelling as attached, including case-distinct
- * legacy paths, without opening or deleting those files. Reversal requires the complete ledger to be
- * empty before removal; runtime upload, quarantine, retry and retention owners interpret its state afterward.
+ * legacy paths, without opening or deleting those files. Reversal removes the ledger, leaving files
+ * and the predecessor's invoice proof paths intact.
  */
 
 import type {MigrationInterface, QueryRunner} from 'typeorm';
@@ -14,8 +14,7 @@ import {dropMigrationTable} from '../modules/database/utils/migrations/schemaCom
 /**
  * Owns the historical invoice-proof ownership ledger and exact-path backfill under a stable migration identity.
  * The supplied runner creates missing storage and uses deterministic SHA2 path keys with INSERT IGNORE
- * for existing ownership. No invoice wire contract or financial row is rewritten, and no filesystem
- * observation can justify deleting a retained ledger row during this migration's guarded reversal.
+ * for existing ownership. No invoice wire contract or financial row is rewritten.
  */
 export class AddInvoiceProofFiles1793059200000 implements MigrationInterface {
 
@@ -43,7 +42,7 @@ export class AddInvoiceProofFiles1793059200000 implements MigrationInterface {
                 \`updated_at\` timestamp(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6),
                 INDEX \`idx_invoice_proof_files_scan\` (\`state\`, \`retry_at\`),
                 PRIMARY KEY (\`id\`)
-            ) ENGINE=InnoDB`);
+            ) ENGINE=InnoDB DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci`);
         }
 
         // Backfill each stored spelling, including shared legacy paths. Runtime compares
@@ -52,23 +51,25 @@ export class AddInvoiceProofFiles1793059200000 implements MigrationInterface {
             await queryRunner.query(`INSERT IGNORE INTO invoice_proof_files (id, path, state)
                 SELECT SHA2(MIN(BINARY proof_path), 256), MIN(BINARY proof_path), 'ATTACHED' FROM event_invoices
                 WHERE proof_path IS NOT NULL AND proof_path <> '' GROUP BY BINARY proof_path`);
+
+            // An existing hash or state may have prevented the backfill from attaching a saved proof.
+            const untracked: unknown[] = await queryRunner.query(`SELECT 1 FROM event_invoices AS invoice
+                WHERE invoice.proof_path IS NOT NULL AND invoice.proof_path <> ''
+                    AND NOT EXISTS (SELECT 1 FROM invoice_proof_files AS proof
+                        WHERE proof.id = SHA2(BINARY invoice.proof_path, 256)
+                            AND BINARY proof.path = BINARY invoice.proof_path AND proof.state = 'ATTACHED')
+                LIMIT 1`);
+            if (untracked.length) throw new Error('Invoice proof backfill could not attach every saved proof path');
         }
     }
 
     /**
-     * Remove proof ownership storage only after the supplied runner proves the entire ledger empty.
-     * Return for an absent table, otherwise count every ownership/recovery row before delegating table removal
-     * with its generated metadata cleanup. Retained records reject rather than being purged to fit older
-     * code; this method opens, unlinks and reconciles no proof file and preserves database failures.
+     * Remove the proof ownership ledger and its generated metadata. The predecessor stores the proof path
+     * on each invoice and has no storage for staging, retry or quarantine records.
      */
     async down(queryRunner: QueryRunner): Promise<void> {
 
-        // DDL commits independently in MariaDB; complete the preflight before any drop.
         if (!await queryRunner.hasTable('invoice_proof_files')) return;
-        const [row] = await queryRunner.query('SELECT COUNT(*) AS count FROM invoice_proof_files');
-        if (Number(row.count)) throw new Error('Cannot remove proof ownership while tracked files or recovery records remain.');
-
-        // An empty ledger has no retained ownership to discard; shared removal also handles generated metadata.
         await dropMigrationTable(queryRunner, 'invoice_proof_files');
     }
 }

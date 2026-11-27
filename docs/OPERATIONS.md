@@ -8,7 +8,7 @@ status: current
 last-verified: 2026-10-28
 verification-baseline: docs-baseline-2026-09-05-d00
 verification-scope: approved precise access-log secret redaction, upload fault diagnostics and OIDC controls reconciled with current source; prior proof-retention and deployment guidance retained; no live-provider or deployment certification
-source-anchors: src/backend/modules/entityArchival.ts; src/backend/modules/database/services/EntityLifecycleService.ts; src/backend/migrations/1789862400000-AddEntityArchival.ts; src/backend/migrations/1789689600000-AddInvoiceRetraction.ts; src/backend/migrations/1789603200000-AddOrganizerInvoices.ts; src/backend/migrations/1789516800000-AddInvoiceShareRounding.ts; src/backend/modules/invoice/settlement/settlementEmail.ts; src/backend/migrations/1789430400000-AddInvoiceSettlementSnapshots.ts; src/backend/migrations/1789344000000-AddInvoicePoolFactors.ts; .github/workflows/release.yml; package.json; src/backend/server.ts; src/backend/app.ts; src/backend/modules/lib/transport/http.ts; src/backend/modules/api/transport.ts; src/backend/modules/api/problem.ts; src/backend/modules/settings.ts; src/backend/modules/database/dataSource.ts; src/backend/modules/invoice/proofs/retention.ts; src/backend/modules/database/services/EventInvoiceService.ts; src/backend/modules/lib/files/fileCommons.ts; src/backend/modules/lib/files/pdf.ts; src/backend/controller/helpController.ts; src/backend/controller/eventPoolController.ts; src/backend/modules/email.ts; src/backend/modules/oidc.ts; src/backend/modules/identity/; docs/UPGRADING.md; src/backend/modules/invoice/operations/invoiceOperations.ts; src/backend/modules/invoice/calculation/calculation.ts; src/frontend/composables/commands/command.ts; src/frontend/composables/commands/feedback.ts; src/frontend/features/finance/
+source-anchors: src/backend/modules/entityArchival.ts; src/backend/modules/database/services/EntityLifecycleService.ts; src/backend/modules/invoice/settlement/settlementEmail.ts; .github/workflows/release.yml; package.json; src/backend/server.ts; src/backend/app.ts; src/backend/modules/lib/transport/http.ts; src/backend/modules/api/transport.ts; src/backend/modules/api/problem.ts; src/backend/modules/settings.ts; src/backend/modules/database/dataSource.ts; src/backend/modules/invoice/proofs/retention.ts; src/backend/modules/database/services/EventInvoiceService.ts; src/backend/modules/lib/files/fileCommons.ts; src/backend/modules/lib/files/pdf.ts; src/backend/controller/helpController.ts; src/backend/controller/eventPoolController.ts; src/backend/modules/email.ts; src/backend/modules/oidc.ts; src/backend/modules/identity/; docs/UPGRADING.md; src/backend/modules/invoice/operations/invoiceOperations.ts; src/backend/modules/invoice/calculation/calculation.ts; src/frontend/composables/commands/command.ts; src/frontend/composables/commands/feedback.ts; src/frontend/features/finance/
 next-review: release-layout-or-operational-procedure-change
 -->
 
@@ -395,13 +395,13 @@ The rounding migration adds **Round base shares up**, enabled by default, and ma
 recalculation while preserving stored shares and payments. Every participant base rounds in the selected direction;
 the preview exposes the intentional cent surplus or shortfall and reconciles invoice reimbursements separately from
 pool costs. A net settlement total can therefore be much smaller than the full invoice total.
-Apply them through the matching release's settings-aware migration wrapper before starting the new application, following
-[Database and Migrations](DATABASE.md#upgrade-an-existing-database). Existing assignment factors default to `1`.
-Migration does not replace stored shares or send settlement notifications. Existing Paid flags are retained and existing
+The baseline includes their resulting schema. Follow the current [upgrade procedure](DATABASE.md#upgrade-an-existing-database)
+for later migrations. Existing assignment factors default to `1`. The released migrations retained stored shares and
+sent no settlement notifications. Existing Paid flags are retained and existing
 payment credits start at zero; the next recalculation recognizes paid amounts from those saved flags.
 
-The organizer-expense feature also requires `1789603200000-AddOrganizerInvoices.ts` before the new release starts.
-It adds the recorder profile and name snapshot to invoice records. Organizer expenses can omit proof and enter
+The baseline includes the recorder profile and name snapshot introduced by
+`1789603200000-AddOrganizerInvoices.ts`. Organizer expenses can omit proof and enter
 accepted shared costs immediately. They may optionally identify an eligible participant who paid; that participant's
 invoice history and the pool's invoice-credit setting apply. Without participant attribution, the expense creates no
 personal invoice credit. Recorder attribution remains separate and does not itself grant personal invoice credit.
@@ -409,8 +409,8 @@ An authorized organizer does not need to attend the event to record one. Adding 
 closure preserves existing shares/payments and requires explicit recalculation. Deleting the recorder profile clears
 its audit relation but retains the recorded name. Back up these financial records and any optional proofs together.
 
-Apply `1789689600000-AddInvoiceRetraction.ts` before enabling the revised invoice lifecycle. It adds the retained
-Retracted status without rewriting existing invoice or settlement records. Organizers can confirm corrections or
+The baseline includes the retained Retracted status introduced by
+`1789689600000-AddInvoiceRetraction.ts`. Organizers can confirm corrections or
 rejections of Accepted and Closed participant invoices and organizer expenses. Those saved cost changes require
 recalculation for a closed pool; existing payments remain available as settlement credits. Participants can retract
 only their own unreviewed invoice, retaining its details and proof. Retraction advances the pool revision without

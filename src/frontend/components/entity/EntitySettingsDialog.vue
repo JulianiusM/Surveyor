@@ -407,6 +407,9 @@ const busy = computed(() => refreshingSettings.value || command.pending.value ||
 // Commands lock the entire modal, including its navigation and nested tabs.
 // Uncertainty alone keeps those tabs reachable so another panel cannot hide recovery.
 const controlsPending = computed(() => !!busy.value || !!destination.target.value);
+
+// Dismissal also waits for child operations covered by the dialog's own guard.
+const closePending = computed(() => controlsPending.value || command.localDepartureBusy());
 const awaitingAuthority = computed(() => awaitingSettingsAuthority() || !!fields.value?.awaitingAuthority);
 const blocked = computed(
     () => busy.value || command.uncertain.value || fields.value?.unknown || awaitingAuthority.value || !!destination.target.value
@@ -764,7 +767,7 @@ async function deleteResource(scope: FrontendRequestScope): Promise<string> {
         :open="true"
         :title="messages.t('packing.edit')"
         :subtitle="data?.title ?? resourceTitle"
-        :pending="controlsPending"
+        :pending="closePending"
         @close="close"
     >
         <template #navigation
@@ -893,7 +896,7 @@ async function deleteResource(scope: FrontendRequestScope): Promise<string> {
                 :state="refreshAction"
                 @click="refreshSettings"
                 >{{ messages.t('common.refresh') }}</ActionButton
-            ><ActionButton variant="secondary" :disabled="busy || !!destination.target.value" @click="close">{{
+            ><ActionButton variant="secondary" :disabled="closePending" @click="close">{{
                 messages.t('common.close')
             }}</ActionButton></template
         >

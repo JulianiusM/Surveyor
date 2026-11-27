@@ -159,6 +159,9 @@ async function inspectGermanSettings(page: Page, info: TestInfo, path: string, k
     // sequence. Roving tabs activate their own panels without losing the trap.
     await expect(dialog).toBeFocused();
     const closes = dialog.getByRole('button', {name: 'Schließen', exact: true});
+
+    // The dialog can finish rendering before a child read releases its Close controls.
+    await expect(closes.first()).toBeEnabled();
     await page.keyboard.press('Tab');
     await expect(closes.first()).toBeFocused();
     await page.keyboard.press('Tab');
@@ -194,6 +197,8 @@ async function inspectGermanSettings(page: Page, info: TestInfo, path: string, k
 
     // Tabbing beyond the last action must wrap inside the modal. Escape then
     // returns focus to the actual feature's invoking header control.
+    await expect(closes.first()).toBeEnabled();
+    await expect(closes.last()).toBeEnabled();
     await closes.last().focus();
     await closes.last().press('Tab');
     await expect(closes.first()).toBeFocused();

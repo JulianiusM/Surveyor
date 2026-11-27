@@ -3,12 +3,14 @@
  * Personal/audience/Group policy rows retain canonical JSON and derived vectors inline; membership,
  * acceptance and fixed-pair links keep their reviewed identities and lifetimes. Actual Profile storage
  * is validated before constructing compatible references. Upgrade accepts safe additive bootstrap
- * structure but preflights owned evidence before conversion or creation. Automatic reversal refuses to lose original
- * source spelling/schema or later policy evidence. No live catalogue import, policy conversion or grant fallback occurs here.
+ * structure but preflights owned evidence before conversion or creation. Reversal restores baseline UUID types and
+ * references around the current values, whose canonical spelling remains valid. The permission conversion owns
+ * projection to the predecessor policy representation before this migration removes the normalized tables.
  */
 
 import type {MigrationInterface, QueryRunner, Table, TableColumn} from 'typeorm';
-import {assertMigrationForeignKeyNameAvailable} from '../modules/database/utils/migrations/references';
+import {TableForeignKey} from 'typeorm';
+import {assertMigrationForeignKeyNameAvailable, migrationTablesHaveExternalReferences} from '../modules/database/utils/migrations/references';
 import {
     getMigrationChecks, getMigrationPrimaryColumns, getMigrationTableEngines, migrationIndexesHavePrefixes,
     tableExists
@@ -17,7 +19,7 @@ import {
     getMigrationColumnStorage, migrationColumnDefinition, migrationIdentifier, migrationSchemaColumnDefinition
 } from '../modules/database/utils/migrations/columns';
 import type {
-    UuidMigrationColumn, UuidMigrationDigestRow, UuidMigrationEvidence, UuidMigrationPlan,
+    UuidMigrationColumn, UuidMigrationDigestRow, UuidMigrationEvidence, UuidMigrationForeignKey, UuidMigrationPlan,
     UuidMigrationReferenceRow, UuidMigrationStatement, UuidMigrationTable,
 } from '../../types/server/MigrationTypes';
 import {UUID_IDENTITY_PATTERN} from '../../common/lib/uuid';
@@ -26,13 +28,14 @@ import {open} from 'node:fs/promises';
 import {
     frozenPermissionStorageSchema, inspectFrozenPermissionStorageTable, PERMISSION_STORAGE_TABLES, UUID_MIGRATION_STORAGE,
 } from '../modules/database/utils/migrations/permissionSchema';
+import baselineForeignKeys from './1794787200000-CanonicalUuidPermissionStorage/baseline-uuid-foreign-keys.json';
 
 /**
  * Owns one stopped-writer UUID conversion and creation of dormant normalized permission storage.
  * The consolidated unpublished identity remains pending when its predecessor is already recorded, without rewriting
  * that history. It preflights the complete source and target schema before its first
  * DDL, retains a durable operator manifest for actual conversions and creates only absent normalized tables.
- * Reversal refuses to guess original UUID spellings or delete later permission evidence; activation stays separate.
+ * Reversal restores the baseline schema around current UUID values after permission down has projected older policies.
  */
 export class CanonicalUuidPermissionStorage1794787200000 implements MigrationInterface {
     name = 'CanonicalUuidPermissionStorage1794787200000';
@@ -75,7 +78,8 @@ export class CanonicalUuidPermissionStorage1794787200000 implements MigrationInt
                 definitions.push(`CONSTRAINT \`${key.name}\` FOREIGN KEY (\`${key.columnNames[0]}\`) REFERENCES
                     \`${key.referencedTableName}\` (\`id\`) ON DELETE ${key.onDelete} ON UPDATE ${key.onUpdate}`);
             }
-            await runner.query(`CREATE TABLE \`${table.name}\` (${definitions.join(',\n')}) ENGINE=InnoDB`);
+            await runner.query(`CREATE TABLE \`${table.name}\` (${definitions.join(',\n')})
+                ENGINE=InnoDB DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci`);
         }
 
         // Re-read actual physical metadata after creation; projected preflight alone cannot establish final schema adoption.
@@ -84,15 +88,12 @@ export class CanonicalUuidPermissionStorage1794787200000 implements MigrationInt
     }
 
     /**
-     * Refuse automatic reversal before any database read or mutation.
-     * Lowercase text retains UUID values but cannot reconstruct original spelling or physical schema after later
-     * writes. The operator must use reviewed forward repair, or the paired pre-upgrade backup while no later writes
-     * exist; deleting permission tables or guessing an earlier encoding would discard recoverable source facts.
+     * Remove the normalized storage and restore the baseline UUID formats on the selected database.
+     * Keep current identities and relationships, including rows written after upgrade. The predecessor spelling
+     * is no longer available, and normalized-only facts have no destination in the baseline schema.
      */
-    public async down(_runner: QueryRunner): Promise<void> {
-
-        // No source provenance is synthesized and no permission row is discarded by migration:revert.
-        throw new Error('Cannot revert UUID canonicalization without original schema and source spelling; use reviewed lossless recovery');
+    public async down(runner: QueryRunner): Promise<void> {
+        await restoreBaselineUuidStorage(runner);
     }
 }
 
@@ -119,6 +120,83 @@ const UUID_COLUMNS: Readonly<Record<string, readonly string[]>> = Object.freeze(
     profiles: ['id', 'guest_id'], survey_combinations: ['profile_id', 'entity_id'],
     survey_responses: ['profile_id', 'entity_id'], surveys: ['id', 'owner_id'],
 });
+
+/** Recover a column's baseline storage type while retaining its current nullable and default attributes. */
+function baselineUuidColumn(runner: QueryRunner, table: Table, column: TableColumn): TableColumn {
+    const type = mixedKind(table.name, column.name) ? 'char' : runner.dataSource.options.type === 'mariadb' ? 'uuid' : 'varchar';
+    const length = type === 'uuid' ? '' : '36';
+
+    // String UUIDs used the table encoding, which the forward migration did not modify.
+    const baseline = column.clone();
+    Object.assign(baseline, {type, length, charset: undefined, collation: undefined});
+    return baseline;
+}
+
+/** Restore the static UUID graph without a runtime journal, including FKs detached by a prior failed revert. */
+async function restoreBaselineUuidStorage(runner: QueryRunner): Promise<void> {
+
+    // An external owner can make a multi-table DROP fail after the server has already removed a prefix.
+    if (await migrationTablesHaveExternalReferences(runner, PERMISSION_STORAGE_TABLES)) {
+        throw new Error('Cannot revert UUID storage with external references to normalized permission tables');
+    }
+
+    const normalized = new Set<string>(PERMISSION_STORAGE_TABLES);
+    const tables = await runner.getTables(Object.keys(UUID_COLUMNS).filter(table => !normalized.has(table)));
+    const existing = new Map(tables.map(table => [table.name, table]));
+    const changes = new Map<string, TableColumn[]>();
+    const detached: UuidMigrationForeignKey[] = [];
+    const missing: UuidMigrationForeignKey[] = [];
+
+    // Prepare the same baseline definitions on every attempt. TypeORM's charset metadata can omit a column
+    // encoding when it matches the database default, which need not be the table's original default.
+    for (const table of tables) {
+        const columns = table.columns.filter(column => UUID_COLUMNS[table.name].includes(column.name))
+            .map(column => baselineUuidColumn(runner, table, column));
+        if (columns.length) changes.set(table.name, columns);
+    }
+
+    // Keep observed key names and actions. Only keys touching a changed column need detachment.
+    for (const table of tables) {
+        for (const key of table.foreignKeys) {
+            if (changes.get(table.name)?.some(column => key.columnNames.includes(column.name))
+                || changes.get(key.referencedTableName)?.some(column => key.referencedColumnNames.includes(column.name))) {
+                detached.push({table: table.name, key});
+            }
+        }
+    }
+
+    // InnoDB DDL can commit before TypeORM removes the ledger entry. Recreate a missing baseline key from
+    // its frozen definition so a rerun can finish even when that key disappeared in an earlier DDL step.
+    for (const [table, keys] of Object.entries(baselineForeignKeys)) {
+        const child = existing.get(table);
+        if (!child) continue;
+        for (const [name, column, parent, onDelete = 'CASCADE', onUpdate = 'CASCADE'] of keys) {
+            if (!child.findColumnByName(column) || !existing.get(parent)?.findColumnByName('id')) continue;
+            const present = child.foreignKeys.some(key => key.referencedTableName === parent
+                && key.columnNames.join() === column && key.referencedColumnNames.join() === 'id');
+            if (!present) missing.push({table, key: new TableForeignKey({name, columnNames: [column],
+                referencedTableName: parent, referencedColumnNames: ['id'], onDelete, onUpdate})});
+        }
+    }
+
+    // Remove normalized children before their parents and restore the surviving graph without disabling FK checks.
+    await runner.query(`DROP TABLE IF EXISTS ${[...normalized].reverse().map(migrationIdentifier).join(', ')}`);
+    for (const {table, key} of detached) {
+        await runner.query(`ALTER TABLE ${migrationIdentifier(table)} DROP FOREIGN KEY ${migrationIdentifier(key.name!)}`);
+    }
+    for (const [table, columns] of changes) {
+        const definitions = columns.map(column => `MODIFY ${migrationSchemaColumnDefinition(column)}`);
+        await runner.query(`ALTER TABLE ${migrationIdentifier(table)} ${definitions.join(', ')}`);
+    }
+    for (const reference of [...detached, ...missing]) await addUuidForeignKey(runner, reference);
+}
+
+/** Restore one named selected-schema key with its existing columns and reference actions. */
+async function addUuidForeignKey(runner: QueryRunner, {table, key}: UuidMigrationForeignKey): Promise<void> {
+    await runner.query(`ALTER TABLE ${migrationIdentifier(table)} ADD CONSTRAINT ${migrationIdentifier(key.name!)}
+        FOREIGN KEY (${key.columnNames.map(migrationIdentifier).join(', ')}) REFERENCES ${migrationIdentifier(key.referencedTableName)}
+        (${key.referencedColumnNames.map(migrationIdentifier).join(', ')}) ON DELETE ${key.onDelete ?? 'RESTRICT'} ON UPDATE ${key.onUpdate ?? 'RESTRICT'}`);
+}
 
 /** Exact JSON validity checks are unaffected by UUID text conversion; compound or other checks require review. */
 const JSON_COLUMNS: Readonly<Record<string, string>> = Object.freeze({
@@ -473,12 +551,21 @@ async function verifyConvertedSchema(runner: QueryRunner, table: UuidMigrationTa
     }
 }
 
-/** Execute the admitted one-shot graph conversion, restoring exact FKs and comparing every original saved row afterward. */
+/**
+ * Execute the admitted graph conversion, restoring exact FKs and comparing the saved rows afterward.
+ * A data-free setup needs no external backup inputs. Populated storage and explicitly supplied
+ * recovery inputs still require the original exclusive manifest before the first schema write.
+ */
 async function applyUuidCanonicalization(runner: QueryRunner, plan: UuidMigrationPlan): Promise<void> {
     if (!plan.changed) return;
-    await saveManifest(plan);
 
-    // DDL commits independently on supported engines. Failure propagates with the original manifest retained and writers still stopped.
+    // The stopped-writer preflight counted every participating source table before any DDL.
+    const hasSourceRows = plan.tables.some(table => table.evidence.count !== '0');
+    if (hasSourceRows || process.env.SURVEYOR_UUID_MANIFEST || process.env.SURVEYOR_UUID_BACKUP_REFERENCE) {
+        await saveManifest(plan);
+    }
+
+    // DDL commits independently on supported engines. Keep writers stopped and retain any manifest if a step fails.
     for (const {table, key} of plan.foreignKeys) {
         await runner.query(`ALTER TABLE ${migrationIdentifier(table)} DROP FOREIGN KEY ${migrationIdentifier(key.name!)}`);
     }
@@ -491,18 +578,14 @@ async function applyUuidCanonicalization(runner: QueryRunner, plan: UuidMigratio
             .map(column => `${migrationIdentifier(column.name)} = ${migrationIdentifier(column.name)}`));
         await runner.query(...uuidStatement(`UPDATE ${migrationIdentifier(table.original.name)} SET ${assignments.join(', ')}`));
     }
-    for (const {table, key} of plan.foreignKeys) {
-        await runner.query(`ALTER TABLE ${migrationIdentifier(table)} ADD CONSTRAINT ${migrationIdentifier(key.name!)}
-            FOREIGN KEY (${key.columnNames.map(migrationIdentifier).join(', ')}) REFERENCES ${migrationIdentifier(key.referencedTableName)}
-            (${key.referencedColumnNames.map(migrationIdentifier).join(', ')}) ON DELETE ${key.onDelete ?? 'RESTRICT'} ON UPDATE ${key.onUpdate ?? 'RESTRICT'}`);
-    }
+    for (const reference of plan.foreignKeys) await addUuidForeignKey(runner, reference);
 
     // Full original-row digests include all business, opaque, numeric, tracking and policy data with only admitted UUID spelling projected.
     for (const table of plan.tables) {
         await verifyConvertedSchema(runner, table);
         const actual = await tableEvidence(runner, table);
         if (actual.count !== table.evidence.count || actual.sha256 !== table.evidence.sha256) {
-            throw new Error(`UUID migration reconciliation failed for ${table.original.name}; keep writers stopped and retain the schema manifest`);
+            throw new Error(`UUID migration reconciliation failed for ${table.original.name}; keep writers stopped and retain any schema manifest`);
         }
     }
 }

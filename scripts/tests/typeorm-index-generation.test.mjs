@@ -58,7 +58,7 @@ test('TypeORM index selects real entity decorators without registering prose or 
             'export abstract class RootBase { @Column() title!: string; }',
             'export class TimestampEmbedding { @Column() createdAt!: Date; }',
         ].join('\n'));
-        writeSource(directory, 'src/backend/modules/database/entities/02-real.ts', [
+        writeSource(directory, 'src/backend/modules/database/entities/nested/02-real.ts', [
             "import {Entity as Table, Index} from 'typeorm';",
             "import * as orm from 'typeorm';",
             "@Table({name: String('actual')})",
@@ -74,9 +74,13 @@ test('TypeORM index selects real entity decorators without registering prose or 
             'export class PlainClass {}',
         ].join('\n'));
 
-        // Historical migration names and numeric filename ordering retain their original strategy.
-        writeSource(directory, 'src/backend/migrations/20-later.ts', 'export class LaterMigration implements MigrationInterface {}');
-        writeSource(directory, 'src/backend/migrations/3-earlier.ts', 'export default class EarlierMigration implements MigrationInterface {}');
+        // Only top-level migration definitions enter the native registry.
+        writeSource(directory, 'src/backend/migrations/1790985600100-later.ts', 'export class LaterMigration implements MigrationInterface {}');
+        writeSource(directory, 'src/backend/migrations/1790985600001-EstablishBaseline.ts',
+            'export default class BaselineMigration implements MigrationInterface {}');
+        writeSource(directory, 'src/backend/migrations/1790985600001-EstablishBaseline/schema.json', '{}');
+        writeSource(directory, 'src/backend/migrations/1790985600100-later/1790985600200-companion.ts',
+            'export class PrivateCompanion implements MigrationInterface {}');
         writeSource(directory, 'src/backend/modules/database/subscribers/audit.ts',
             'export class AuditSubscriber implements EntitySubscriberInterface {}');
 
@@ -93,9 +97,9 @@ test('TypeORM index selects real entity decorators without registering prose or 
         // Public output witnesses real selection and ordering; no fixture implementation is executed.
         const output = fs.readFileSync(path.join(directory, 'src/backend/modules/database/__index__.ts'), 'utf8');
         assert.ok(output.includes('export const entities = [DefaultEntity, ActualEntity];'), output);
-        assert.ok(output.includes('import DefaultEntity from "./entities/02-real";'), output);
-        assert.ok(output.includes('import { ActualEntity } from "./entities/02-real";'), output);
-        assert.ok(output.includes('export const migrations = [EarlierMigration, LaterMigration];'), output);
+        assert.ok(output.includes('import DefaultEntity from "./entities/nested/02-real";'), output);
+        assert.ok(output.includes('import { ActualEntity } from "./entities/nested/02-real";'), output);
+        assert.ok(output.includes('export const migrations = [BaselineMigration, LaterMigration];'), output);
         assert.ok(output.includes('export const subscribers = [AuditSubscriber];'), output);
-        assert.doesNotMatch(output, /RootBase|TimestampEmbedding|AdjacentHelper|CommentTrap|StringTrap|PlainClass/);
+        assert.doesNotMatch(output, /RootBase|TimestampEmbedding|AdjacentHelper|CommentTrap|StringTrap|PlainClass|PrivateCompanion/);
     });

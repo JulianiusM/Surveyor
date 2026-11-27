@@ -14,8 +14,20 @@ activation-scope: shared permission rework, permission conversion and migration 
 
 ## Current authorized work
 
-Apply the [migration-only implementation and full-run amendment](AUTHORIZATION.md#operative-amendment-migration-only-implementation-and-one-further-full-run--2026-11-26).
-The twenty-minute goal guides development. It does not gate this verification.
+Apply the [migration companion ownership amendment](AUTHORIZATION.md#operative-amendment-migration-companion-ownership--2026-11-27).
+Discover top-level migration entries and freeze each entry with its private inputs in its optional same-stem
+directory. Place reusable tools in the existing database migration utilities.
+
+Apply the [completed native baseline amendment](AUTHORIZATION.md#operative-amendment-completed-native-baseline--2026-11-26).
+Use the same static sequence for fresh setup and the one installation matching the baseline. Retain native TypeORM
+tracking and reversion. Use the supplied structure and ledger to check material storage and behavior.
+The twenty-minute goal guides development. V6 is complete. The
+[Windows recovery amendment](AUTHORIZATION.md#operative-amendment-windows-recovery-and-one-further-full-verification--2026-11-27)
+provided the completed V7 run.
+
+Apply [best-effort native reversal](AUTHORIZATION.md#operative-amendment-best-effort-native-reversal) to every active
+migration. Revert from current production data, retaining facts the preceding schema can represent. Test the full
+native sequence in both directions after writes. Operator backups remain separate from native reversal.
 
 Apply the [native migration replacement](AUTHORIZATION.md#operative-amendment-native-permission-migration-replacement--2026-11-25)
 and the [R1–R4 reconciliation decisions](AUTHORIZATION.md#operative-amendment-reconciliation-decisions-r1r4--2026-11-24).
@@ -33,13 +45,10 @@ and the [Access Read and post-Guest baseline amendment](AUTHORIZATION.md#operati
 Shared Delete supersedes the earlier R15 owner-only admission for normalized resources. Retain native Survey
 exceptions, explicit inheritance and generic Permission Link eligibility.
 
-Apply the [C1 direct-upgrade floor](AUTHORIZATION.md#operative-amendment-c1-direct-upgrade-floor--2026-11-26)
-to the new sequence. Qualify `v0.2.3-rc.12` against its released schema and real migration history. Earlier
-lineages remain historical evidence under the existing migration and data-preservation boundaries.
-Apply the [migration-only investigation and local timing amendment](AUTHORIZATION.md#operative-amendment-migration-only-investigation-and-local-timing--2026-11-26).
-Investigate migration-only setup and upgrade paths while preserving shipped definitions and installed data.
-Startup integration and installed execution retain their separate authority. Complete local and hosted execution
-share the twenty-minute target, with the separate five-minute MySQL target.
+The [C1 direct-upgrade floor](AUTHORIZATION.md#operative-amendment-c1-direct-upgrade-floor--2026-11-26)
+continues to exclude earlier lineages. The current amendment selects the recorded baseline as the single starting
+state. Startup integration and installed execution retain their separate authority. Complete local and
+hosted execution share the twenty-minute target, with the separate five-minute MySQL target.
 Preserve the native Activity cutoff and separately guarded coordinator workflow. Event v054 supplies permission
 inputs only. Use the shared cache boundary with the freshness modes selected in the permission concept. Keep
 predecessor evidence and frozen migration definitions within their approved cutover scope.
@@ -65,8 +74,10 @@ continues to govern startup integration. The migration-only amendment reopens in
 upgrade sequence within its stated scope. TypeORM owns migration application and tracking. MC1's abort-consistency
 requirement governs this investigation. Continue CT1 release-source work under its own authority.
 Apply the [R5 clarification](AUTHORIZATION.md#operative-clarification-r5-migration-target-and-verification--2026-11-24).
-The production target is the configured installed database. Migrations must be idempotent and automatically
-verified on prepared disposable test databases. Reuse existing tests where they already prove the requirement.
+The production target is the configured installed database. A repeat after a successful migration run uses the
+native ledger to skip every recorded migration. Preserve each migration's approved recovery behavior and use the
+documented recovery procedure for interrupted baseline setup. Verify on prepared disposable databases and reuse
+existing tests where they already prove the requirement.
 The native migration replacement supersedes the earlier R6 and R7 wiring and rejects R8's evidence archive.
 Use the ordinary migration inventory and command. Keep shared helpers under `src/backend/modules/database/utils/migrations`
 and single-use conversion code in its migration. Installed execution remains separately authorized.
@@ -221,9 +232,8 @@ subject uniqueness, attribution and empty-policy lifetime. The three policy fami
 fields and the personal Profile subject are required; deliberately optional attribution/owner links remain optional.
 There is one unpublished direct permission migration. Preserve its reviewed frozen definitions and older migration
 identities; equivalent shared mechanics must not import live schema definitions or redesign that migration's
-approved transitions. Separately, the current repository-wide correction applies the general no-loss requirement
-to missing rollback refusals before any mutation, preserving upgrade definitions and explicitly approved destructive
-exceptions at their recorded scope. Prior cohesion authority alone does not approve new rollback behavior.
+approved forward transitions. The [best-effort reversal amendment](AUTHORIZATION.md#operative-amendment-best-effort-native-reversal)
+supersedes earlier populated rollback refusals in the active sequence.
 
 PermissionStorageService owns concrete permission persistence. EntityLifecycleService remains generic lifecycle
 DBAL; feature cleanup/linkage owns eligibility and composition with actual domain writers. All real relink/delete

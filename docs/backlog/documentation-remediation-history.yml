@@ -7884,7 +7884,7 @@ implementation_defects:
       retains the originally observed defect.
     resolved_on: 2026-10-28
     reported_evidence:
-      - The official v0.2.3-rc.12 archive and matching tagged source were rehearsed with Node.js 24.15.0 and
+      - The official archive and matching source at commit 3590f85ffca4a933679f8393bf3d6bbbc3258650 were rehearsed with Node.js 24.15.0 and
         MariaDB 10.11.14 against a verified empty disposable schema.
       - Documented schema synchronization completed, but AddItemOwners1785163809347 failed creating
         packing_items.guest_id to guests.id with foreign-key errno 150.
@@ -7934,7 +7934,7 @@ implementation_defects:
       - At discovery, src/backend/migrations/1785610467095-AddProfiles.ts skipped ownership conversion only
         for char/varchar owner IDs. Its other-type path joined numeric Users before dropping and replacing the
         original owner column.
-      - The originally inspected matching official v0.2.3-rc.12 source contains the same classification.
+      - The matching official source originally inspected at commit 3590f85ffca4a933679f8393bf3d6bbbc3258650 contains the same classification.
       - Read-only metadata after the originally stopped released bootstrap confirms native uuid profiles.id
         and owner_id storage on Drivers lists, Packing lists, Events, Activity plans and Surveys.
       - This later migration was not executed during the original released rehearsal. Its destructive
@@ -7949,7 +7949,7 @@ implementation_defects:
         snapshots. Empty and seeded full 25-migration current-checkout rehearsals pass; the seeded chain
         retains all 38 original table digests and five owner-to-Profile joins.
       limits: No ambiguous ownership is repaired automatically, and reverse migration is not a substitute for the
-        canonical paired restore. The official v0.2.3-rc.12 archive was not altered or certified by
+        canonical paired restore. The official archive corresponding to commit 3590f85ffca4a933679f8393bf3d6bbbc3258650 was not altered or certified by
         checkout-only execution.
   - id: IMP-207
     status: resolved
@@ -9215,7 +9215,7 @@ findings:
       migration history, triggers, application startup, and repeatability, and record any discrepancy as a
       separate defect.
     status: deferred-permanently
-    current_evidence_2026_10_29: The unchanged official v0.2.3-rc.12 rehearsal failed at IMP-205. After the
+    current_evidence_2026_10_29: The rehearsal of the unchanged official archive for commit 3590f85ffca4a933679f8393bf3d6bbbc3258650 failed at IMP-205. After the
       current-source repairs, a new isolated Node.js 24.15.0/MariaDB 10.11.14 checkout rehearsal completes
       synchronization, all 25 migrations, migration status and trigger inspection. A separate seeded
       numeric-owner target completes the full chain while retaining all 38 original table digests and five

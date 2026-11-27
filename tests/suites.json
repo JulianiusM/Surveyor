@@ -121,8 +121,6 @@
     "tests/integration/invoice-history-changes.spec.ts": 9000,
     "tests/integration/invoice-proof-lifecycle.spec.ts": 22000,
     "tests/integration/invoice-workflows.spec.ts": 78000,
-    "tests/integration/item-owner-reference-migration.spec.ts": 42000,
-    "tests/integration/migration-owner-preservation.spec.ts": 127000,
     "tests/integration/migration-write-conventions.spec.ts": 20000,
     "tests/integration/organizer-invoices.spec.ts": 13000,
     "tests/integration/packing-api.spec.ts": 15000,

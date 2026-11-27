@@ -8,7 +8,7 @@ status: current
 last-verified: 2026-11-25
 verification-baseline: docs-baseline-2026-09-05-d00
 verification-scope: native migration command and paired file and database rollback constraints
-source-anchors: src/backend/modules/invoice/operations/invoiceOperations.ts; src/backend/modules/invoice/operations/requests.ts; src/backend/modules/database/entities/event/EventInvoice.ts; src/backend/migrations/1789862400000-AddEntityArchival.ts; src/backend/modules/entityArchival.ts; src/backend/modules/database/services/EntityLifecycleService.ts; src/backend/migrations/1789689600000-AddInvoiceRetraction.ts; src/backend/migrations/1789603200000-AddOrganizerInvoices.ts; src/backend/migrations/1789516800000-AddInvoiceShareRounding.ts; src/backend/modules/invoice/settlement/settlementEmail.ts; src/backend/migrations/1789430400000-AddInvoiceSettlementSnapshots.ts; src/backend/migrations/1789344000000-AddInvoicePoolFactors.ts; .github/workflows/release.yml; package.json; scripts/runMigration.ts; migrationDataSource.ts; src/backend/server.ts; src/backend/modules/settings.ts; src/backend/modules/invoice/proofs/retention.ts; docs/DATABASE.md; docs/OPERATIONS.md
+source-anchors: src/backend/modules/invoice/operations/invoiceOperations.ts; src/backend/modules/invoice/operations/requests.ts; src/backend/modules/database/entities/event/EventInvoice.ts; src/backend/modules/entityArchival.ts; src/backend/modules/database/services/EntityLifecycleService.ts; src/backend/modules/invoice/settlement/settlementEmail.ts; .github/workflows/release.yml; package.json; scripts/runMigration.ts; migrationDataSource.ts; src/backend/server.ts; src/backend/modules/settings.ts; src/backend/modules/invoice/proofs/retention.ts; docs/DATABASE.md; docs/OPERATIONS.md
 next-review: release-or-rollback-compatibility-change
 -->
 
@@ -57,9 +57,9 @@ production schema.
 
 ## Introducing entity archival
 
-Apply migration `1789862400000-AddEntityArchival.ts` before starting a release with archival. It adds direct archive
-timestamps, dated-root automation pauses, and profile visibility preferences. Existing entities initially remain
-directly active; date-based archival belongs to the application sweep, not the migration.
+The baseline includes the archive timestamps, dated-root automation pauses, and profile
+visibility preferences introduced by `1789862400000-AddEntityArchival.ts`. Existing entities started directly
+active. The application sweep handles date-based archival.
 
 Automatic archival is enabled by the built-in configuration. **The first startup can archive already-ended events and
 standalone activity plans** after the configured delay; every event attachment inherits the event state immediately.
@@ -72,10 +72,9 @@ private **Show for me**/**Use default visibility** after deployment. Restoring a
 durably, so another sweep or restart will not immediately archive it again. Deliberately resuming automation can make
 it eligible at the next run.
 
-Archival preserves all business data and file references. It does not delay or trigger the separate invoice-retention
-policy. Downgrade preflight refuses to remove archival columns/preferences while any non-default lifecycle or personal
-state exists; use a compatible release or the reviewed full backup restoration path rather than deleting state to
-force reversal.
+Archival preserves business data and file references and runs independently of invoice retention. The active
+migration sequence starts with archival already in the baseline. Reversing the sequence on an adopted installation
+retains its archival state and profile preferences.
 
 ## Stage the new version while the old version runs
 
@@ -134,13 +133,9 @@ export NODE_ENV=production
 export TZ=UTC
 ```
 
-From the new migration workspace, prove the target and inspect pending migrations:
-
-```bash
-npm run typeorm -- migration:show migrationDataSource.ts
-```
-
-Stop if the host, database, migration list, or release version is not the expected one.
+From the new migration workspace, review the effective host, database and release version against the protected
+settings. Inspect pending migrations during the maintenance window after stopping writers and taking the backup,
+because TypeORM can create its tracking table when listing migrations.
 
 ## Maintenance-window procedure
 
@@ -158,7 +153,7 @@ preventing user traffic.
 
 Follow the [backup procedure](OPERATIONS.md#backup-procedure) after the service is stopped. The set must contain:
 
-- A MariaDB dump including schema objects and migration history.
+- A dump from the configured database engine, including schema objects and migration history.
 - Both persistent upload directories.
 - The protected settings file.
 - The exact previous release path and version.
@@ -173,6 +168,13 @@ An existing database with noncanonical UUID storage or spelling needs two inputs
 `SURVEYOR_UUID_BACKUP_REFERENCE` to the reference for the verified pre-upgrade backup. The reference records
 the operator's attestation. The migration writes schema definitions and reconciliation digests to the manifest
 before changing UUID storage. Already canonical UUID storage and values require neither input.
+
+Check the [storage engine and trigger requirements](DATABASE.md#storage-engine-and-trigger-requirements)
+before the maintenance window. The UUID migration converts the declared identity and reference columns to
+ASCII `varchar(36)` with `ascii_general_ci`. It checks source values and references, then alters tables,
+canonicalizes UUID text, restores foreign keys and reconciles stored rows. These operations can rebuild large
+tables and indexes. Use a representative data volume to estimate downtime and spare disk, and keep writers
+stopped through verification. The structure-only rehearsal establishes compatibility for its test data.
 
 From the new version's source migration workspace:
 
@@ -213,15 +215,14 @@ This browser recovery does not remove the maintenance window, schema checks or r
 
 ### 5. Start and validate
 
-Apply `1793059200000-AddInvoiceProofFiles.ts` before starting the matching release. It preserves invoice paths and
-backfills durable ownership; it does not touch files. Include the proof ledger and complete proof tree, including
-quarantine/recovery copies, in the same rollback snapshot. Its down migration refuses a nonempty ledger; never clear
-ownership evidence to force reversal. Historical orphan cleanup is a separate, explicit
-[offline operation](OPERATIONS.md#invoice-proof-reconciliation), not an unattended upgrade step.
+The ordered migration command applies `1793059200000-AddInvoiceProofFiles.ts` before startup. It preserves invoice
+paths and backfills durable ownership without touching files. Include the proof ledger and complete proof tree, including
+quarantine/recovery copies, in the same rollback snapshot. Reversion removes the ownership ledger, retains invoice
+paths and does no filesystem work. The older schema has no staging, retry or quarantine records. Historical orphan
+cleanup uses the [offline procedure](OPERATIONS.md#invoice-proof-reconciliation).
 
-For the invoice-pool updates, apply the factor/recalculation, settlement-credit/snapshot, share-rounding, and
-`1789603200000-AddOrganizerInvoices.ts` and `1789689600000-AddInvoiceRetraction.ts` migrations
-before starting the new release. Existing factors start at `1`; stored shares and Paid markers are preserved. New
+The baseline includes the invoice-pool factors, recalculation, settlement snapshots, share
+rounding, organizer invoices and retraction support. Existing factors start at `1`; stored shares and Paid markers are preserved. New
 payment credits start at zero and incorporate existing paid amounts on the next recalculation. Rollback snapshots are
 created by successful calculations; no historical input snapshot is invented for older closed pools.
 The rounding setting starts enabled. Existing closed pools are marked for recalculation without changing their saved
@@ -300,6 +301,20 @@ risk, or shows a failure that cannot be corrected safely without additional unre
 Do not assume that switching the release symlink alone is safe after migrations or new-version writes. The previous
 application may not understand the new schema or data.
 
+To return the schema to its predecessor while retaining representable data from the current database, stop Surveyor,
+confirm the target and matching migration workspace, and run the settings-aware native revert command once per step:
+
+```bash
+npm run typeorm -- migration:revert migrationDataSource.ts
+```
+
+Review each step and confirm its schema and ledger result before continuing or starting the older release. Reversion
+uses the database as it stands and can discard fields or records the older schema cannot represent. It does not read
+a backup. Reverting a baseline that created the database drops the tables it created and their contents. Reverting a
+baseline adopted from the matching existing installation leaves its application tables in place. Use the full restore
+procedure below to recover the exact pre-upgrade database and files. Account separately for any writes after the backup.
+
+The following constraints apply to the historical invoice migrations already included in the baseline.
 `AddOrganizerInvoices1789603200000` refuses reversal before changing the schema if any invoice has a null
 registration or retains a recorder Profile or recorder name. This includes participant-attributed invoices.
 Inspect recorder attribution in all invoice rows before planning a reversal:

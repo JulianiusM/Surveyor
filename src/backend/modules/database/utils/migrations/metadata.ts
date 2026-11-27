@@ -151,32 +151,6 @@ export async function columnExists(
 }
 
 /**
- * Test one named constraint on table in the supplied runner's selected schema.
- * Bind table and constraint as metadata values and return whether the count is positive.
- * This is an existence guard, not proof of matching columns, actions or constraint kind; no write occurs and query failures propagate.
- */
-export async function constraintExists(
-    queryRunner: QueryRunner,
-    table: string,
-    constraint: string
-): Promise<boolean> {
-
-    // Restrict information_schema to DATABASE() before answering the migration guard.
-    const result = await queryRunner.query(
-        `
-            SELECT COUNT(*) as count
-            FROM information_schema.TABLE_CONSTRAINTS
-            WHERE TABLE_SCHEMA = DATABASE()
-              AND TABLE_NAME = ?
-              AND CONSTRAINT_NAME = ?
-        `,
-        [table, constraint]
-    );
-
-    return result[0].count > 0;
-}
-
-/**
  * Test the supplied table name in queryRunner's current schema through information_schema.
  * Return whether its bound-name metadata count is positive without selecting application records or a fallback database.
  * The check neither admits table shape nor creates it; connection and query errors propagate.
@@ -195,32 +169,6 @@ export async function tableExists(
               AND TABLE_NAME = ?
         `,
         [table]
-    );
-
-    return result[0].count > 0;
-}
-
-/**
- * Test whether the supplied index name occurs on table in this runner's selected schema.
- * Bind both metadata names and return whether the count is positive, without comparing column order, uniqueness or prefixes.
- * No index is created or dropped by this guard; callers own shape admission and the subsequent operation.
- */
-export async function indexExists(
-    queryRunner: QueryRunner,
-    table: string,
-    index: string
-): Promise<boolean> {
-
-    // Bound table/index metadata values keep this guard local to DATABASE().
-    const result = await queryRunner.query(
-        `
-            SELECT COUNT(*) as count
-            FROM information_schema.STATISTICS
-            WHERE TABLE_SCHEMA = DATABASE()
-              AND TABLE_NAME = ?
-              AND INDEX_NAME = ?
-        `,
-        [table, index]
     );
 
     return result[0].count > 0;

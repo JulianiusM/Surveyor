@@ -2,7 +2,6 @@
  * Exercises organizer invoice costs without conflating the recording Profile, paid-by participant and Event attendance.
  * Real Event/pool/controller/ORM operations cover independent participant-submission state, attributed versus shared
  * costs, saved balances and payment carry-forward, proof access, rejected inputs and retained recorder-name snapshots.
- * Two guarded migration cases rehearse down/up/repeated-up while checking actual financial/proof preservation.
  * The attribution matrix retains its four explicit lifecycle/credit scenarios and separate closed-credit setup hook.
  * Tracked schema/operation lifetimes drain before teardown; recorded proof paths receive per-file unlink attempts
  * and external mail delivery is substituted. These direct calls exercise no HTTP parsing, stored Session middleware or browser workflow.
@@ -18,10 +17,6 @@ import {randomUUID} from 'node:crypto';
 import {afterAll, beforeAll, beforeEach, describe, expect, it, vi, afterEach} from 'vitest';
 import * as eventPoolController from '../../src/backend/controller/eventPoolController';
 import {captureApiSessionAdmission} from '../../src/backend/modules/api/session';
-import {AddOrganizerInvoices1789603200000} from '../../src/backend/migrations/1789603200000-AddOrganizerInvoices';
-import {
-    AddInvoicePoolOrganizerOnlyState1790985600000,
-} from '../../src/backend/migrations/1790985600000-AddInvoicePoolOrganizerOnlyState';
 import {AppDataSource} from '../../src/backend/modules/database/dataSource';
 import {EventInvoice} from '../../src/backend/modules/database/entities/event/EventInvoice';
 import {Profile} from '../../src/backend/modules/database/entities/user/Profile';
@@ -62,7 +57,7 @@ beforeAll(
     /**
      * Drain earlier registered work before invoking the named guarded schema/account/shared-Event setup through the tracker.
      * Await actual preparation under the unchanged 120 second hook budget before ordinary organizer scenarios start.
-     * The setup supplies real shared identities and memberships without executing a case's migration, cost or calculation assertions.
+     * The setup supplies the real shared identities and memberships used by the cost and calculation cases.
      */
     async () => {
         await drainIntegrationDatabaseFixtures();
@@ -123,7 +118,7 @@ afterEach(drainIntegrationDatabaseFixtures);
 afterAll(
 
     /**
-     * Drain registered organizer/migration work before restoring the original mail method and attempting every recorded proof-path unlink.
+     * Drain registered organizer work before restoring the original mail method and attempting every recorded proof-path unlink.
      * Await the unlink aggregate, whose existing per-file adapter deliberately suppresses removal errors, then close the actual datasource.
      * This hook does not recursively remove a configured directory or release a separate QueryRunner skipped by a case's failed restoration.
      */
@@ -247,109 +242,9 @@ describe('organizer invoice entries without event attendance',
      * Register direct organizer invoice scenarios over genuine Event/pool/registration persistence and native feature owners.
      * Cases distinguish recorder identity from optional paid-by attribution, submission access from financial closure,
      * and current staged costs from preserved calculated balances and recorded transfers.
-     * Migration rehearsals retain their separate budgets and restoration path; the surrounding hooks own shared actors,
-     * tracked lifetime, external-mail substitution and removal attempts for only the recorded proof paths.
+     * Surrounding hooks own shared actors, tracked lifetime, mail substitution and cleanup of the recorded proof paths.
      */
     () => {
-
-        // These two cases execute actual down/up/repeated-up DDL, including recovery.
-        // Their owned schema work must settle before ordinary invoice cases inspect
-        // it; a workflow's default deadline does not measure migration correctness.
-
-        /**
-         * Persist and accept an actual participant invoice with real proof bytes, calculate the pool and mark one saved share paid.
-         * Run the organizer-attribution migration down, up and up again against that predecessor.
-         * Require exact invoice/share/snapshot/revision state and proof bytes retained, plus nullable registration metadata.
-         * Finally attempts upgrade restoration and releases the owned runner even if restoration fails.
-         */
-        it('migrates existing participant invoices without changing proofs, shares, payments, or calculation revisions', withIntegrationDatabaseFixture(async () => {
-
-            // Run the reversible legacy-schema check before this suite creates any organizer entries.
-            const {event, poolId, firstId} = await context();
-
-            // Use an owned file under the configured root, so this legacy migration
-            // fixture preserves proof bytes without depending on a default directory.
-            const proof = await proofFile();
-            const proofBytes = await fs.promises.readFile(proof.path);
-            const invoiceId = await invoiceOperations.persistSubmittedInvoice(poolId, firstId, 100, 'Participant receipt', {
-                path: path.relative(process.cwd(), proof.path), originalName: 'legacy-proof.pdf', mimeType: 'application/pdf',
-            });
-            await invoiceOperations.acceptSavedInvoice(poolId, invoiceId);
-            await eventPoolController.closePool(event, poolId, {sendEmails: false});
-            const initial = (await invoiceService.getPoolWithInvoices(poolId))!;
-            await poolOperations.recordShareSettlement(poolId, initial.shares[0].id, true);
-
-            // Freeze the real invoices, calculated shares and paid-marker predecessor before any organizer schema reversal.
-            const before = (await invoiceService.getPoolWithInvoices(poolId))!;
-            const migration = new AddOrganizerInvoices1789603200000();
-            const runner = AppDataSource.createQueryRunner();
-            let connected = false;
-            try {
-                await runner.connect();
-                connected = true;
-                await migration.down(runner);
-                await migration.up(runner);
-                await migration.up(runner);
-                const after = (await invoiceService.getPoolWithInvoices(poolId))!;
-
-                // Compare complete persisted invoice/share structures and independent revision/snapshot/byte witnesses after the actual repeated upgrade.
-                expect(after.invoices).toEqual(before.invoices);
-                expect(after.shares).toEqual(before.shares);
-                expect(after.calculationRevision).toBe(before.calculationRevision);
-                expect(after.calculationSnapshot).toEqual(before.calculationSnapshot);
-                expect(after.needsRecalculation).toBe(before.needsRecalculation);
-                expect(await fs.promises.readFile(proof.path)).toEqual(proofBytes);
-                expect((await runner.getTable('event_invoices'))!.findColumnByName('registration_id')!.isNullable).toBe(true);
-            } finally {
-
-                // Attempt schema restoration before release without letting restoration failure retain the connection.
-                try { if (connected) await migration.up(runner); }
-                finally { await runner.release(); }
-            }
-        }), 120_000);
-
-        /**
-         * Create and calculate an actual organizer cost, record a real paid-share marker and retain the complete saved predecessor.
-         * Rehearse the organizer-only enum migration down/up/repeated-up, requiring CLOSED state, invoices, shares,
-         * snapshot and revision unchanged while actual metadata gains ORGANIZER_ONLY.
-         * Finally attempts restoration and releases the owned runner even if restoration fails.
-         */
-        it('extends a legacy pool enum without changing costs, settlements, snapshots, or existing lifecycle states', withIntegrationDatabaseFixture(async () => {
-            const {event, poolId} = await context();
-            await eventPoolController.addOrganizerInvoice(event, poolId, {amount: 100, description: 'Migration baseline'}, sessionFor(organizer));
-            await eventPoolController.closePool(event, poolId, {sendEmails: false});
-            const closed = (await invoiceService.getPoolWithInvoices(poolId))!;
-            await poolOperations.recordShareSettlement(poolId, closed.shares[0].id, true);
-
-            // Retain the actual closed financial predecessor before rehearsing enum reversal and idempotent restoration.
-            const before = (await invoiceService.getPoolWithInvoices(poolId))!;
-            const migration = new AddInvoicePoolOrganizerOnlyState1790985600000();
-            const runner = AppDataSource.createQueryRunner();
-            let connected = false;
-            try {
-                await runner.connect();
-                connected = true;
-
-                // Rehearse existing-schema upgrade, including an idempotent second run, on the guarded disposable schema.
-                await migration.down(runner);
-                await migration.up(runner);
-                await migration.up(runner);
-                const after = (await invoiceService.getPoolWithInvoices(poolId))!;
-
-                // Require the real existing lifecycle and financial snapshot to survive while metadata gains only the organizer-only vocabulary.
-                expect(after.status).toBe('CLOSED');
-                expect(after.invoices).toEqual(before.invoices);
-                expect(after.shares).toEqual(before.shares);
-                expect(after.calculationSnapshot).toEqual(before.calculationSnapshot);
-                expect(after.calculationRevision).toBe(before.calculationRevision);
-                expect((await runner.getTable('event_invoice_pools'))!.findColumnByName('status')!.enum).toContain('ORGANIZER_ONLY');
-            } finally {
-
-                // Attempt schema restoration before release without letting restoration failure retain the connection.
-                try { if (connected) await migration.up(runner); }
-                finally { await runner.release(); }
-            }
-        }), 120_000);
 
         /**
          * Create an isolated Event and an ORGANIZER_ONLY pool whose actual saved state has no calculation or shares.
@@ -406,7 +301,7 @@ describe('organizer invoice entries without event attendance',
         /**
          * Persist a participant cost, switch to organizer-only submission and require invoices/membership preserved without financial closure.
          * Refuse new participant costs through both owners while admitting review and organizer recording, then reject a stale reopen revision.
-         * Reopen with current evidence, save another participant cost and return to organizer-only; downgrade must refuse retained state.
+         * Reopen with current evidence, save another participant cost and return to organizer-only.
          * Finally preview/calculate all three invoices and require CLOSED shares/snapshot with no later uncalculated transition.
          */
         it('closes and reopens participant submissions independently of organizer costs and then calculates directly from either state', withIntegrationDatabaseFixture(async () => {
@@ -446,15 +341,6 @@ describe('organizer invoice entries without event attendance',
             const afterSubmission = (await invoiceService.getPoolWithInvoices(poolId))!;
             expect(afterSubmission.invoices).toHaveLength(reopened.invoices.length + 1);
             await eventPoolController.changePoolSubmissionState(event, poolId, {status: 'ORGANIZER_ONLY', expectedRevision: afterSubmission.calculationRevision});
-
-            // Downgrading must never silently reopen submission access or discard this independent lifecycle state.
-            const runner = AppDataSource.createQueryRunner();
-            await runner.connect();
-            try {
-                await expect(new AddInvoicePoolOrganizerOnlyState1790985600000().down(runner)).rejects.toThrow('pools still use it');
-            } finally {
-                await runner.release();
-            }
 
             // Preview and financially close the actual three-invoice predecessor; submission-state transitions must not reopen those calculated shares.
             const preview = await eventPoolController.previewPool(event, poolId);

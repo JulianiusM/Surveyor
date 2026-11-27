@@ -1,9 +1,8 @@
 /**
  * Exercises native invoice evidence/review/retention and pool calculation/settlement workflows on actual ORM rows.
- * Historical migration stories retain physical definitions and existing ledgers; later cases distinguish current
- * inputs, applied snapshots, signed payments/refunds, participant allocation and staged coverage notices. Real SQL
- * schedules coordinate competing writers, while only external mail delivery is replaced. Literal accounting oracles
- * complement saved-row comparisons; seeded legacy snapshots are explicit fixture conditions, not installed-data inspection.
+ * Cases distinguish current inputs, applied snapshots, signed payments and refunds, participant allocation and
+ * staged coverage notices. Real SQL schedules coordinate competing writers. Only external mail delivery is replaced.
+ * Literal accounting oracles complement saved-row comparisons and deliberately seeded earlier snapshot formats.
  */
 
 import type {InvoiceWorkflowsInvoiceContext as InvoiceContext, InvoiceSubmissionCase} from '../../src/types/tests/TestInvoiceTypes';
@@ -18,11 +17,6 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {afterAll, beforeAll, beforeEach, describe, expect, it, vi} from 'vitest';
 import * as eventPoolController from '../../src/backend/controller/eventPoolController';
-import {AddInvoicePoolFactors1789344000000} from '../../src/backend/migrations/1789344000000-AddInvoicePoolFactors';
-import {
-    AddInvoiceSettlementSnapshots1789430400000,
-} from '../../src/backend/migrations/1789430400000-AddInvoiceSettlementSnapshots';
-import {AddInvoiceShareRounding1789516800000} from '../../src/backend/migrations/1789516800000-AddInvoiceShareRounding';
 import {AppDataSource} from '../../src/backend/modules/database/dataSource';
 
 import {EventInvoicePool} from '../../src/backend/modules/database/entities/event/EventInvoicePool';
@@ -138,139 +132,77 @@ afterAll(async () => {
     }
 });
 
-/** Register actual migration refusal/upgrade rehearsals before later stories introduce unrelated schema fixture state. */
-describe('historical finance migrations before unrelated fixture state', () => {
+/** Exercise the current calculation and rollback owners with saved settlements and earlier snapshot formats. */
+describe('saved settlement and snapshot compatibility', () => {
 
-    /** Refuse factor downgrade with a current saved calculation, then repeat upgrade without changing paid shares or other pool evidence.
-     * Compare complete reloaded ledgers as well as identities/flags so retry cannot silently reset settlement. */
-    it('refuses factor rollback on current calculations and preserves closed shares and payments through upgrade retries', withIntegrationDatabaseFixture(async () => {
-        const {poolId, event} = await createCalculationContext('Migration preservation');
-        await poolOperations.saveInvoicePoolAssignments(poolId, false, true, false, [], []);
-        await eventPoolController.closePool(event, poolId);
-        const before = (await invoiceService.getPoolWithInvoices(poolId))!;
-        await poolOperations.recordShareSettlement(poolId, before.shares[0].id, true);
-        const paid = (await invoiceService.getPoolWithInvoices(poolId))!;
-        const runner = AppDataSource.createQueryRunner();
-        const migration = new AddInvoicePoolFactors1789344000000();
-        await runner.connect();
-        try {
-            await expect(migration.down(runner)).rejects.toThrow(/Cannot revert/u);
-            expect(await invoiceService.getPoolWithInvoices(poolId)).toEqual(paid);
-            await migration.up(runner);
-            await migration.up(runner);
-            const after = (await invoiceService.getPoolWithInvoices(poolId))!;
-            expect(after.status).toBe('CLOSED');
-            expect(after.needsRecalculation).toBe(paid.needsRecalculation);
-            expect(after.assignments.every((assignment) => assignment.factor === 1)).toBeTruthy();
-            expect(after.shares.map((share) => share.id)).toEqual(before.shares.map((share) => share.id));
-            expect(after.shares.find((share) => share.id === before.shares[0].id)!.isPaid).toBeTruthy();
-            expect(after).toEqual(paid);
-            expect(await AppDataSource.getRepository(EventInvoicePool).count()).toBeGreaterThan(0);
-        } finally {
-            try { await migration.up(runner); }
-            finally { await runner.release(); }
-        }
-    }));
-
-    /** Refuse snapshot downgrade with current settlement evidence and retain payments through repeated upgrade/recalculation.
-     * Separately seed a genuine no-snapshot legacy baseline and require local-input rollback refusal without mutating that evidence. */
-    it('retains current settlement evidence and rejects rollback of a deliberate migrated legacy baseline', withIntegrationDatabaseFixture(async () => {
-        const {poolId, event, firstId} = await createCalculationContext('Settlement migration');
+    /** Carry a recorded payment through recalculation and refuse rollback on a closed pool without a previous snapshot. */
+    it('carries settlement credit and refuses to restore a pool without a saved snapshot', withIntegrationDatabaseFixture(async () => {
+        const {poolId, event, firstId} = await createCalculationContext('Settlement credit');
         await poolOperations.saveInvoicePoolAssignments(poolId, false, true, false, [], []);
         await eventPoolController.closePool(event, poolId, {sendEmails: false});
         const before = (await invoiceService.getPoolWithInvoices(poolId))!;
         const firstShareId = before.shares.find((share) => share.registrationId === firstId)!.id;
         await poolOperations.recordShareSettlement(poolId, firstShareId, true);
         const paid = (await invoiceService.getPoolWithInvoices(poolId))!;
-        const runner = AppDataSource.createQueryRunner();
-        const migration = new AddInvoiceSettlementSnapshots1789430400000();
-        await runner.connect();
-        try {
-            await expect(migration.down(runner)).rejects.toThrow(/Cannot revert/u);
-            expect(await invoiceService.getPoolWithInvoices(poolId)).toEqual(paid);
-            await migration.up(runner);
-            await migration.up(runner);
-            const upgraded = (await invoiceService.getPoolWithInvoices(poolId))!;
-            expect(upgraded.shares.map((share) => share.id)).toEqual(before.shares.map((share) => share.id));
-            expect(upgraded.shares.find((share) => share.id === firstShareId)!.isPaid).toBeTruthy();
-            expect(upgraded).toEqual(paid);
+        expect(paid.shares.map((share) => share.id)).toEqual(before.shares.map((share) => share.id));
+        expect(paid.shares.find((share) => share.id === firstShareId)!.isPaid).toBeTruthy();
 
-            await eventPoolController.recalculatePool(event, poolId, {sendEmails: false});
-            await migration.up(runner);
-            const recalculated = (await invoiceService.getPoolWithInvoices(poolId))!;
-            expect(recalculated.shares.find((share) => share.registrationId === firstId)).toMatchObject({
-                paymentCreditAmount: 50, shareAmount: 0,
-            });
-            expect(recalculated.calculationSnapshot).toBeTruthy();
+        // Recalculation carries the saved payment into the next snapshot.
+        await eventPoolController.recalculatePool(event, poolId, {sendEmails: false});
+        const recalculated = (await invoiceService.getPoolWithInvoices(poolId))!;
+        expect(recalculated.shares.find((share) => share.registrationId === firstId)).toMatchObject({
+            paymentCreditAmount: 50, shareAmount: 0,
+        });
+        expect(recalculated.calculationSnapshot).toBeTruthy();
 
-            // A genuine post-upgrade legacy baseline has no historical snapshot. Construct that saved input directly,
-            // without calculating and then discarding an actual pool's inputs, paid markers or credit evidence.
-            const legacy = await createInvoiceContext('Migrated legacy snapshot baseline');
-            const registration = (await eventService.getRegistrationFor(participant.id, legacy.event.id))!;
-            await AppDataSource.getRepository(EventInvoicePool).update(legacy.poolId,
-                {status: 'CLOSED', totalAmount: 50, invoiceAmount: 50});
-            const shares = AppDataSource.getRepository(EventInvoiceShare);
-            await shares.save(shares.create({pool: {id: legacy.poolId}, registration: {id: registration.id},
-                baseShareAmount: 50, extraAmount: 0, invoiceCreditAmount: 0, paymentCreditAmount: 0,
-                shareAmount: 50, isPaid: true, paidAt: new Date('2026-01-02T03:04:05Z')}));
-            const legacyBefore = (await invoiceService.getPoolWithInvoices(legacy.poolId))!;
-            expect(legacyBefore.calculationSnapshot).toBeNull();
-            expect(legacyBefore.sendCalculationEmails).toBeTruthy();
-            expect(legacyBefore.shares).toEqual([expect.objectContaining({paymentCreditAmount: 0,
-                shareAmount: 50, paidAt: new Date('2026-01-02T03:04:05Z')})]);
+        // Seed a closed pool from the era before snapshots, with its original settlement evidence intact.
+        const legacy = await createInvoiceContext('Closed pool without a snapshot');
+        const registration = (await eventService.getRegistrationFor(participant.id, legacy.event.id))!;
+        await AppDataSource.getRepository(EventInvoicePool).update(legacy.poolId,
+            {status: 'CLOSED', totalAmount: 50, invoiceAmount: 50});
+        const shares = AppDataSource.getRepository(EventInvoiceShare);
+        await shares.save(shares.create({pool: {id: legacy.poolId}, registration: {id: registration.id},
+            baseShareAmount: 50, extraAmount: 0, invoiceCreditAmount: 0, paymentCreditAmount: 0,
+            shareAmount: 50, isPaid: true, paidAt: new Date('2026-01-02T03:04:05Z')}));
+        const legacyBefore = (await invoiceService.getPoolWithInvoices(legacy.poolId))!;
+        expect(legacyBefore.calculationSnapshot).toBeNull();
+        expect(legacyBefore.sendCalculationEmails).toBeTruthy();
+        expect(legacyBefore.shares).toEqual([expect.objectContaining({paymentCreditAmount: 0,
+            shareAmount: 50, paidAt: new Date('2026-01-02T03:04:05Z')})]);
 
-            // Normalize only the driver's Boolean/numeric representation of the exact saved tinyint paid flag.
-            expect(Number(legacyBefore.shares[0].isPaid)).toBe(1);
-            await expect(eventPoolController.rollbackPoolChanges(legacy.event, legacy.poolId)).rejects.toThrow(/snapshot|previous/i);
-            expect(await invoiceService.getPoolWithInvoices(legacy.poolId)).toEqual(legacyBefore);
-        } finally {
-            try { await migration.up(runner); }
-            finally { await runner.release(); }
-        }
+        // The saved tinyint flag has the same meaning in either driver's Boolean/numeric representation.
+        expect(Number(legacyBefore.shares[0].isPaid)).toBe(1);
+        await expect(eventPoolController.rollbackPoolChanges(legacy.event, legacy.poolId)).rejects.toThrow(/snapshot|previous/i);
+        expect(await invoiceService.getPoolWithInvoices(legacy.poolId)).toEqual(legacyBefore);
     }));
 
-    /** Round-trip the rounding migration around a deliberately older snapshot and compare one-time revision/staleness changes.
-     * Saved shares remain intact until deliberate recalculation publishes the current setting and carried payment credit. */
-    it('migrates rounding once without rewriting settlements or declaring a legacy snapshot current', withIntegrationDatabaseFixture(async () => {
-        const {poolId, event, firstId} = await createCalculationContext('Rounding migration');
+    /** Preserve settled shares through rollback of a snapshot without rounding, then verify recalculation records the current setting. */
+    it('retains settlement when restoring and recalculating a snapshot without rounding', withIntegrationDatabaseFixture(async () => {
+        const {poolId, event, firstId} = await createCalculationContext('Earlier rounding snapshot');
         await poolOperations.saveInvoicePoolAssignments(poolId, false, true, false, [], []);
         await eventPoolController.closePool(event, poolId, {sendEmails: false});
         const initial = (await invoiceService.getPoolWithInvoices(poolId))!;
         await poolOperations.recordShareSettlement(poolId, initial.shares.find(share => share.registrationId === firstId)!.id, true);
+        const before = (await invoiceService.getPoolWithInvoices(poolId))!;
+
+        // Represent a released stale snapshot from before rounding was stored in its settings.
         const legacySnapshot = initial.calculationSnapshot!;
         delete legacySnapshot.settings.roundUpShares;
-        await AppDataSource.getRepository(EventInvoicePool).update(poolId, {calculationSnapshot: legacySnapshot});
-        const before = (await invoiceService.getPoolWithInvoices(poolId))!;
-        const runner = AppDataSource.createQueryRunner();
-        const migration = new AddInvoiceShareRounding1789516800000();
-        await runner.connect();
-        try {
-            await migration.down(runner);
-            await migration.up(runner);
-            const firstUpgrade = (await invoiceService.getPoolWithInvoices(poolId))!;
-            await migration.up(runner);
-            const upgraded = (await invoiceService.getPoolWithInvoices(poolId))!;
-            expect(upgraded.roundUpShares).toBeTruthy();
-            expect(upgraded.needsRecalculation).toBeTruthy();
-            expect(upgraded.calculationRevision).toBe(before.calculationRevision + 1);
-            expect(upgraded.calculationRevision).toBe(firstUpgrade.calculationRevision);
-            expect(upgraded.shares).toEqual(before.shares);
-            expect(upgraded.calculationSnapshot).toEqual(legacySnapshot);
+        await AppDataSource.getRepository(EventInvoicePool).update(poolId, {
+            calculationSnapshot: legacySnapshot, roundUpShares: true, needsRecalculation: true,
+            calculationRevision: before.calculationRevision + 1,
+        });
 
-            const result = await eventPoolController.rollbackPoolChanges(event, poolId);
-            expect(result.needsRecalculation).toBeTruthy();
-            const rolledBack = (await invoiceService.getPoolWithInvoices(poolId))!;
-            expect(rolledBack.roundUpShares).toBeTruthy();
-            expect(rolledBack.shares).toEqual(before.shares);
-            await eventPoolController.recalculatePool(event, poolId, {sendEmails: false});
-            const recalculated = (await invoiceService.getPoolWithInvoices(poolId))!;
-            expect(recalculated.needsRecalculation).toBeFalsy();
-            expect(recalculated.calculationSnapshot!.settings.roundUpShares).toBe(true);
-            expect(recalculated.shares.find(share => share.registrationId === firstId)).toMatchObject({paymentCreditAmount: 50, shareAmount: 0});
-        } finally {
-            try { await migration.up(runner); }
-            finally { await runner.release(); }
-        }
+        const result = await eventPoolController.rollbackPoolChanges(event, poolId);
+        expect(result.needsRecalculation).toBeTruthy();
+        const rolledBack = (await invoiceService.getPoolWithInvoices(poolId))!;
+        expect(rolledBack.roundUpShares).toBeTruthy();
+        expect(rolledBack.shares).toEqual(before.shares);
+        await eventPoolController.recalculatePool(event, poolId, {sendEmails: false});
+        const recalculated = (await invoiceService.getPoolWithInvoices(poolId))!;
+        expect(recalculated.needsRecalculation).toBeFalsy();
+        expect(recalculated.calculationSnapshot!.settings.roundUpShares).toBe(true);
+        expect(recalculated.shares.find(share => share.registrationId === firstId)).toMatchObject({paymentCreditAmount: 50, shareAmount: 0});
     }));
 });
 

@@ -1,5 +1,4 @@
 {
-  "release": "v0.2.3-rc.12",
   "commit": "3590f85ffca4a933679f8393bf3d6bbbc3258650",
   "typeorm": "1.1.0",
   "engine": "mariadb",

@@ -3,10 +3,10 @@
  * Native per-migration execution supplies a connection without an outer transaction for this migration.
  * The permission writes and source drain commit together. Empty tables can then be retired individually
  * without losing a source row if the server interrupts or only performs part of the schema change.
+ * Native reversal recreates the predecessor schema and projects saved policies to supported positive masks.
  */
 
-import type {MigrationInterface, QueryResult, QueryRunner, Table} from 'typeorm';
-import {TableColumn} from 'typeorm';
+import type {MigrationInterface, QueryResult, QueryRunner, Table, TableColumn} from 'typeorm';
 import type {PermissionCapabilityId, PermissionHistoricalDecision} from '../../types/server/PermissionTypes';
 import type {
     MigrationColumnStorage, PermissionConversionAcceptance, PermissionConversionBitMap, PermissionConversionCell, PermissionConversionCells,
@@ -17,16 +17,18 @@ import type {
 } from '../../types/server/MigrationTypes';
 import {ENTITY_ITEMS} from '../../common/lib/entityIdentity';
 import {permissionPairKey} from '../../common/lib/permissionIdentifiers';
-import {isUuidIdentity} from '../../common/lib/uuid';
-import {getMigrationColumnStorage, migrationIdentifier, migrationSchemaColumnDefinition} from '../modules/database/utils/migrations/columns';
+import {indexByUuid, isUuidIdentity, uuidKey} from '../../common/lib/uuid';
+import {getMigrationColumnStorage, migrationIdentifier} from '../modules/database/utils/migrations/columns';
 import {getMigrationChecks, getMigrationTableEngines, migrationIndexMatches} from '../modules/database/utils/migrations/metadata';
+import {assertMigrationForeignKeyNameAvailable, migrationTablesHaveExternalReferences} from '../modules/database/utils/migrations/references';
 import {
     decodePermissionIdentifier, encodePermissionIdentifier, encodePermissionWords, readStoredPermissionCanonical, storePermissionCanonical,
 } from '../modules/database/utils/permissionPolicyEncoding';
 import {
     confirmationColumn, frozenPermissionStorageSchema, hasExactConfirmationColumn, inspectFrozenPermissionStorageTable,
-    PERMISSION_STORAGE_TABLES, PREDECESSOR_PERMISSION_TABLES, sessionTable,
+    PERMISSION_STORAGE_TABLES, sessionTable,
 } from '../modules/database/utils/migrations/permissionSchema';
+import predecessorDefinitions from './1795564800000-ConvertPermissions/predecessor.json';
 
 const LEGACY_PERMISSION_BITS = Object.freeze({
     editTitle: 1,
@@ -290,9 +292,21 @@ const legacyItemTables = {
     [ENTITY_ITEMS.DRIVERS]: {table: 'drivers_items', parent: 'drivers'},
     [ENTITY_ITEMS.ACTIVITY]: {table: 'activity_slots', parent: 'activity'},
 } as const;
-const {audience: legacyAudience, personal: legacyPersonal} = PREDECESSOR_PERMISSION_TABLES;
-const predecessorTables = Object.values(PREDECESSOR_PERMISSION_TABLES);
+
+// These two original permission stores are retired in this order by this migration.
+const legacyAudience = 'entity_permissions';
+const legacyPersonal = 'entity_admin_assignments';
+const predecessorTables = [legacyAudience, legacyPersonal];
 const maxIdentity = 0x7fff_ffff;
+
+// The old Guest audience included both kinds of controlled Profile. Its predecessor
+// vocabulary has no separate category for normalized guest-only decisions.
+const reversedAudiences: ReadonlyMap<string, string> = new Map([
+    ['everyone', 'public'], ['profile', 'guest'], ['fullAccount', 'authenticated'], ['participant', 'participant'],
+]);
+const rollbackAudiencePriority: ReadonlyMap<string, number> = new Map([
+    ['everyone', 0], ['profile', 1], ['guest', 2], ['fullAccount', 2], ['participant', 3],
+]);
 
 /** Keep exact reconciliation evidence out of the ordinary error message and serialization. */
 function refuse(reason: string, evidence?: PermissionConversionRefusalEvidence): never {
@@ -327,7 +341,7 @@ async function readPermissionConversionSources(runner: QueryRunner): Promise<Per
 }
 
 /** Admit the physical permission sources and the seven exact owning tables consulted by O1. */
-export async function admitLegacySchema(runner: QueryRunner, sourceTables: readonly string[] = predecessorTables): Promise<void> {
+async function admitLegacySchema(runner: QueryRunner, sourceTables: readonly string[] = predecessorTables): Promise<void> {
     const owningTables = [...Object.values(rootTables), ...Object.values(legacyItemTables).map(item => item.table)];
     const names = [...owningTables, 'profiles', ...sourceTables];
     const engines = await getMigrationTableEngines(runner, names);
@@ -734,25 +748,23 @@ async function admitTargetSchema(runner: QueryRunner): Promise<Table[]> {
 }
 
 /**
- * Plan position-only changes after the receiving schema's types and constraints have been admitted.
- * Only named movable columns may differ in position. The remaining exact ordered columns identify
- * the owned receiving shape. Keep the table's changes in one native ALTER with their admitted definitions.
+ * Verify the exact named receiving columns and the physical attributes of the tracked policy fields.
+ * The Session confirmation's physical attributes are checked by its own schema guard.
  */
-async function planColumnPositions(runner: QueryRunner, table: string, expected: readonly string[],
-    movable: readonly TableColumn[]): Promise<string[]> {
+async function assertReceivingColumns(runner: QueryRunner, table: string, expected: readonly string[],
+    tracked: readonly TableColumn[] = []): Promise<void> {
     const rows: Array<Pick<TableColumn, 'name'> & Pick<MigrationColumnStorage, 'extra'>> = await runner.query(`SELECT COLUMN_NAME AS name,
         EXTRA AS extra FROM information_schema.COLUMNS
-        WHERE TABLE_SCHEMA = DATABASE() AND BINARY TABLE_NAME = BINARY ? ORDER BY ORDINAL_POSITION`, [table]);
-    const actual = rows.map(row => row.name);
+        WHERE TABLE_SCHEMA = DATABASE() AND BINARY TABLE_NAME = BINARY ?`, [table]);
 
-    // A different fixed column sequence is a different schema. Preserve it for review.
-    const byName = new Map(movable.map(column => [column.name, column]));
-    if (actual.length !== expected.length || actual.some(name => !expected.includes(name))
-        || actual.filter(name => !byName.has(name)).join() !== expected.filter(name => !byName.has(name)).join()) {
-        refuseTarget('unexpected final permission column order');
+    // An exact field inventory establishes the receiving layout by name.
+    const names = new Set(rows.map(row => row.name));
+    if (rows.length !== expected.length || expected.some(name => !names.has(name))) {
+        refuseTarget(`unexpected receiving columns on ${table}`);
     }
 
-    // Some server-only attributes are absent from the driver's column projection. A positional move must retain them.
+    // Check server attributes omitted from the driver's column projection, including visibility.
+    const byName = new Map(tracked.map(column => [column.name, column]));
     for (const {name, extra} of rows) {
         const column = byName.get(name);
         if (!column) continue;
@@ -760,30 +772,16 @@ async function planColumnPositions(runner: QueryRunner, table: string, expected:
         const observed = extra.toLowerCase().trim();
         const attributes = temporalDefault ? observed.replace(/^default_generated(?: |$)/u, '') : observed;
         const required = column.onUpdate ? `on update ${column.onUpdate.toLowerCase()}` : '';
-        if (attributes !== required) refuseTarget('unexpected physical attributes on a repositioned permission column');
+        if (attributes !== required) refuseTarget('unexpected physical attributes on a receiving permission column');
     }
-    if (actual.join() === expected.join()) return [];
-    const clauses = expected.flatMap((name, index) => {
-        const column = byName.get(name);
-        if (!column) return [];
-        const position = index ? `AFTER ${migrationIdentifier(expected[index - 1]!)}` : 'FIRST';
-        return [`MODIFY COLUMN ${migrationSchemaColumnDefinition(column)} ${position}`];
-    });
-    return [`ALTER TABLE ${migrationIdentifier(table)} ${clauses.join(', ')}`];
 }
 
-/** Reconcile the known tracked and Session column positions left by earlier receiving definitions. */
-async function planReceivingColumnPositions(runner: QueryRunner, definitions: readonly Table[]): Promise<string[]> {
-    const corrections: string[] = [];
+/** Check the normalized policy table inventories and tracked attributes before changing permission rows. */
+async function assertReceivingSchema(runner: QueryRunner, definitions: readonly Table[]): Promise<void> {
     for (const table of definitions) {
-        const movable = table.columns.filter(column => ['created_at', 'updated_at', 'created_by'].includes(column.name));
-        corrections.push(...await planColumnPositions(runner, table.name, table.columns.map(column => column.name), movable));
+        const tracked = table.columns.filter(column => ['created_at', 'updated_at', 'created_by'].includes(column.name));
+        await assertReceivingColumns(runner, table.name, table.columns.map(column => column.name), tracked);
     }
-    const confirmation = new TableColumn({name: confirmationColumn, type: 'varchar', length: '64',
-        charset: 'utf8mb4', collation: 'utf8mb4_bin', isNullable: true});
-    corrections.push(...await planColumnPositions(runner, sessionTable,
-        ['expiredAt', 'id', 'json', confirmationColumn, 'destroyedAt'], [confirmation]));
-    return corrections;
 }
 
 /** Require the exact receiving Session field without inspecting Session values. */
@@ -1057,30 +1055,37 @@ async function drainPredecessorRows(runner: QueryRunner, plan: PermissionConvers
 }
 
 /**
- * Write and reconcile normalized permissions, then drain both predecessor families in the same transaction.
+ * Copy and drain permission rows in either direction on a single held transaction.
  * The held SQL connection uses UTC for every timestamp read, bound write and comparison so a repeated
  * local clock time cannot collapse two different saved instants. Restore that connection's original zone.
  */
-async function convertPredecessorRows(runner: QueryRunner): Promise<void> {
+async function writePermissionConversionTransaction(runner: QueryRunner, reverting = false): Promise<void> {
     const [session] = await runner.query('SELECT @@session.time_zone AS timeZone');
     const timeZone: unknown = session?.timeZone;
     if (typeof timeZone !== 'string') refuse('could not identify the migration session time zone');
+    const ownsTransaction = !runner.isTransactionActive;
 
     let conversionError: unknown;
     try {
 
         // A driver Date setting cannot control the SQL session that formats and reinterprets saved timestamps.
         await runner.query('SET SESSION time_zone = ?', ['+00:00']);
-        await runner.startTransaction();
-        const initial = await preflightLegacyPermissionConversion(runner);
-        await writeLegacyPermissionConversion(runner, initial);
 
-        // Target writes and both source drains survive together even if the commit acknowledgement is lost.
-        await drainPredecessorRows(runner, initial.plan);
-        await runner.commitTransaction();
+        // Revert DDL may implicitly commit the executor's transaction without changing the runner's depth.
+        // Restart the server transaction directly so the native executor still owns its ledger write and commit.
+        if (ownsTransaction) await runner.startTransaction();
+        else await runner.query('START TRANSACTION');
+        if (reverting) {
+            await restoreLegacyPermissionRows(runner);
+        } else {
+            const initial = await preflightLegacyPermissionConversion(runner);
+            await writeLegacyPermissionConversion(runner, initial);
+            await drainPredecessorRows(runner, initial.plan);
+        }
+        if (ownsTransaction) await runner.commitTransaction();
     } catch (error) {
         conversionError = error;
-        if (runner.isTransactionActive) await runner.rollbackTransaction().catch(() => undefined);
+        if (ownsTransaction && runner.isTransactionActive) await runner.rollbackTransaction().catch(() => undefined);
         throw error;
     } finally {
 
@@ -1102,7 +1107,7 @@ async function assertNoUnconvertedTargetState(runner: QueryRunner): Promise<void
 }
 
 /** Check the least possible completed conversion for each actual predecessor root. */
-export async function assertDrainedRootPolicies(runner: QueryRunner): Promise<void> {
+async function assertDrainedRootPolicies(runner: QueryRunner): Promise<void> {
     const policies = await readPolicies(runner, false);
     const profilePolicies = new Map(policies.filter(policy => policy.subject === 'profile')
         .map(policy => [rootKey(policy.resourceType, policy.resourceId), policy]));
@@ -1149,6 +1154,216 @@ async function needsPredecessorConversion(runner: QueryRunner, sourceTables: rea
     return true;
 }
 
+/** Collect selected symbolic pairs without interpreting unsupported decisions as positive authority. */
+function readRollbackPolicyCells(row: Pick<PermissionConversionStoredPolicy, 'canonical' | 'layout' | 'allowBytes' | 'denyBytes'>) {
+    const allow = new Set<string>();
+    const deny = new Set<string>();
+    const {allowBytes, denyBytes} = row;
+    if (row.layout !== 'surveyor-policy-words/le32/1' || !Buffer.isBuffer(allowBytes) || !Buffer.isBuffer(denyBytes)) {
+        return {allow, deny, unavailable: true};
+    }
+
+    // An Allow needs agreement between the stored decision and its actual compiled bit.
+    // A recorded Deny takes precedence even if its compiled evidence disagrees.
+    try {
+        for (const cell of readStoredPermissionCanonical(row.canonical).cells) {
+            const candidate = {...cell, value: 'allow'} as const;
+            if (!isFrozenConversionCell(candidate)) continue;
+            const index = conversionPairIndex(candidate);
+            const bit = 1 << (index % 8);
+            const byte = Math.floor(index / 8);
+            const key = permissionPairKey(cell.capability, cell.responsibility);
+            if (cell.value === 'deny' || ((denyBytes[byte] ?? 0) & bit)) deny.add(key);
+            else if ((allowBytes[byte] ?? 0) & bit) allow.add(key);
+        }
+    } catch (error) {
+        if (!(error instanceof TypeError || error instanceof SyntaxError)) throw error;
+        return {allow: new Set<string>(), deny: new Set<string>(), unavailable: true};
+    }
+    return {allow, deny, unavailable: false};
+}
+
+/** Select old bits only when every new decision represented by the whole bit is a safe positive grant. */
+function rollbackMask(host: PermissionConversionHost, allowed: ReadonlySet<string>, blocked: ReadonlySet<string>): number {
+
+    // Configure Event requires an indivisible three-bit combination in the predecessor.
+    const configure = eventConfigureSources.reduce((mask, source) => mask | Number(source.bit), 0);
+    const bits = Object.values(LEGACY_PERMISSION_BITS);
+    const candidates = host === 'event' ? [...bits.filter(bit => !(bit & configure)), configure] : bits;
+    let mask = 0;
+    for (const bit of candidates) {
+        const {cells, unresolved} = mapPermissionConversionMask(host, String(bit));
+        if (!cells.length || unresolved.length) continue;
+
+        // Old bits combine operations and delegation responsibilities that can now vary independently.
+        const keys = cells.map(cell => permissionPairKey(cell.capability, cell.responsibility));
+        if (keys.every(key => allowed.has(key) && !blocked.has(key))) mask |= bit;
+    }
+    return mask;
+}
+
+/** Match saved UUID case variants without changing the physical spelling copied into a predecessor row. */
+function rollbackRootKey(type: string, id: string): string {
+    return rootKey(type, uuidKey(id));
+}
+
+/** Read actual legacy recipients and roots, including their literal physical identifiers. */
+async function readRollbackRoots(runner: QueryRunner) {
+    const roots = new Map<string, Pick<PermissionConversionRoot, 'id' | 'type' | 'eventId'>>();
+    for (const [type, table] of Object.entries(rootTables)) {
+
+        // Ownership and Event completeness are not prerequisites for representing a local legacy grant.
+        const relationship = type === 'event' ? 'NULL' : 'event_id';
+        const rows: Array<Pick<PermissionConversionRoot, 'id' | 'type' | 'eventId'>> = await runner.query(
+            `SELECT ? AS type, id, ${relationship} AS eventId FROM ${migrationIdentifier(table)}`, [type]);
+        for (const row of rows) {
+            if (row.id) roots.set(rollbackRootKey(row.type, row.id), row);
+        }
+    }
+    return roots;
+}
+
+/** Record possible exception pairs from every source that an old additive default mask could otherwise override. */
+async function readRollbackDenials(runner: QueryRunner, personal: readonly PermissionConversionStoredPolicy[],
+    audience: readonly PermissionConversionStoredPolicy[]) {
+    const groups: Pick<PermissionConversionStoredPolicy, 'resourceType' | 'resourceId' | 'canonical' | 'layout' | 'allowBytes' | 'denyBytes'>[] =
+        await runner.query(`SELECT resource_type AS resourceType, resource_id AS resourceId, policy_json AS canonical,
+            policy_layout AS layout, policy_allow AS allowBytes, policy_deny AS denyBytes FROM permission_groups g
+            WHERE EXISTS (SELECT 1 FROM permission_group_members m WHERE m.group_id = g.id)`);
+    const byResource = new Map<string, Map<string, Set<string>>>();
+
+    // Group and named decisions can qualify within any identified audience. Their Allows
+    // do not create persistent grants for other subjects during rollback.
+    for (const row of [...audience, ...personal, ...groups]) {
+        const {deny, unavailable} = readRollbackPolicyCells(row);
+        if (unavailable) deny.add('*');
+        if (!deny.size) continue;
+        const resource = rollbackRootKey(row.resourceType, row.resourceId);
+        const subject = 'subject' in row && typeof row.subject === 'string' && rollbackAudiencePriority.has(row.subject)
+            ? row.subject : 'named';
+        const bySubject = byResource.get(resource) ?? new Map<string, Set<string>>();
+        const keys = bySubject.get(subject) ?? new Set<string>();
+        for (const key of deny) keys.add(key);
+        bySubject.set(subject, keys);
+        byResource.set(resource, bySubject);
+    }
+    return byResource;
+}
+
+/** Find accepted, potentially restricting Event decisions that a predecessor local default cannot express. */
+async function readInheritedRollbackDenials(runner: QueryRunner, roots: Awaited<ReturnType<typeof readRollbackRoots>>,
+    denials: Awaited<ReturnType<typeof readRollbackDenials>>) {
+    const inherited = new Map<string, Set<string>>();
+    const acceptances: PermissionConversionStoredAcceptance[] = await runner.query(`SELECT resource_type AS resourceType,
+        resource_id AS resourceId, capability, responsibility FROM permission_acceptances`);
+    for (const row of acceptances) {
+        const resource = rollbackRootKey(row.resourceType, row.resourceId);
+        const eventId = roots.get(resource)?.eventId;
+        if (!eventId) continue;
+        const event = rollbackRootKey('event', eventId);
+        const eventDenials = roots.has(event) ? denials.get(event) : undefined;
+        if (!eventDenials) continue;
+
+        // A malformed optional pair has no recoverable symbolic predecessor identity.
+        let key: string;
+        try {
+            key = permissionPairKey(decodePermissionIdentifier(row.capability, 'capability'),
+                decodePermissionIdentifier(row.responsibility, 'responsibility'));
+        } catch (error) {
+            if (!(error instanceof TypeError)) throw error;
+            continue;
+        }
+        if (![...eventDenials.values()].some(keys => keys.has(key) || keys.has('*'))) continue;
+        const keys = inherited.get(resource) ?? new Set<string>();
+        keys.add(key);
+        inherited.set(resource, keys);
+    }
+    return inherited;
+}
+
+/** Keep the old additive audience mask from bypassing a potentially applicable normalized Deny. */
+function rollbackAudienceDenials(row: PermissionConversionStoredPolicy, own: ReadonlySet<string>,
+    denials: ReadonlyMap<string, ReadonlySet<string>> | undefined, inherited: ReadonlySet<string> | undefined): Set<string> {
+    const blocked = new Set(own);
+    const priority = rollbackAudiencePriority.get(row.subject)!;
+    for (const [subject, keys] of denials ?? []) {
+        if (subject === row.subject || (rollbackAudiencePriority.get(subject) ?? 4) <= priority) continue;
+        for (const key of keys) blocked.add(key);
+    }
+    for (const key of inherited ?? []) blocked.add(key);
+    return blocked;
+}
+
+/** Project retained policy headers and safe masks, then drain the normalized tables in the same transaction. */
+async function restoreLegacyPermissionRows(runner: QueryRunner): Promise<void> {
+    const profileRows: Array<Pick<PermissionConversionRoot, 'id'>> = await runner.query('SELECT id FROM profiles');
+    const profiles = indexByUuid(profileRows, row => row.id);
+    const roots = await readRollbackRoots(runner);
+    const personal = await readPolicies(runner, true);
+    const audience = await readPolicies(runner, false);
+    const denials = await readRollbackDenials(runner, personal, audience);
+    const inherited = await readInheritedRollbackDenials(runner, roots, denials);
+    const personalValues: unknown[][] = [];
+    const audienceValues: unknown[][] = [];
+
+    // Preserve IDs and tracking for representable subjects, including explicitly empty masks.
+    for (const row of personal) {
+        const root = roots.get(rollbackRootKey(row.resourceType, row.resourceId));
+        const profile = profiles.get(uuidKey(row.subject));
+        if (!root || !profile?.id) continue;
+        const {allow, deny} = readRollbackPolicyCells(row);
+        personalValues.push([row.id, root.type, root.id, profile.id, row.createdBy,
+            rollbackMask(root.type, allow, deny), row.createdAt, row.updatedAt]);
+    }
+    for (const row of audience) {
+        const key = rollbackRootKey(row.resourceType, row.resourceId);
+        const root = roots.get(key);
+        const subject = reversedAudiences.get(row.subject);
+        if (!root || !subject) continue;
+        const {allow, deny} = readRollbackPolicyCells(row);
+        const blocked = rollbackAudienceDenials(row, deny, denials.get(key), inherited.get(key));
+        audienceValues.push([row.id, root.type, root.id, subject,
+            blocked.has('*') ? 0 : rollbackMask(root.type, allow, blocked), row.createdAt, row.updatedAt]);
+    }
+
+    await insertConversionRows(runner, legacyPersonal,
+        ['id', 'entity_type', 'entity_id', 'profile_id', 'created_by', 'perms', 'created_at', 'updated_at'],
+        '(?, ?, ?, ?, ?, ?, ?, ?)', personalValues);
+    await insertConversionRows(runner, legacyAudience,
+        ['id', 'entity_type', 'entity_id', 'audience', 'perms', 'created_at', 'updated_at'],
+        '(?, ?, ?, ?, ?, ?, ?)', audienceValues);
+
+    // The preceding UUID migration owns normalization DDL. Empty its tables child-first
+    // here so that the native forward conversion can also run again after this one revert.
+    for (const table of [...PERMISSION_STORAGE_TABLES].reverse()) await runner.query(`DELETE FROM ${migrationIdentifier(table)}`);
+}
+
+/** Restore the tracked legacy stores at their position after UUID conversion. */
+async function restoreLegacyPermissionTables(runner: QueryRunner): Promise<void> {
+    const existing = await readPredecessorTables(runner);
+    await admitLegacySchema(runner, existing);
+    if (!existing.includes(legacyPersonal)) {
+        await assertMigrationForeignKeyNameAvailable(runner, legacyPersonal, 'FK_8c6662705ae5eb730b1fb9c9a61');
+    }
+
+    // Existing installations keep their baseline table default. Fresh setup uses the
+    // frozen baseline default, which is also present on the retained Profile table.
+    const [encoding] = await runner.query(`SELECT c.CHARACTER_SET_NAME AS characterSet, t.TABLE_COLLATION AS collation
+        FROM information_schema.TABLES t JOIN information_schema.COLLATION_CHARACTER_SET_APPLICABILITY c
+        ON t.TABLE_COLLATION = c.COLLATION_NAME
+        WHERE BINARY t.TABLE_SCHEMA = BINARY DATABASE() AND BINARY t.TABLE_NAME = BINARY 'profiles'`);
+    if (typeof encoding?.characterSet !== 'string' || typeof encoding.collation !== 'string') {
+        refuse('missing baseline table encoding for reversal');
+    }
+    const characterSet = migrationIdentifier(encoding.characterSet);
+    const collation = migrationIdentifier(encoding.collation);
+    for (const [table, definition] of Object.entries(predecessorDefinitions)) {
+        if (existing.includes(table)) continue;
+        await runner.query(`${definition} DEFAULT CHARACTER SET ${characterSet} COLLATE ${collation}`);
+    }
+    await admitLegacySchema(runner);
+}
+
 /** Convert once on the normal TypeORM path and remove only empty, recognized predecessor tables. */
 export class ConvertPermissions1795564800000 implements MigrationInterface {
     public readonly name = 'ConvertPermissions1795564800000';
@@ -1159,26 +1374,17 @@ export class ConvertPermissions1795564800000 implements MigrationInterface {
         if (runner.isTransactionActive || runner.isReleased) refuse('conversion requires a fresh TypeORM migration runner');
         await assertPermissionConversionSession(runner);
         const definitions = await admitTargetSchema(runner);
-        const columnCorrections = await planReceivingColumnPositions(runner, definitions);
+        await assertReceivingSchema(runner, definitions);
+        await assertReceivingColumns(runner, sessionTable, ['expiredAt', 'id', 'json', confirmationColumn, 'destroyedAt']);
         const sourceTables = await readPredecessorTables(runner);
 
-        // Current synchronization and a retry after the last DROP already have exact receiving columns.
-        // With no predecessor left, TypeORM records completion without any application mutation.
-        if (!sourceTables.length) {
-            if (columnCorrections.length) refuseTarget('unexpected receiving column positions without predecessor tables');
-            return;
-        }
+        // With no predecessor left, TypeORM records completion without changing application data or schema.
+        if (!sourceTables.length) return;
 
         // Admit all surviving metadata before mutating any data. A previous DROP may have left one empty table.
         await admitPredecessorRetirement(runner);
         await admitLegacySchema(runner, sourceTables);
-        if (await needsPredecessorConversion(runner, sourceTables)) await convertPredecessorRows(runner);
-
-        // Only positions move here. A retry admits the data and plans only the remaining positional changes.
-        for (const statement of columnCorrections) await runner.query(statement);
-        if (columnCorrections.length && (await planReceivingColumnPositions(runner, definitions)).length) {
-            refuseTarget('incomplete receiving column position correction');
-        }
+        if (await needsPredecessorConversion(runner, sourceTables)) await writePermissionConversionTransaction(runner);
 
         // MariaDB may commit only a prefix of table drops. All source rows have already been reconciled and drained.
         for (const table of sourceTables) {
@@ -1187,8 +1393,20 @@ export class ConvertPermissions1795564800000 implements MigrationInterface {
         for (const table of sourceTables) await runner.query(`DROP TABLE ${migrationIdentifier(table)}`);
     }
 
-    /** Refuse before changing storage when the previous policy cannot be recreated losslessly. */
-    public async down(): Promise<void> {
-        throw new Error('Cannot revert legacy permission conversion without a proven lossless reverse mapping');
+    /** Reconstruct supported predecessor policies from current data on the ordinary TypeORM path. */
+    public async down(runner: QueryRunner): Promise<void> {
+        if (runner.isReleased) refuse('conversion requires an available TypeORM migration runner');
+        const definitions = await admitTargetSchema(runner);
+        await assertReceivingSchema(runner, definitions);
+        await admitPredecessorRetirement(runner);
+
+        // Reject a dependency outside the owned tables before a normalized delete can cascade into it.
+        if (await migrationTablesHaveExternalReferences(runner, PERMISSION_STORAGE_TABLES)) {
+            refuseTarget('unreviewed normalized permission reference during reversal');
+        }
+
+        // DDL can commit before the data copy. An interrupted attempt can reuse either restored table.
+        await restoreLegacyPermissionTables(runner);
+        await writePermissionConversionTransaction(runner, true);
     }
 }

@@ -1,6 +1,6 @@
 /**
  * Builds the database class registry used by application startup, migrations and guarded test fixtures.
- * The generate:db-index command discovers concrete entity classes, historical migrations and subscribers,
+ * The generate:db-index command discovers concrete entity classes, active migrations and subscribers,
  * then atomically publishes src/backend/modules/database/__index__.ts with their imports and arrays.
  * Entity selection reads actual TypeScript decorators; migration/subscriber selection retains its existing
  * interface/decorator text strategies. Discovery never imports entity modules or connects to a database.
@@ -26,6 +26,7 @@ const CONFIG: SectionConfig[] = [
         filePattern: /\.ts$/,
         matchStrategy: "interface:MigrationInterface",
         sortBy: "filenameAsc",
+        recursive: false,
     },
     {
         key: "subscribers",
@@ -55,17 +56,18 @@ function readFileOrNull(p: string): string | null {
 
 /**
  * Collect regular files beneath dir which match the section's filename pattern and exclusions.
- * Recursion preserves filesystem enumeration order; explicit migration sorting happens later.
+ * Sections may opt out of recursion to keep private companions out of discovery.
+ * Explicit migration sorting happens after collection.
  * A missing directory supplies an empty section, and no source or generated output is modified here.
  */
-function collectFiles(dir: string, filePattern: RegExp, exclude: string[] = []): string[] {
+function collectFiles(dir: string, filePattern: RegExp, exclude: string[], recursive: boolean): string[] {
     const result: string[] = [];
     if (!fs.existsSync(dir)) return result;
 
     for (const entry of fs.readdirSync(dir, {withFileTypes: true})) {
         const full = path.join(dir, entry.name);
-        if (entry.isDirectory()) {
-            result.push(...collectFiles(full, filePattern, exclude));
+        if (recursive && entry.isDirectory()) {
+            result.push(...collectFiles(full, filePattern, exclude, recursive));
         } else if (entry.isFile() && filePattern.test(entry.name) && !exclude.includes(entry.name)) {
             result.push(full);
         }
@@ -212,14 +214,14 @@ function toImportPath(fromFile: string, targetFile: string): string {
 
 /**
  * Discover one configured registry section and attach each selected class's generated import path.
- * The section supplies its directory, optional filename filters and matching strategy. Only the migration
- * section requests numeric filename ordering; unreadable or empty source files retain their existing skip.
+ * The section supplies its directory, optional filename filters and matching strategy. The migration
+ * section reads only top-level entries in numeric filename order.
  * This stage reads source only and does not publish a partial registry.
  */
 function processSection(section: SectionConfig): ExportSymbol[] {
-    const {dir, filePattern = /\.ts$/, exclude = [], sortBy} = section;
+    const {dir, filePattern = /\.ts$/, exclude = [], sortBy, recursive = true} = section;
     const absDir = path.resolve(dir);
-    let files = collectFiles(absDir, filePattern, exclude);
+    let files = collectFiles(absDir, filePattern, exclude, recursive);
 
     if (sortBy === "filenameAsc") {
         files = files.sort((a, b) => a.localeCompare(b, undefined, {numeric: true, sensitivity: "base"}));

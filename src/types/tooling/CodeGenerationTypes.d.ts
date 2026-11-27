@@ -13,6 +13,7 @@ export interface SectionConfig {
     dir: string;
     filePattern?: RegExp;
     exclude?: string[];
+    recursive?: boolean;
 
     /** Collect decorated classes or classes implementing the selected TypeORM contract. */
     matchStrategy: 'decorator:Entity' | 'interface:MigrationInterface' | 'decorator:EventSubscriber' | 'interface:EntitySubscriberInterface';

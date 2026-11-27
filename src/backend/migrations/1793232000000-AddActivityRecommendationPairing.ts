@@ -2,8 +2,7 @@
  * Adds explicit reviewed pairing intent for Activity reassignment recommendations without guessing legacy swaps.
  * Existing rows begin pairing-unknown with no swap group; later organizer review distinguishes independent
  * moves from deliberately paired swap legs. The migration preserves all assignments and operations.
- * Reversal inspects each present pairing field independently, including a partial schema, and refuses
- * known/grouped intent before dropping either column rather than clearing reviewed provenance.
+ * Reversal removes the two pairing fields. The predecessor retains the recommendations and operations.
  */
 
 import type {MigrationInterface, QueryRunner} from 'typeorm';
@@ -13,8 +12,7 @@ import {tableExists} from '../modules/database/utils/migrations/metadata';
 /**
  * Owns the historical pairing_known/swap_group additions under a stable TypeORM migration identity.
  * The supplied runner preserves optional-table and conditional-column behavior while fixing group text
- * to its declared binary collation. Down requires no retained reviewed intent, keeping actual pairing
- * decisions with Activity operations and full-backup recovery rather than this schema removal path.
+ * to its declared binary collation.
  */
 export class AddActivityRecommendationPairing1793232000000 implements MigrationInterface {
     name = 'AddActivityRecommendationPairing1793232000000';
@@ -37,28 +35,10 @@ export class AddActivityRecommendationPairing1793232000000 implements MigrationI
             'varchar(128) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin', 'NULL AFTER `pairing_known`');
     }
 
-    /**
-     * Remove pairing metadata only after every present field shows no retained reviewed intent.
-     * The supplied runner checks each column's existence, then rejects nonzero pairing_known or nonnull
-     * swap_group before dropping either field. Partial upgrades retain the same independent checks; no
-     * recommendation or provenance value is cleared to force reversal, and native database failures remain visible.
-     */
+    /** Drop the pairing fields independently while preserving the predecessor's recommendation rows. */
     public async down(queryRunner: QueryRunner): Promise<void> {
         if (!await tableExists(queryRunner, 'activity_assignment_recommendations')) return;
 
-        // A code rollback must not discard reviewed intent. Check either column
-        // independently because a failed/partial upgrade may have only one of them.
-        const knownColumns: string[] = [];
-        if (await queryRunner.hasColumn('activity_assignment_recommendations', 'pairing_known')) knownColumns.push('`pairing_known` <> 0');
-        if (await queryRunner.hasColumn('activity_assignment_recommendations', 'swap_group')) knownColumns.push('`swap_group` IS NOT NULL');
-
-        if (knownColumns.length) {
-            const known = await queryRunner.query(`SELECT 1 FROM \`activity_assignment_recommendations\` WHERE ${knownColumns.join(' OR ')} LIMIT 1`);
-            if (known.length) throw new Error('Reviewed Activity pairing exists; restore the paired database backup instead of dropping provenance');
-        }
-
-        // Unknown legacy rows have no reviewed metadata to lose. Both preflight
-        // checks finish before the first column can be removed.
         await dropColumnIfExists(queryRunner, 'activity_assignment_recommendations', 'swap_group');
         await dropColumnIfExists(queryRunner, 'activity_assignment_recommendations', 'pairing_known');
     }

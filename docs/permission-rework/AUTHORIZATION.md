@@ -17,6 +17,128 @@ original conversation, not another answer with the same identifier. An agent's i
 check supplies no approval. Superseded instructions, implementation findings and execution evidence are consolidated
 in [HISTORY](history/HISTORY.md); the [plan](IMPLEMENTATION_PLAN.md) owns present status.
 
+## Operative amendment: K1 and V9 integrated verification
+
+The maintainer approved K1. Wait for the existing Close controls to become enabled in the German Settings
+keyboard test and verify that exact case. The keyboard and dismissal assertions remain in force.
+
+The maintainer approved V9, one additional full disposable batch conditional on the exact K1 case passing.
+Run isolated MariaDB, then prepared MySQL after confirmed cleanup and successful build and test prerequisites.
+Use a new ten-minute relative allowance and let the admitted batch finish. Preserve V8 and the focused ledger.
+
+## Operative amendment: V8 integrated verification after B1
+
+The maintainer approved V8, one full disposable verification batch for the reviewed post-B1 candidate.
+Run the complete isolated MariaDB application suite, then prepared MySQL after confirmed MariaDB cleanup
+and successful build and test prerequisites. The new relative allowance is ten minutes, with the entire
+admitted batch allowed to finish. Preserve the V7 and focused B1 evidence. This approval is for verification.
+
+## Operative amendment: Settings Close and departure guard
+
+The maintainer approved B1. Both Settings Close controls reflect the dialog's existing local departure guard
+while its own operations are pending. Draft and uncertain-write prompts keep their existing decisions.
+Verify the existing exact Chromium case with a held Permission Links response. The full V7 result remains
+separate from this focused repair.
+
+## Operative amendment: best-effort native reversal
+
+The maintainer rejected RR1–RR3 and directed correction of invoice-proof reversal under RR4. Every active
+TypeORM migration must support native reversal after application writes. Preserve data that the preceding
+schema can represent, and retire newer-only fields and records when the preceding schema has no equivalent.
+Do not block reversal because such newer data exists or retain a migration history or archive to reconstruct
+it. Operator-directed backups remain an operational precaution. Native `down` must work from current target
+data without depending on those backups.
+
+Extend the existing forward-path verification to run the complete native sequence in reverse after new data
+has been written. Test each native reversion without duplicating the existing forward coverage. Startup
+integration is outside this change.
+
+## Operative amendment: baseline name, engine admission and rollback source
+
+The maintainer directs using **baseline** throughout and approves NR3's InnoDB capability check in the first
+migration only. Keep the genuine installed ledger and the frozen schema definitions.
+
+NR1 and NR2 are approved subject to reconstruction from saved production data. Rollback must never depend on
+an assumed backup or an agent-held copy. This conflicts with the earlier prohibition on retaining migration
+evidence and the existing UUID file and backup prerequisite. The storage and treatment of data written after
+the upgrade require explicit resolution before the populated reverse operations can be implemented.
+
+## Operative amendment: Windows recovery and one further full verification — 2026-11-27
+
+After the Windows interruption, the maintainer directed resumption and authorized one additional full verification
+run. V6 had already passed and removed both disposable fixtures. The new full-run opportunity is available for
+the next reviewed candidate under the existing verification rules. It is separate from the completed V6 batch
+and grants no implementation or installed execution authority.
+
+## Operative amendment: unused schema commands and one full verification — 2026-11-27
+
+The maintainer approved R3, R4 and R5. Remove the unused generated-column metadata writer and the unused
+conditional foreign-key and index commands with their exclusive dependencies. Retain active rollback
+bookkeeping, direct foreign-key drops and physical key validation.
+
+The maintainer approved one additional full disposable verification run. Use the same ordered local MariaDB
+application and prepared MySQL stages, with MySQL following confirmed MariaDB cleanup and accepted build and
+test prerequisites. Retain V5 and the focused attempt history. This approval covers one batch under the
+default relative allowance.
+
+## Operative amendment: unused owner migration reference tools — 2026-11-27
+
+The maintainer approved R2. Remove the unused reference preparation and application path and its exclusive
+dependencies. Retain the foreign-key equality, orphan and name checks called by active migrations. Verify
+server and test types and the generated migration registry.
+
+## Operative amendment: retired migration test coverage — 2026-11-27
+
+The maintainer approved R1. Retire the two dedicated owner migration specs and their test inventory entries.
+Remove only obsolete migration operations and assertions from the six mixed specs. Preserve applicable
+application behavior, current storage and active migration checks. Rebind the two Activity fixtures to the
+identical baseline trigger. Verify typechecking and test collection. Native broad and installed execution retain
+their separate authority.
+
+## Operative amendment: migration companion ownership — 2026-11-27
+
+The maintainer approved F4. Discover top-level migration entries and allow any entry to own an optional
+same-stem directory for its private inputs. Freeze the entry and all its inputs together. Keep reusable
+tools in `database/utils/migrations`. Restore the original baseline schema payload in its owning directory.
+Preserve the active migration identities and the installed TypeORM ledger. The maintainer directed removal
+of obsolete released implementations from the current tree, without a legacy package.
+
+The maintainer separately approved one further focused invocation of the existing P1 receiving-layout case
+on disposable MySQL. Preserve the three previous attempts under the former title and the existing case
+deadline. No broad batch or production operation was approved.
+
+## Operative amendment: remove layout-only conversion — 2026-11-26
+
+The maintainer approved P1. The final permission migration accepts differences in table-column position and
+does not issue layout-only DDL. Preserve the exact named Session fields, physical column attributes, ordered
+keys, data conversion and predecessor retirement checks. The existing focused case retains its attempt history.
+The new title, `[mysql] preserves existing receiving column positions while converting tracked rows`, uses the
+same three recorded attempts as `[mysql] restores the synchronized column positions in already populated receiving
+tables after interruption`.
+
+The maintainer also directed migration-specific artifacts to the main migration directory. Keep the frozen baseline
+definitions beside their owning migration and reusable tools under `database/utils/migrations`.
+
+## Operative amendment: integrated verification of the static baseline — 2026-11-26
+
+The maintainer approved one complete local disposable batch for the static baseline, with a 65-minute
+relative execution allowance. Run the existing isolated MariaDB application workload, then prepared MySQL after
+MariaDB fixture cleanup and successful build and test prerequisites. Retain V4 and the focused attempt history.
+Collect the native verdicts and fixture cleanup. Installed execution and startup integration remain separate.
+
+## Operative amendment: completed native baseline — 2026-11-26
+
+The maintainer approved one static TypeORM sequence starting with the completed baseline schema and
+supplied the single installed database's structure and native migration ledger as reference. Fresh setup creates
+that baseline directly. The installed database already has the released migrations and retains its genuine ledger.
+Both run the same later migrations. Keep native reversion and the shipped source definitions. Schema synchronization,
+schema fingerprint routing and special recovery states are outside this design.
+
+The exported `utf8mb3` default is incidental. Fresh setup may use `utf8mb4`. Preserve existing values and meaningful
+storage constraints, including required references. Ordinary column and index listing order do not define parity.
+The approval covers implementation and focused disposable verification. Installed operations, startup integration
+and another complete verification batch retain their separate authority.
+
 ## Operative amendment: migration-only implementation and one further full run — 2026-11-26
 
 The maintainer directed completion of the permission rework through migration restructuring without schema
@@ -41,9 +163,9 @@ fixture is removed, subject to passing native build and test contracts. Retain V
 attempt history. Capture both native verdicts, elapsed work and cleanup. Existing timing targets and the
 separate hosted, installed, and startup authority boundaries continue to apply.
 
-## Operative amendment: R12G standing rc.12 parity — 2026-11-26
+## Operative amendment: R12G standing baseline parity — 2026-11-26
 
-The maintainer approved applying R12E's comparison to the existing populated rc.12 upgrade case. Compare complete
+The maintainer approved applying R12E's comparison to the existing populated baseline upgrade case. Compare complete
 ordinary nonunique index declarations named for local foreign keys independent of their listing order. Keep all
 other schema and data assertions, record the raw reordered lines, and keep the separate conversion case exact.
 Continue focused verification and the previously approved V1 batch under their existing bounds.
@@ -62,22 +184,22 @@ in the unpublished Activity recommendation migration. Keep the conditional addit
 column order in the existing repeatability case.
 
 The maintainer separately approved R12C, one disposable rehearsal on MariaDB and MySQL after correcting the
-known mismatch. Build the pinned rc.12 schema, add the released Activity capacity trigger as fixture DDL, and seed
-released data. From empty native history, run only the six post-rc.12 migrations in order with the existing UUID
+known mismatch. Build the pinned baseline schema, add the released Activity capacity trigger as fixture DDL, and seed
+released data. From empty native history, run only the six post-baseline migrations in order with the existing UUID
 backup and manifest safeguards. Require exact schema parity with independent current sync, preserved data,
 approved conversion, trigger behavior, six genuine records and an unchanged zero-pending rerun. The installed
 database and V1 are outside this rehearsal.
 
-## Operative amendment: R12I rejected and rc.12 starting point clarified — 2026-11-26
+## Operative amendment: R12I rejected and baseline starting point clarified — 2026-11-26
 
 The maintainer rejected R12I, the request for installed schema and native migration history evidence. The direct
-upgrade proof starts at the rc.12 checkpoint. Its predecessors must not be replayed against that schema.
-R12P consumed its single disposable rehearsal and did not enter the post-rc.12 sequence. Further execution
+upgrade proof starts at the baseline. Its predecessors must not be replayed against that schema.
+R12P consumed its single disposable rehearsal and did not enter the post-baseline sequence. Further execution
 retains its separate authority. C1 still governs the support floor and preservation of genuine migration records.
 
-## Operative amendment: R12P disposable rc.12 upgrade proof — 2026-11-26
+## Operative amendment: R12P disposable baseline upgrade proof — 2026-11-26
 
-The maintainer approved one bounded rehearsal on disposable MariaDB and MySQL. Use pinned `v0.2.3-rc.12`
+The maintainer approved one bounded rehearsal on disposable MariaDB and MySQL. Use pinned source `3590f85ffca4a933679f8393bf3d6bbbc3258650`
 to create its schema and genuinely record all 22 shipped migrations. Populate released storage and require the
 six current pending migrations in native order under the existing UUID recovery safeguards. Compare the final
 schema with independent current synchronization, reconcile the data against released inputs and approved
@@ -86,12 +208,12 @@ stage fails. V1, partially migrated installations and installed execution retain
 
 ## Operative amendment: C1 direct-upgrade floor — 2026-11-26
 
-The maintainer approved C1. The new migration sequence uses `v0.2.3-rc.12` as its oldest supported direct
+The maintainer approved C1. The new migration sequence uses the completed baseline as its only supported direct
 upgrade source, conditional on proving the released schema and history and preserving data with exact schema
 parity. Earlier releases fall outside direct upgrade support in the new sequence. Keep shipped definitions and
 genuine TypeORM records. Preserve the earlier Guest and AddProfiles findings as historical evidence.
 
-C1 selects the support boundary. A one-time upgrade for qualified rc.12 states and a fresh-install baseline
+C1 selects the support boundary. A one-time upgrade for qualified baseline states and a fresh-install baseline
 remain design work. Registry or test disposition changes, startup integration and installed operations retain
 their separate approval scope. V1 remains conditional on resolving the applicable migration blockers.
 

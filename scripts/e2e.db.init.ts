@@ -25,10 +25,10 @@
 import 'reflect-metadata';
 import bcrypt from 'bcryptjs';
 import * as dotenv from 'dotenv';
+import {DataSource} from 'typeorm';
 import {Profile} from '../src/backend/modules/database/entities/user/Profile';
 import {User} from '../src/backend/modules/database/entities/user/User';
 import {migrations} from '../src/backend/modules/database/__index__';
-import {SurveyorMigrationDataSource} from '../src/backend/modules/database/utils/migrations/migrationDataSource';
 import {generateUniqueId} from '../src/backend/modules/lib/identity/generation';
 
 dotenv.config({path: process.env.E2E_DOTENV_FILE ?? '.env.e2e'});
@@ -43,7 +43,7 @@ if (!/e2e/i.test(DB_NAME)) {
 }
 
 // ---- Build a TypeORM DataSource for MariaDB ----
-export const E2EDataSource = new SurveyorMigrationDataSource({
+export const E2EDataSource = new DataSource({
     type: 'mariadb',
     host: process.env.E2E_DB_HOST,
     port: parseInt(process.env.E2E_DB_PORT ?? '3306', 10),

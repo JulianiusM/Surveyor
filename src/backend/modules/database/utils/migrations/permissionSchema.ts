@@ -20,41 +20,6 @@ export const PERMISSION_STORAGE_TABLES = [
     'permission_acceptances', 'permission_links', 'permission_link_pairs',
 ] as const;
 
-/** Exact names of the two original permission stores, in migration retirement order. */
-export const PREDECESSOR_PERMISSION_TABLES = Object.freeze({audience: 'entity_permissions', personal: 'entity_admin_assignments'});
-
-/**
- * Select the historical permission steps only when both original tables exist.
- * When both are absent, require the synchronized receiving schema. An unexplained partial pair
- * or missing receiving schema refuses before either historical migration can write. Rows in the
- * synchronized schema belong to the existing migration's own preservation checks.
- */
-export async function hasPredecessorPermissionTables(runner: QueryRunner): Promise<boolean> {
-    const predecessorTables = Object.values(PREDECESSOR_PERMISSION_TABLES);
-    const predecessor = await getMigrationTableEngines(runner, predecessorTables);
-    if (predecessor.length === predecessorTables.length
-        && predecessorTables.every(table => predecessor.some(row => row.tableName === table && row.engine))) return true;
-    if (predecessor.length) throw new Error('Permission migration requires both predecessor tables or a verified synchronized schema');
-
-    // Current synchronization supplies the receiving permission storage and private Session field together.
-    const receiving = await getMigrationTableEngines(runner, PERMISSION_STORAGE_TABLES);
-    if (receiving.length !== PERMISSION_STORAGE_TABLES.length || PERMISSION_STORAGE_TABLES.some(table =>
-        !receiving.some(row => row.tableName === table && row.engine?.toLowerCase() === 'innodb'))
-        || !await hasExactConfirmationColumn(runner)) {
-        throw new Error('Permission migration requires both predecessor tables or a verified synchronized schema');
-    }
-    const checks = await getMigrationChecks(runner, PERMISSION_STORAGE_TABLES, 'synchronized permission prerequisites');
-    const definitions = await frozenPermissionStorageSchema(runner, await runner.getTable('profiles'));
-    for (const definition of definitions) {
-        const table = await runner.getTable(definition.name);
-        if (!table || table.columns.length !== definition.columns.length || table.foreignKeys.length !== definition.foreignKeys.length) {
-            throw new Error('Permission migration requires both predecessor tables or a verified synchronized schema');
-        }
-        await inspectFrozenPermissionStorageTable(runner, definition, checks, table);
-    }
-    return false;
-}
-
 /**
  * Check the supplied index names on tableName for physical prefix lengths using the migration runner.
  * TypeORM's index projection omits those lengths, so the shared information-schema reader supplies the

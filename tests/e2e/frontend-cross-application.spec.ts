@@ -6,6 +6,7 @@
  */
 
 import type {EventViewContract, OverviewRegionContract, SessionViewContract} from '../../src/types/shared/ApiSchemas';
+import type {TestValueCallback} from '../../src/types/tests/TestTypes';
 import {
     expect, test, type APIRequestContext, type Locator, type Page, type Request, type Route, type TestInfo,
 } from '@playwright/test';
@@ -113,23 +114,27 @@ async function captureCards(page: Page, info: TestInfo, label: string, region: L
     return presentations;
 }
 
-/** Delay one genuine collection read. Existing focus checks select participation;
- * deletion recovery selects only the warm default owner destination. Timing is
- * the sole substitution: the backend still supplies the unchanged response. */
+/** Hold the selected Overview collection read without changing the response. */
 async function holdOverviewRead(page: Page, collection = 'participant', defaultOnly = false) {
+    return holdBrowserRead(page, '**/api/v1/overview?*', request => {
+        const query = new URL(request.url()).searchParams;
+        return query.get('collection') === collection && query.get('region') === 'main'
+            && (!defaultOnly || (!query.get('q') && !query.get('eventId')));
+    });
+}
+
+/** Hold one matching backend response and drain its delivery before removing the route. */
+async function holdBrowserRead(page: Page, pattern: string, matches: TestValueCallback<Request, boolean>) {
     const received = createBrowserReadGate();
     const released = createBrowserReadGate();
     const delivered = createBrowserReadGate();
-    const pattern = '**/api/v1/overview?*';
     let started = false;
     let failure: unknown;
     await page.route(pattern, holdResponse);
 
-    /** Hold only the first matching collection/main read (optionally the unfiltered destination), retaining real bytes and observed transport failure. */
+    /** Forward unmatched requests normally and preserve the matched response or transport failure. */
     async function holdResponse(route: Route): Promise<void> {
-        const query = new URL(route.request().url()).searchParams;
-        if (started || query.get('collection') !== collection || query.get('region') !== 'main'
-            || defaultOnly && (query.get('q') || query.get('eventId'))) {
+        if (started || !matches(route.request())) {
             await route.continue();
             return;
         }
@@ -243,10 +248,26 @@ for (const width of [390]) {
             await card.locator('a.card-body').click();
             await expect(page).toHaveURL(resource.path);
             await expect(page.getByRole('heading', {name: resource.title, exact: true}).first()).toBeVisible();
-            await page.getByRole('button', {name: 'Entity settings', exact: true}).click();
+            const heldLinks = resource.type === 'event'
+                ? await holdBrowserRead(page, '**/api/v1/access/event/**', request => request.method() === 'GET'
+                    && new URL(request.url()).pathname === `/api/v1/access/event/${resource.id}/links`)
+                : undefined;
             const settings = page.getByRole('dialog');
-            await expect(settings).toBeVisible();
-            await settings.getByRole('button', {name: 'Close', exact: true}).first().click();
+            const closeButtons = settings.getByRole('button', {name: 'Close', exact: true});
+            try {
+                await page.getByRole('button', {name: 'Entity settings', exact: true}).click();
+                await expect(settings).toBeVisible();
+                if (heldLinks) {
+                    await heldLinks.received;
+                    await expect(closeButtons).toHaveCount(2);
+                    await expect(closeButtons.first()).toBeDisabled();
+                    await expect(closeButtons.last()).toBeDisabled();
+                }
+            } finally {
+                await heldLinks?.finish();
+            }
+            await closeButtons.first().click();
+            await expect(settings).toBeHidden();
             if (resource.type === 'event') {
                 await page.locator(`main a[href="/event/${resource.id}/admin"]`).click();
                 await expect(page).toHaveURL(`/event/${resource.id}/admin`);

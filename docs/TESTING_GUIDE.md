@@ -919,10 +919,9 @@ side effects; file-preservation fixtures must not run invoice retention while as
 `tests/e2e/frontend-core.spec.ts` covers Overview archive/restore and personal visibility through the built application.
 `tests/e2e/frontend-cutover.spec.ts` separately protects inherited child state, retained saved-proof bytes and export
 access after archival. `tests/e2e/frontend-cross-application-lifecycle.spec.ts` protects session expiry, denial and
-uncertain-command lifecycle boundaries; it is not the archival placement suite. Schema synchronization in these suites
-does not validate migration SQL: separately rehearse `AddEntityArchival1789862400000` against an existing-schema copy
-and the supported fresh-schema bootstrap. Follow [Database and Migrations](DATABASE.md) and prove the disposable target
-before either rehearsal. Documentation reports remain advisory and are not substitutes for these application checks.
+uncertain-command lifecycle boundaries. Built browser setup applies the native migration sequence and exercises fresh
+bootstrap. The baseline contains the released archival schema. Test the supported populated upgrade separately on a
+guarded disposable database following [Database and Migrations](DATABASE.md).
 
 ## Assertions and isolation
 

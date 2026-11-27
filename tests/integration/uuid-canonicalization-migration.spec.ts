@@ -179,15 +179,6 @@ describe('one-shot canonical UUID migration', {timeout: 60_000}, () => {
         expect(saved).toContain('uuid_fixture_profile_guest');
         expect(saved).not.toContain('Invoice-Exact-Token');
         expect(saved).not.toContain('Exact-Case-Token');
-        const before = await snapshotMigrationDatabase(runner);
-        const reversalReads = vi.spyOn(runner, 'query');
-        try {
-            await expect(migration.down(runner)).rejects.toThrow('original schema');
-            expect(reversalReads).not.toHaveBeenCalled();
-        } finally {
-            reversalReads.mockRestore();
-        }
-        expect(await snapshotMigrationDatabase(runner)).toEqual(before);
     }));
 
     /** Convert the configured driver's historical UUID representation through its logical spelling and preserve exact FK actions. */

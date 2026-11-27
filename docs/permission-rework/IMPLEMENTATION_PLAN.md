@@ -4,9 +4,9 @@ documentation-metadata
 audience: permission implementation agents; maintainers
 owner: permission rework maintainers
 status: current
-last-verified: 2026-11-25
+last-verified: 2026-11-27
 verification-baseline: docs-baseline-2026-09-06-d14
-verification-scope: CT1 canonical source adoption, HG1 guide reconciliation and separate release verification scope
+verification-scope: static migration sequence, V6 local verification and isolated baseline reversal scope
 source-anchors: docs/policies/DOCUMENTATION_POLICY.md; docs/policies/DEVELOPMENT_POLICY.md; docs/permission-rework/PROFILE.md; docs/permission-rework/AUTHORIZATION.md; docs/permission-rework/CONCEPT_ADAPTATION_HANDOFF.md; docs/permission-rework/FUTURE_PHASE_CONTRACTS.md
 next-review: all-runner-review-outcomes-or-authorized-phase-change
 -->
@@ -22,7 +22,7 @@ Apply [R1–R4](AUTHORIZATION.md#operative-amendment-reconciliation-decisions-r1
 The [shared Delete and ordered migration amendment](AUTHORIZATION.md#operative-amendment-shared-delete-and-ordered-migration-proof--2026-11-26)
 and [Access Read and post-Guest baseline amendment](AUTHORIZATION.md#operative-amendment-access-read-and-post-guest-upgrade-baseline--2026-11-26)
 govern the current reconciliation. The [C1 amendment](AUTHORIZATION.md#operative-amendment-c1-direct-upgrade-floor--2026-11-26)
-sets `v0.2.3-rc.12` as the direct-upgrade floor. [V3](AUTHORIZATION.md#operative-amendment-v3-verification-after-verified-repairs--2026-11-26)
+sets the recorded baseline as the direct-upgrade floor. [V3](AUTHORIZATION.md#operative-amendment-v3-verification-after-verified-repairs--2026-11-26)
 passed the V2 repairs and both migration paths. Four other MariaDB cases timed out. The subsequent migration-only
 candidate passed its single complete local MariaDB and prepared MySQL batch, including built browser setup.
 Elapsed time is development evidence. Hosted verification and installed execution have separate evidence.
@@ -55,14 +55,15 @@ history on both engines. Admit a frozen candidate only with the applicable migra
 
 ### Step 22 — Establish migration-only setup and ordered upgrades
 
-Use the verified rc.12 upgrade destination as the frozen empty-install baseline. Admit the qualified rc.12 path
-through the existing six transitions, preserve its native history, and converge with fresh installs before later
-migrations. Verify this through the ordinary migration command and disposable browser bootstrap. Preserve the UUID
-recovery workflow for the upgrade. Startup integration and installed operations retain their separate authority.
+Use one static TypeORM sequence for empty setup and upgrading the installation with the complete baseline ledger.
+Preserve the UUID recovery workflow for populated conversions.
 
-Status: implemented and verified on both disposable engines. The rc.12 fixture proves the populated physical
-checkpoint and the native suffix records. It starts with an empty ledger. Existing earlier records are preserved
-by the selector, but a captured installed ledger was outside this proof.
+Exercise each native `down` on the complete sequence after post-upgrade writes. Preserve data representable in each
+predecessor and retire newer-only state. Verify adoption keeps the original ledger and fresh setup reverses to empty.
+
+Status: Implemented and verified. V9 passed the complete local MariaDB and prepared MySQL batch. Both native
+round trips passed, and the full browser run passed B1 and K1. The approved verification scope is complete.
+See the [V9 evidence](history/HISTORY.md#v9-integrated-verification).
 
 ### Step 11 — Permission improvement: baseline failures
 

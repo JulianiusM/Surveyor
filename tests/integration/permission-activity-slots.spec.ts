@@ -34,7 +34,7 @@ import {previewPermissionActivityAssignment, previewPermissionActivitySelfAssign
     setPermissionActivitySelfAssignment} from '../../src/backend/modules/activity/management/selfAssignment';
 import {deletePermissionActivityAssignment, replacePermissionActivityAssignmentRoles} from '../../src/backend/modules/activity/management/assignments';
 import {applyActivityRecommendationOperations} from '../../src/backend/modules/activity/allocation/autoAssignment';
-import {UpdateCheckSlotRoleTrigger1785689525000} from '../../src/backend/migrations/1785689525000-UpdateCheckSlotRoleTrigger';
+import baselineSchema from '../../src/backend/migrations/1790985600001-EstablishBaseline/schema.json';
 import {PERM} from '../../src/backend/modules/lib/permissions';
 import {
     createPermissionActivitySlot, deletePermissionActivitySlot, patchPermissionActivitySlot,
@@ -463,7 +463,8 @@ describe('prepared normalized Activity slot commands', () => {
         const ownerAssignment = {item: {id: slot.id}, profile: {id: owner.id}};
         const runner = AppDataSource.createQueryRunner();
         try {
-            await new UpdateCheckSlotRoleTrigger1785689525000().up(runner);
+            await runner.query('DROP TRIGGER IF EXISTS trg_check_slot_role_limit');
+            await runner.query(baselineSchema.triggerDdl);
             expect(await runner.query("SHOW TRIGGERS WHERE `Trigger` = 'trg_check_slot_role_limit'")).toHaveLength(1);
         } finally { await runner.release(); }
         for (const profile of [editor, hidden]) {

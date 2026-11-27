@@ -63,9 +63,7 @@ import {apiCompatibility} from '../../.generated/api/v1/policy.mjs';
 import {
     CascadeActivityRoleDependents1792886400000,
 } from '../../src/backend/migrations/1792886400000-CascadeActivityRoleDependents';
-import {
-    UpdateCheckSlotRoleTrigger1785689525000,
-} from '../../src/backend/migrations/1785689525000-UpdateCheckSlotRoleTrigger';
+import baselineSchema from '../../src/backend/migrations/1790985600001-EstablishBaseline/schema.json';
 import {ActivitySlotRole} from '../../src/backend/modules/database/entities/activity/ActivitySlotRole';
 import {PERM} from '../../src/backend/modules/lib/permissions';
 
@@ -1105,15 +1103,14 @@ describe('versioned Activity production operations', () => {
         expect(results.filter(result => result.status === 'fulfilled')).toHaveLength(1);
         expect(results.find(result => result.status === 'rejected')).toMatchObject({reason: {status: 409}});
 
-        // Synchronization fixtures do not install migrations. Install the real
-        // retained trigger explicitly to prove persistence still has its backstop.
+        // Install the baseline trigger in the synchronized fixture to verify the SQL backstop.
         expect(await AppDataSource.query("SHOW TRIGGERS WHERE `Trigger` = 'trg_check_slot_role_limit'")).toEqual([]);
         const runner = AppDataSource.createQueryRunner();
         let connected = false;
         try {
             await runner.connect();
             connected = true;
-            await new UpdateCheckSlotRoleTrigger1785689525000().up(runner);
+            await runner.query(baselineSchema.triggerDdl);
             const loser = results[0].status === 'rejected' ? participant : other;
             await expect(activityService.withActivityTransaction(manager =>
                 activityService.saveActivityAssignmentRole(manager, id, slot.id, loser.id, role.id)))

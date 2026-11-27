@@ -151,8 +151,11 @@ export function useDraftProtection(draft: FrontendCommandDraft) {
         return state;
     }
 
+    /** Report whether this owner's departure guard is waiting, including its own child operations. */
+    function localDepartureBusy(): boolean { return readState().busy; }
+
     /** Read the same root pending state used for departure consent without prompting or changing a draft. */
-    function departureBusy(): boolean { return parent ? parent.departureBusy() : readState().busy; }
+    function departureBusy(): boolean { return parent ? parent.departureBusy() : localDepartureBusy(); }
 
     /**
      * Decide whether a deliberate departure is admitted by the aggregated page/dialog draft state.
@@ -358,7 +361,7 @@ export function useDraftProtection(draft: FrontendCommandDraft) {
         });
         onMounted(() => window.addEventListener('beforeunload', beforeUnload));
     }
-    return {mayLeave, mayReload, departureBusy, prepareDeparture, retainCommand};
+    return {mayLeave, mayReload, departureBusy, localDepartureBusy, prepareDeparture, retainCommand};
 }
 
 /**
@@ -900,5 +903,6 @@ export function useCommand(refresh: FrontendAsyncOperation, requireUnknownReview
     return {action, recoveryAction, pending, recovering, uncertain, reviewRequired, feedback, error, transientError, errorRenewal, feedbackKind,
         notice, noticeKind, transientNotice, noticeRenewal, outcome, setError, setInformation, setNotice,
         clearRecoveredError, setReadError, setReadNotice, run, reconcile, reconcileSafely, recover, acknowledge,
-        mayLeave: protection.mayLeave, departureBusy: protection.departureBusy, prepareDeparture: protection.prepareDeparture};
+        mayLeave: protection.mayLeave, departureBusy: protection.departureBusy, localDepartureBusy: protection.localDepartureBusy,
+        prepareDeparture: protection.prepareDeparture};
 }

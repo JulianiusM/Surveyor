@@ -8,14 +8,20 @@
 import type {DataSource} from 'typeorm';
 import type {createRequire} from 'node:module';
 
-/** Released table and trigger definitions for an ordered upgrade test whose native history starts empty. */
+/** Released table and trigger definitions used before seeding representative native release records. */
 export interface TestReleasedPermissionCheckpoint {
-    release: string;
     commit: string;
     typeorm: string;
     engine: string;
     tableDdl: string[];
     triggerDdl: string;
+}
+
+/** A native fixture ledger record with timestamp text preserved across both supported SQL drivers. */
+export interface TestNativeMigrationHistoryRow {
+    id: number;
+    timestamp: string;
+    name: string;
 }
 
 /** Raw backing-index clauses printed in different orders for one otherwise equivalent checkpoint table. */

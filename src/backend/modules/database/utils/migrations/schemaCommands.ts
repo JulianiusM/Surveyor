@@ -15,46 +15,13 @@
  */
 
 /**
- * Owns migration-authored schema commands, generated-column bookkeeping and retained-data rollback preflight.
- * Generic existence wrappers retain their current same-runner check/write order and native DDL failure/implicit-commit
- * behavior. Before a caller's rollback DDL, the separate supplied preservation predicates can refuse incompatible data;
- * this owner does not infer that passing them grants permission to discard other evidence. Physical column rendering
- * and complete FK-reference admission stay in sibling owners; importing this file starts no migration or SQL operation.
+ * Owns migration-authored schema commands and table metadata cleanup. Existence guards use the same runner as
+ * their DDL. Physical column rendering and FK-reference admission stay in sibling modules.
  */
 
-import type {QueryRunner, Table, TableColumn} from 'typeorm';
-import type {MigrationRollbackCheck} from '../../../../../types/server/MigrationTypes';
+import type {QueryRunner} from 'typeorm';
 import {migrationIdentifier} from './columns';
-import {columnExists, tableExists, constraintExists, indexExists} from './metadata';
-
-/**
- * Refuse a caller's rollback before any write when the supplied historical predicates find evidence its older schema cannot represent.
- * Skip absent optional tables/columns, require every declared comparison column, and probe each nonempty bound predicate for one counterexample.
- * Resolve only after all checks, or throw with the supplied reason; this read-only preflight neither rewrites defaults nor authorizes discarding other data.
- */
-export async function assertMigrationRollbackPreservesData(queryRunner: QueryRunner,
-    checks: readonly MigrationRollbackCheck[]): Promise<void> {
-    for (const check of checks) {
-
-        // Missing optional historical tables/columns have no value to lose; partial comparison sources must be complete.
-        const table = migrationIdentifier(check.table);
-        if (check.column) migrationIdentifier(check.column);
-        if (!await tableExists(queryRunner, check.table)) continue;
-        if (check.column && !await columnExists(queryRunner, check.table, check.column)) continue;
-        for (const dependency of check.dependencies ?? []) {
-            migrationIdentifier(dependency);
-            if (!await columnExists(queryRunner, check.table, dependency)) {
-                throw new Error(`Cannot revert ${check.table}: missing preservation source ${dependency}`);
-            }
-        }
-
-        // A single retained counterexample is enough to refuse. Values stay parameterized and all source rows stay untouched.
-        if (!check.predicate.trim()) throw new Error('A migration preservation predicate is required');
-        const rows = await queryRunner.query(`SELECT 1 FROM ${table} WHERE ${check.predicate} LIMIT 1`,
-            [...check.parameters ?? []]);
-        if (rows.length) throw new Error(`Cannot revert ${check.table}: ${check.reason}; preserve the data and use a compatible version or paired restore`);
-    }
-}
+import {columnExists, tableExists} from './metadata';
 
 /**
  * Build the configured TypeORM metadata-table path for this runner's generated-column bookkeeping.
@@ -69,27 +36,6 @@ function migrationMetadataPath(queryRunner: QueryRunner): string {
     const database = 'database' in options && typeof options.database === 'string' ? options.database : undefined;
     return [...(database ? [database] : []), queryRunner.dataSource.metadataTableName]
         .map(part => `\`${part.replaceAll('`', '``')}\``).join('.');
-}
-
-/**
- * Record a generated column in TypeORM bookkeeping after the caller's native ADD/CREATE DDL.
- * Resolve the historical table and schema on queryRunner, then insert its generated expression into the configured metadata table.
- * Undefined optional schema/expression values retain database defaults; the caller chooses when recording is required and failures propagate after prior DDL.
- */
-export async function recordMigrationGeneratedColumn(queryRunner: QueryRunner, table: Table | string,
-    column: TableColumn): Promise<void> {
-
-    // Resolve the same historical target rather than recording an entity name
-    // from today's application metadata or inventing another schema owner.
-    const target = queryRunner.dataSource.driver.parseTableName(table);
-    const schema = target.database ?? await queryRunner.getCurrentDatabase();
-    const schemaValue = schema === undefined ? 'DEFAULT' : '?';
-    const expressionValue = column.asExpression === undefined ? 'DEFAULT' : '?';
-    await queryRunner.query(`INSERT INTO ${migrationMetadataPath(queryRunner)}
-        (\`database\`, \`schema\`, \`table\`, \`type\`, \`name\`, \`value\`)
-        VALUES (DEFAULT, ${schemaValue}, ?, ?, ?, ${expressionValue})`,
-        [...(schema === undefined ? [] : [schema]), target.tableName, 'GENERATED_COLUMN', column.name,
-        ...(column.asExpression === undefined ? [] : [column.asExpression])]);
 }
 
 /**
@@ -151,7 +97,7 @@ export async function addColumnIfNotExists(queryRunner: QueryRunner, table: stri
 /**
  * Execute the migration-selected DROP COLUMN on table through the supplied runner.
  * Return the native query result or rejection with its existing implicit-commit behavior.
- * The caller must prove retention/dependency safety first; this unconditional command performs no existence or data-loss preflight.
+ * The caller owns the disposition of removed values and any necessary dependency checks.
  */
 export async function dropColumn(queryRunner: QueryRunner, table: string, column: string) {
     return await queryRunner.query(`ALTER TABLE \`${table}\`
@@ -161,36 +107,13 @@ export async function dropColumn(queryRunner: QueryRunner, table: string, column
 /**
  * Drop the migration-selected column only when this runner's selected-schema metadata reports it present.
  * Retain the same-runner check followed by the existing DROP, returning its result or undefined when absent.
- * This idempotent guard does not prove safe data loss or replace the caller's rollback-preservation and dependency checks.
+ * The caller owns the disposition of removed values and any necessary dependency checks.
  */
 export async function dropColumnIfExists(queryRunner: QueryRunner, table: string, column: string) {
 
     // An absent column remains a no-op rather than an unconditional DDL failure.
     if (await columnExists(queryRunner, table, column)) {
         return await dropColumn(queryRunner, table, column);
-    }
-}
-
-/**
- * Execute the supplied migration-authored named constraint definition on table.
- * Return queryRunner's native ALTER result or rejection, retaining the caller's definition text and operation order.
- * This unconditional primitive does not inspect name ownership, existing mappings or row validity before the database applies its own rules.
- */
-export async function createConstraint(queryRunner: QueryRunner, table: string, constraint: string, definition: string) {
-    return await queryRunner.query(`ALTER TABLE \`${table}\`
-        ADD CONSTRAINT \`${constraint}\` ${definition}`);
-}
-
-/**
- * Create the supplied migration-authored named constraint only when its selected-schema metadata entry is absent.
- * Check and execute through the same runner, returning the native result or undefined for an existing name.
- * An existing name is not validated for mapping compatibility here; callers own that admission and any retained-data proof.
- */
-export async function createConstraintIfNotExists(queryRunner: QueryRunner, table: string, constraint: string, definition: string) {
-
-    // Definition text is owned by the migration; this helper changes no validation policy.
-    if (!await constraintExists(queryRunner, table, constraint)) {
-        return await createConstraint(queryRunner, table, constraint, definition);
     }
 }
 
@@ -202,56 +125,4 @@ export async function createConstraintIfNotExists(queryRunner: QueryRunner, tabl
 export async function dropFkConstraint(queryRunner: QueryRunner, table: string, constraint: string) {
     return await queryRunner.query(`ALTER TABLE \`${table}\`
         DROP FOREIGN KEY \`${constraint}\``);
-}
-
-/**
- * Drop the supplied migration-selected FK only when the same connection reports its named constraint present.
- * Retain the existing metadata check followed by DROP FOREIGN KEY and return its result, or undefined when absent.
- * The guard does not prove constraint kind or authorize changed lifetimes; caller decisions and native errors remain unchanged.
- */
-export async function dropFkConstraintIfExists(queryRunner: QueryRunner, table: string, constraint: string) {
-
-    // The guard and DDL use the same runner and retain the caller's operation order.
-    if (await constraintExists(queryRunner, table, constraint)) {
-        return await dropFkConstraint(queryRunner, table, constraint);
-    }
-}
-
-/**
- * Create the supplied nonunique migration index only when its name is absent on table in the selected schema.
- * Retain the same-runner check and migration-authored columns expression, returning the native CREATE result or undefined.
- * Existing index shape is left unchanged; callers separately admit compatibility, and database/index failures propagate.
- */
-export async function createIndexIfNotExists(queryRunner: QueryRunner, table: string, index: string, columns: string) {
-
-    // Identifiers/column expressions remain migration-authored; existing indexes are retained.
-    if (!await indexExists(queryRunner, table, index)) {
-        return await queryRunner.query(`CREATE INDEX \`${index}\` ON \`${table}\` (${columns})`);
-    }
-}
-
-/**
- * Create the requested unique migration index only when its selected-schema name is absent on table.
- * Forward the migration-authored columns expression to the same runner, retaining database duplicate-data and DDL failures.
- * Return its native result or undefined when present without inspecting or replacing an existing index definition.
- */
-export async function createUniqueIndexIfNotExists(queryRunner: QueryRunner, table: string, index: string, columns: string) {
-
-    // Preserve existing data/constraint failure behavior by delegating the same DDL.
-    if (!await indexExists(queryRunner, table, index)) {
-        return await queryRunner.query(`CREATE UNIQUE INDEX \`${index}\` ON \`${table}\` (${columns})`);
-    }
-}
-
-/**
- * Drop the supplied migration-selected index only when its name exists on table in this runner's selected schema.
- * Return the native DROP result or undefined for absence, retaining the metadata-check/write order and caller-owned migration sequence.
- * The helper performs no dependency or retained-data admission and propagates database failure without retry or replacement.
- */
-export async function dropIndexIfExists(queryRunner: QueryRunner, table: string, index: string) {
-
-    // Missing metadata retains the old idempotent no-op path.
-    if (await indexExists(queryRunner, table, index)) {
-        return await queryRunner.query(`DROP INDEX \`${index}\` ON \`${table}\``);
-    }
 }

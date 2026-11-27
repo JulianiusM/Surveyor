@@ -203,6 +203,12 @@ export type MigrationEngineRow = {
     engine: string | null;
 };
 
+/** Server capability reported by information_schema.ENGINES. */
+export type MigrationEngineSupportRow = {support: string};
+
+/** Effective storage-engine restriction reported by SHOW SESSION VARIABLES. */
+export type MigrationEngineSettingRow = {Variable_name: string; Value: string | null};
+
 /** Physical identifier type and character attributes, independent of primary/default/generation ownership. */
 export interface IdColumnMetadata {
     columnType: string;
@@ -220,30 +226,6 @@ export interface MigrationColumnStorage extends IdColumnMetadata {
     isNullable: boolean;
     extra: string;
     defaultValue: unknown;
-
-    /** Validated type/character attributes only, without parent identity flags. */
-    definition: string;
-}
-
-/** Frozen child-to-parent mapping and optional FK actions supplied by a migration before shared physical admission. */
-export interface MigrationReference {
-    table: string;
-    column: string;
-    referencedTable: string;
-    referencedColumn: string;
-    foreignKey?: {
-        name: string;
-        onDelete: 'CASCADE' | 'RESTRICT' | 'NO ACTION' | 'SET NULL';
-        onUpdate: 'CASCADE' | 'RESTRICT' | 'NO ACTION' | 'SET NULL';
-    };
-}
-
-/** A read-only admission result; application rechecks it before issuing DDL. */
-export interface MigrationReferencePlan {
-    reference: MigrationReference;
-    storage: MigrationColumnStorage;
-    action: 'add' | 'align' | 'preserve';
-    foreignKeyPresent: boolean;
 }
 
 /** Logical table/check ownership shared by native JSON and its checked-text storage representation. */
@@ -342,16 +324,6 @@ export interface TrackingColumnDefinition extends TrackingColumnReference {
     params: string;
 }
 
-/** Frozen migration-owned evidence that must be absent before any rollback mutation. */
-export interface MigrationRollbackCheck {
-    table: string;
-    column?: string;
-    dependencies?: readonly string[];
-    predicate: string;
-    parameters?: readonly (string | number)[];
-    reason: string;
-}
-
 /** Frozen UUID conversion field with its original metadata and complete target SQL definition. */
 export interface UuidMigrationColumn {
     name: string;
@@ -411,46 +383,11 @@ export interface UuidMigrationDigestRow {
 /** One raw migration SQL statement with each shared UUID grammar occurrence bound as a value. */
 export type UuidMigrationStatement = [query: string, parameters: string[]];
 
-/** Read-only qualification of the first schema owned by the migration-only sequence. */
-export type CurrentSchemaState = 'empty' | 'prefix' | 'current-without-trigger' | 'current' | 'other';
-
-/** State and exact table count used when restarting a partially committed initial migration. */
-export interface CurrentSchemaProgress {
-    state: CurrentSchemaState;
-    tableCount: number;
-}
-
-/** Physical trigger identity and stored behavior required by the migration-only checkpoint. */
-export interface MigrationCapacityTrigger {
-    name: string;
-    tableName: string;
-    event: string;
-    timing: string;
-    orientation: string;
-    statement: string;
-}
-
-/** Existing native TypeORM record, read in insertion order before selecting a migration sequence. */
+/** Existing native TypeORM record used to recognise the completed baseline. */
 export interface MigrationHistoryRow {
-    id: number;
     timestamp: string | number;
     name: string;
 }
 
-/** Operator flags supplied by the TypeORM run and revert commands. */
-export interface MigrationRunOptions {
-    transaction?: 'all' | 'none' | 'each';
-    fake?: boolean;
-}
-
-/** Metadata row used to distinguish actual base tables from views during upgrade admission. */
-export interface MigrationCatalogTable {
-    name: string;
-    kind: string;
-}
-
 /** Database engines with frozen schema definitions and native migration support. */
 export type MigrationSqlEngine = 'mariadb' | 'mysql';
-
-/** Execute one native command after the selected ledger and schema have been admitted. */
-export type SelectedMigrationCommand<T> = (executor: import('typeorm').MigrationExecutor, history: MigrationHistoryRow[]) => Promise<T>;

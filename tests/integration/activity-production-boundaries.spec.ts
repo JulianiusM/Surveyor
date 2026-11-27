@@ -112,15 +112,17 @@ describe('Activity production boundaries',
                     id: legacy.id, pairingKnown: false, swapGroup: null, operation: 'REASSIGN', status: 'PENDING', manual: true,
                 });
 
-                // The same upgraded predecessor now contains reviewed intent. Down
-                // must refuse before dropping either column or changing that row.
+                // Reverting reviewed intent removes the two new fields and retains the recommendations.
                 await recommendationService.saveRecommendations(planId, [{itemId: second.id, profileId: owner.id,
                     operation: 'ASSIGN', status: 'PENDING', swapGroup: null}]);
-                await expect(migration.down(runner)).rejects.toThrow('restore the paired database backup');
-                expect(await runner.hasColumn('activity_assignment_recommendations', 'pairing_known')).toBe(true);
-                expect(await runner.hasColumn('activity_assignment_recommendations', 'swap_group')).toBe(true);
                 expect((await recommendationService.getRecommendations(planId)).find(row => row.pairingKnown))
                     .toMatchObject({pairingKnown: true, swapGroup: null});
+                const stored = 'SELECT id, operation, status FROM activity_assignment_recommendations WHERE entity_id = ? ORDER BY id';
+                const beforeDown = await runner.query(stored, [planId]);
+                await migration.down(runner);
+                expect(await runner.hasColumn('activity_assignment_recommendations', 'pairing_known')).toBe(false);
+                expect(await runner.hasColumn('activity_assignment_recommendations', 'swap_group')).toBe(false);
+                expect(await runner.query(stored, [planId])).toEqual(beforeDown);
             } finally {
                 try { await migration.up(runner); } finally { await runner.release(); }
             }
