@@ -11,12 +11,10 @@ on:
       tier:
         description: Routine CI or the complete application and executable tooling suites
         type: choice
-        options: [ci, full]
+        options: [ ci, full ]
         default: ci
   push:
-    branches: [master, dev, ts-migration]
   pull_request:
-    branches: [master, dev, ts-migration]
   workflow_call:
     inputs:
       tier:
@@ -93,10 +91,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        project: [database-free, integration]
-        group: [permissions, migrations, domains, web]
+        project: [ database-free, integration ]
+        group: [ permissions, migrations, domains, web ]
         include:
-          - {project: integration, group: permission-history}
+          - { project: integration, group: permission-history }
     services:
       mariadb:
 
@@ -107,7 +105,7 @@ jobs:
           MYSQL_DATABASE: surveyor_test
           MYSQL_USER: surveyor
           MYSQL_PASSWORD: surveyor
-        ports: ['3306:3306']
+        ports: [ '3306:3306' ]
         options: >-
           --tmpfs /var/lib/mysql:rw,size=2g
           --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot -proot"
@@ -225,12 +223,12 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {layer: client, report: frontend}
-          - {layer: e2e, report: e2e-1, shard: 1}
-          - {layer: e2e, report: e2e-2, shard: 2}
-          - {layer: e2e, report: e2e-3, shard: 3}
-          - {layer: e2e, report: e2e-4, shard: 4}
-          - {layer: source, report: source}
+          - { layer: client, report: frontend }
+          - { layer: e2e, report: e2e-1, shard: 1 }
+          - { layer: e2e, report: e2e-2, shard: 2 }
+          - { layer: e2e, report: e2e-3, shard: 3 }
+          - { layer: e2e, report: e2e-4, shard: 4 }
+          - { layer: source, report: source }
     services:
       mariadb: &browser-database
         image: ${{ matrix.layer != 'client' && 'mariadb:10.11' || '' }}
@@ -239,7 +237,7 @@ jobs:
           MYSQL_DATABASE: surveyor_test
           MYSQL_USER: surveyor
           MYSQL_PASSWORD: surveyor
-        ports: ['3306:3306']
+        ports: [ '3306:3306' ]
         options: >-
           --tmpfs /var/lib/mysql:rw,size=2g
           --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot -proot"
@@ -319,7 +317,7 @@ jobs:
           MYSQL_DATABASE: surveyor_test
           MYSQL_USER: surveyor
           MYSQL_PASSWORD: surveyor
-        ports: ['3306:3306']
+        ports: [ '3306:3306' ]
         options: >-
           --tmpfs /var/lib/mysql:rw,size=2g
           --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot -proot"
@@ -376,7 +374,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: [ 1, 2, 3, 4 ]
     env:
       TOOLING_SHARD: ${{ matrix.shard }}
       TOOLING_SHARD_COUNT: ${{ strategy.job-total }}
@@ -445,7 +443,7 @@ jobs:
   # Collect native stage evidence even after failures; coverage/report replay consumes blobs rather than executing tests.
   reports:
     name: Collect reports and analyze
-    needs: [build, test, browser, tooling, mysql]
+    needs: [ build, test, browser, tooling, mysql ]
     if: ${{ always() && !cancelled() }}
     runs-on: ubuntu-latest
     steps:
