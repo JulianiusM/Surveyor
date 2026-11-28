@@ -1,49 +1,24 @@
+/**
+ * Builds the minimal Express request projection consumed by direct controller integration cases.
+ * Callers choose submitted body data and an optional Profile ID; the default body supplies only ordinary root
+ * metadata.
+ * The cast does not create middleware, authenticate an actor or supply HTTP/session lifecycle guarantees.
+ * Use the real routed fixtures for decoding, CSRF, captured-session and response-delivery assertions.
+ */
+
+import type {ApiActionFactoryCreateApiRequestOverridesBodyProfileId} from '../../src/types/tests/TestIdentityTypes';
 import type {Request} from 'express';
-import type {performAPIAction} from '../../src/modules/lib/util';
 
-type ApiAction = Parameters<typeof performAPIAction>[1];
-
-export interface ApiActionCase {
-    description: string;
-    request: Request;
-    expectedBody?: Request['body'];
-    expectedProfileId?: string;
-    expectedError?: {
-        message: string;
-        status: number;
-    };
-}
-
-export function createApiRequest(overrides: {
-    body?: Request['body'];
-    profileId?: string;
-} = {}): Request {
+/**
+ * Build the minimal request projection for direct controller cases from optional body/Profile overrides.
+ * A nullish body uses the ordinary title fixture, and a truthy profileId supplies a minimal session Profile reference.
+ * The Request assertion creates no Express pipeline, authenticated Session, CSRF context or response lifecycle.
+ */
+export function createApiRequest(overrides: ApiActionFactoryCreateApiRequestOverridesBodyProfileId = {}): Request {
     return {
         body: overrides.body ?? {title: 'Summer Camp'},
         session: {
             profile: overrides.profileId ? {id: overrides.profileId} : undefined,
         },
     } as Request;
-}
-
-export function createApiActionCase(overrides: Partial<ApiActionCase> = {}): ApiActionCase {
-    const profileId = 'profile-1';
-    const request = createApiRequest({profileId});
-
-    return {
-        description: 'passes the request body and profile id to the API action',
-        request,
-        expectedBody: request.body,
-        expectedProfileId: profileId,
-        ...overrides,
-    };
-}
-
-export function createRecordingAction(): ApiAction & {calls: {body: Request['body']; profileId: string}[]} {
-    const calls: {body: Request['body']; profileId: string}[] = [];
-    const action = async (body: Request['body'], profileId: string): Promise<void> => {
-        calls.push({body, profileId});
-    };
-
-    return Object.assign(action, {calls});
 }

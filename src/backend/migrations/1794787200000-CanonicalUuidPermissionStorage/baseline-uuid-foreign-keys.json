@@ -1,0 +1,116 @@
+{
+    "profiles": [
+        ["FK_74c607202390168d8cb82bfd1eb","guest_id","guests","SET NULL"]
+    ],
+    "entity_admin_assignments": [
+        ["FK_8c6662705ae5eb730b1fb9c9a61","profile_id","profiles"]
+    ],
+    "entity_visibility_preferences": [
+        ["FK_entity_visibility_profile","profile_id","profiles"]
+    ],
+    "events": [
+        ["FK_918130b4f882fda431503d6f4e0","owner_id","profiles"]
+    ],
+    "surveys": [
+        ["FK_9532b923178387169ff592c12a9","owner_id","profiles"]
+    ],
+    "activity_plans": [
+        ["FK_bf6970e8bca61065044d4b84950","event_id","events"],
+        ["FK_d4636d5c694bae3fd270f7c266f","owner_id","profiles"]
+    ],
+    "drivers_lists": [
+        ["FK_f124e3b4cbdb69f28f796e1cc99","owner_id","profiles"],
+        ["FK_f4870fa8ee625b47690e5ef121d","event_id","events"]
+    ],
+    "event_invoice_pools": [
+        ["FK_b97423fd1beea89eccb0c425e3d","event_id","events"]
+    ],
+    "event_reg_links": [
+        ["FK_4dfdcde929610d6b678eb836cc2","profile_id","profiles"],
+        ["FK_5c2a2159f117932a3aee0c94382","event_id","events","CASCADE","RESTRICT"]
+    ],
+    "event_registrations": [
+        ["FK_28b0a253c87a80a4b013c437f7d","event_id","events"],
+        ["FK_b074710f3b4c3aca254d0abe3e3","profile_id","profiles"]
+    ],
+    "packing_lists": [
+        ["FK_1a7a57b834c9f17a75b98ff64c2","event_id","events"],
+        ["FK_a801f486411025640abc78bbd91","owner_id","profiles"]
+    ],
+    "survey_combinations": [
+        ["FK_5ba76f6069cd86d911d3f7025c0","profile_id","profiles"],
+        ["FK_fd1e0eb96ae7d76e1c85363e726","entity_id","surveys"]
+    ],
+    "activity_plan_stay_requirements": [
+        ["fk_activity_plan_stay_requirement_plan","entity_id","activity_plans"]
+    ],
+    "activity_plan_text_fields": [
+        ["FK_b52f7ff10af34cf2da73143d686","entity_id","activity_plans"]
+    ],
+    "activity_roles": [
+        ["FK_6891e834b28f40fa0bb3e35cc46","entity_id","activity_plans"]
+    ],
+    "activity_slots": [
+        ["FK_68a28d504f04eec65cf934c90ea","entity_id","activity_plans"],
+        ["FK_e579c5629494fd4d816c50c667b","profile_id","profiles"]
+    ],
+    "drivers_items": [
+        ["FK_60fe7fbeb7989e3d57e25497433","entity_id","drivers_lists"],
+        ["FK_65f5d44f8502c7993c5909abf46","profile_id","profiles"]
+    ],
+    "event_invoice_assignments": [
+        ["FK_b9e442bd41a3e2a18118e2dfe9b","pool_id","event_invoice_pools"]
+    ],
+    "event_invoice_shares": [
+        ["FK_e52134ebaec8472876f038a967c","pool_id","event_invoice_pools"]
+    ],
+    "event_invoice_surcharges": [
+        ["FK_648794cf1372521b5a74943e8ca","pool_id","event_invoice_pools"]
+    ],
+    "event_invoices": [
+        ["FK_b95e679c440ef78fc062b30ca74","pool_id","event_invoice_pools"],
+        ["FK_event_invoices_recorded_by_profile","recorded_by_profile_id","profiles","SET NULL"]
+    ],
+    "event_pool_takeovers": [
+        ["FK_be0a3cba5da34d13d622a5ffe02","pool_id","event_invoice_pools"]
+    ],
+    "packing_items": [
+        ["FK_4071e785ceac4c6d7099dba956c","entity_id","packing_lists"],
+        ["FK_d6105c3023345bcce04315a5348","profile_id","profiles"]
+    ],
+    "survey_responses": [
+        ["FK_8c6c1e7621847e0136637c8e531","profile_id","profiles"],
+        ["FK_af45d53d0468a292c0d19edc731","entity_id","surveys"]
+    ],
+    "activity_assignment_recommendations": [
+        ["FK_1a55a0030ef6b7b86196836d662","item_id","activity_slots"],
+        ["FK_2e18c15367e05aee82757393d95","profile_id","profiles"],
+        ["fk_activity_recommendation_source_item","source_item_id","activity_slots"],
+        ["FK_6570f82bd747c7f97ba98b142b2","entity_id","activity_plans"]
+    ],
+    "activity_assignments": [
+        ["FK_6d9982498d8251bef63c3a50209","profile_id","profiles"],
+        ["FK_7506e0df035e88c0245f6321bd4","entity_id","activity_plans"],
+        ["FK_fa9ac67f0e40ba558ced367f643","item_id","activity_slots"]
+    ],
+    "activity_plan_requirement_overrides": [
+        ["FK_649c9cf6e6fc5e58b31fe218931","entity_id","activity_plans"],
+        ["FK_8d17c638d85a798f61ef1a61552","profile_id","profiles"]
+    ],
+    "activity_plan_requirements": [
+        ["FK_c7cb790d8ad53f2c7fe28a342ee","entity_id","activity_plans"]
+    ],
+    "activity_slot_role": [
+        ["FK_1ed51ea6ae527bc884ad9861fea","item_id","activity_slots"]
+    ],
+    "drivers_assignments": [
+        ["FK_632373c9b9b3e96655056a5e84b","entity_id","drivers_lists"],
+        ["FK_7dd7dc3d7513cf40f4969f62d59","profile_id","profiles"],
+        ["FK_b2fa5cb20b56122626e22bce5ee","item_id","drivers_items"]
+    ],
+    "packing_assignments": [
+        ["FK_08a98dc969604d0f178d7c0cdc6","profile_id","profiles"],
+        ["FK_806cf12016987469923cc77a3b4","entity_id","packing_lists"],
+        ["FK_8424e042fc819f09baadaf30bb8","item_id","packing_items"]
+    ]
+}

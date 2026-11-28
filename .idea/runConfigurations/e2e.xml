@@ -1,3 +1,10 @@
+<!--
+  Exposes the existing package.json e2e script as a WebStorm npm run configuration.
+  It uses the project Node interpreter and contributes no additional environment values.
+  The package script and Playwright configuration own browser selection, built-server startup
+  and guarded disposable-database initialization; this IDE entry does not duplicate that logic.
+-->
+
 <component name="ProjectRunConfigurationManager">
   <configuration default="false" name="e2e" type="js.build_tools.npm" nameIsGenerated="true">
     <package-json value="$PROJECT_DIR$/package.json" />

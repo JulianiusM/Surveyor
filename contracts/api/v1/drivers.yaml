@@ -1,0 +1,1193 @@
+# Owns the Drivers list API for offered rides, passenger assignments, list metadata and feature settings.
+# Responses carry the source-admitted ride/assignee projections; commands retain their actual comparison/admission inputs.
+# Neutral list creation and metadata shapes reference common.yaml, while Drivers-specific collections remain here.
+# Both runtimes generate the same contract; capacity, ownership and write authorization remain server decisions.
+schemas:
+  DriversCreateEntry:
+    $ref: ./common.yaml#/schemas/NormalizedPermissionCreationEntry
+  DriversResourceEntry:
+    $ref: ./common.yaml#/schemas/EntityResourceEntry
+  DriversAssignee:
+    $ref: ./common.yaml#/schemas/ListAssignee
+  DriversItemView:
+    description: Readable offer content with independently supplied editing context and visible participant names.
+    type: object
+    additionalProperties: false
+    required:
+      - id
+      - description
+      - position
+      - maxAssignees
+      - assignedCount
+      - selfAssigned
+      - assignees
+    properties:
+      id:
+        $ref: ./common.yaml#/schemas/Uuid
+      description:
+        type:
+          - string
+          - "null"
+      position:
+        type: integer
+      maxAssignees:
+        type:
+          - integer
+          - "null"
+      assignedCount:
+        type: integer
+        minimum: 0
+      selfAssigned:
+        type: boolean
+      assignees:
+        type: array
+        items:
+          $ref: "#/schemas/DriversAssignee"
+      hiddenParticipantCount:
+        type: integer
+        minimum: 0
+        description: Distinct omitted Profiles in this actual offer roster, including the driver and passengers, after permitted own/counterpart rows.
+      blockedActions:
+        $ref: ./common.yaml#/schemas/ListItemBlockedActions
+      capabilities:
+        type: object
+        additionalProperties: false
+        required:
+          - showCapacityEdit
+          - editTitle
+          - editDescription
+          - editCapacity
+          - removeItem
+          - removeAssignments
+        properties:
+          showCapacityEdit:
+            type: boolean
+            description: Capacity-control visibility; command authorization is independently editCapacity.
+          editTitle:
+            type: boolean
+          editDescription:
+            type: boolean
+          editCapacity:
+            type: boolean
+          removeItem:
+            type: boolean
+          removeAssignments:
+            type: boolean
+      editToken:
+        $ref: ./common.yaml#/schemas/FieldComparisonToken
+      driverName:
+        type: string
+        description: Visible name of the profile that offered this ride; stored title does not substitute for the driver identity.
+  DriversListView:
+    description: Ordinary ride-list content. Action capabilities and comparison tokens are optional independent context.
+    type: object
+    additionalProperties: false
+    required:
+      - entityType
+      - id
+      - title
+      - headerUrl
+      - archived
+      - counters
+      - items
+      - headerVersion
+    properties:
+      entityType:
+        type: string
+        const: drivers
+      id:
+        $ref: ./common.yaml#/schemas/Uuid
+      preparedAccess:
+        type: boolean
+        const: true
+        description: The current controlled Profile qualifies for the prepared Access Settings drawer.
+      title:
+        type: string
+      description:
+        type:
+          - string
+          - "null"
+      headerUrl:
+        type:
+          - string
+          - "null"
+      currentEventId:
+        $ref: ./common.yaml#/schemas/NullableUuid
+      currentEventUrl:
+        type:
+          - string
+          - "null"
+      archived:
+        type: boolean
+      inheritedArchived:
+        type: boolean
+      blockedActions:
+        $ref: ./common.yaml#/schemas/ListBlockedActions
+      capabilities:
+        type: object
+        additionalProperties: false
+        required:
+          - editTitle
+          - editDescription
+          - selfAssign
+          - addItem
+          - reorder
+          - manageSettings
+        properties:
+          editTitle:
+            type: boolean
+          editDescription:
+            type: boolean
+          selfAssign:
+            type: boolean
+          addItem:
+            type: boolean
+          reorder:
+            type: boolean
+          manageSettings:
+            type: boolean
+      counters:
+        type: object
+        additionalProperties: false
+        required:
+          - open
+          - empty
+        properties:
+          participants:
+            type: integer
+            minimum: 0
+          open:
+            type: integer
+            minimum: 0
+          empty:
+            type: integer
+            minimum: 0
+      items:
+        type: array
+        items:
+          $ref: "#/schemas/DriversItemView"
+      orderToken:
+        type: string
+      headerVersion:
+        type:
+          - string
+          - "null"
+        description: Opaque image version; changes when the image is replaced without exposing its storage path.
+  DriversMetadata:
+    type: object
+    additionalProperties: false
+    required:
+      - entityType
+      - id
+      - values
+      - editableFields
+      - currentEventId
+      - archived
+      - inheritedArchived
+    properties:
+      entityType:
+        type: string
+        const: drivers
+      id:
+        $ref: ./common.yaml#/schemas/Uuid
+      values:
+        type: object
+        additionalProperties: false
+        properties:
+          title:
+            type: string
+          description:
+            type:
+              - string
+              - "null"
+      editableFields:
+        type: array
+        uniqueItems: true
+        items:
+          type: string
+          enum:
+            - title
+            - description
+      currentEventId:
+        $ref: ./common.yaml#/schemas/NullableUuid
+      archived:
+        type: boolean
+      inheritedArchived:
+        type: boolean
+  DriversDescriptionValue:
+    $ref: ./common.yaml#/schemas/EntityDescriptionValue
+  DriversMetadataPatch:
+    $ref: ./common.yaml#/schemas/BasicEntityMetadataPatch
+  DriversDescriptionPatch:
+    $ref: ./common.yaml#/schemas/EntityDescriptionPatch
+  DriversDescriptionBaseline:
+    $ref: ./common.yaml#/schemas/EntityDescriptionBaseline
+  DriversDefaultsBaseline:
+    $ref: ./common.yaml#/schemas/EntityPermissionDefaultsBaseline
+  DriversAdminBaseline:
+    $ref: ./common.yaml#/schemas/EntityAdministratorBaseline
+  DriversHeaderBaseline:
+    $ref: ./common.yaml#/schemas/EntityHeaderBaseline
+  DriversAssignmentResult:
+    $ref: ./common.yaml#/schemas/ListAssignmentResult
+  PermissionDefaults:
+    $ref: ./common.yaml#/schemas/PermissionDefaults
+  PermissionDefaultsPatch:
+    $ref: ./common.yaml#/schemas/PermissionDefaultsPatch
+  PermissionDefinition:
+    $ref: ./common.yaml#/schemas/PermissionDefinition
+  PermissionPreset:
+    $ref: ./common.yaml#/schemas/PermissionPreset
+  DriversCreateContext:
+    $ref: ./common.yaml#/schemas/EntityCreationContext
+  DriversNewItem:
+    type: object
+    additionalProperties: false
+    required:
+      - title
+      - description
+      - maxAssignees
+    properties:
+      title:
+        type: string
+        minLength: 1
+        maxLength: 255
+      description:
+        type:
+          - string
+          - "null"
+        maxLength: 65535
+      maxAssignees:
+        type: integer
+        minimum: 1
+        maximum: 2147483647
+  DriversCreateInput:
+    $ref: ./common.yaml#/schemas/ListCreationInput
+  DriversCreated:
+    $ref: ./common.yaml#/schemas/EntityCreationResult
+  MutationResult:
+    $ref: ./common.yaml#/schemas/MutationResult
+  DriversItemPatch:
+    type: object
+    additionalProperties: false
+    required: []
+    properties:
+      title:
+        type: string
+        maxLength: 255
+      description:
+        type:
+          - string
+          - "null"
+        maxLength: 65535
+      maxAssignees:
+        description: Inline edits carry a numeric value, the number control's raw string draft, or null. The signed
+          nullable integer column retains established rounding and rejects invalid/overflow values. New-item creation has its separate positive
+          integer policy.
+        anyOf:
+          - type: number
+          - type: string
+          - type: "null"
+    minProperties: 1
+  DriversItemEditBaseline:
+    description: Method-authorized edit baseline independent of detail-page admission. Values and hashes include only fields currently permitted
+      by the item's existing method policy.
+    type: object
+    additionalProperties: false
+    required:
+      - id
+      - values
+      - editableFields
+      - editToken
+    properties:
+      id:
+        $ref: ./common.yaml#/schemas/Uuid
+      values:
+        type: object
+        additionalProperties: false
+        minProperties: 1
+        properties:
+          title:
+            type: string
+          description:
+            $ref: "#/schemas/DriversItemView/properties/description"
+          maxAssignees:
+            $ref: "#/schemas/DriversItemView/properties/maxAssignees"
+      editableFields:
+        type: array
+        minItems: 1
+        uniqueItems: true
+        items:
+          type: string
+          enum:
+            - title
+            - description
+            - maxAssignees
+      editToken:
+        $ref: "#/schemas/DriversItemView/properties/editToken"
+  DriversOrderEditBaseline:
+    $ref: ./common.yaml#/schemas/ListOrderBaseline
+  DriversItemOrder:
+    $ref: ./common.yaml#/schemas/ListItemOrderInput
+  DriversAdmin:
+    $ref: ./common.yaml#/schemas/EntityAdministrator
+  DriversAdminInput:
+    $ref: ./common.yaml#/schemas/EntityAdministratorInput
+  DriversAdminPatch:
+    $ref: ./common.yaml#/schemas/EntityAdministratorPatch
+  DriversCurrentEvent:
+    $ref: ./common.yaml#/schemas/EntityCurrentEvent
+  DriversArchive:
+    $ref: ./common.yaml#/schemas/EntityArchive
+  DriversAccess:
+    $ref: ./common.yaml#/schemas/EntityAccess
+  DriversSettings:
+    $ref: ./common.yaml#/schemas/ListSettings
+  DriversHeaderUpload:
+    $ref: ./common.yaml#/schemas/EntityHeaderUpload
+  DriversHeaderBinary:
+    $ref: ./common.yaml#/schemas/EntityHeaderBinary
+  DriversCreateForm:
+    type: object
+    additionalProperties: false
+    required:
+      - data
+    properties:
+      data:
+        $ref: "./common.yaml#/schemas/NormalizedDriversCreateInput"
+      image:
+        type: string
+        format: binary
+  DriversDuplicate:
+    $ref: ./common.yaml#/schemas/ListDuplicateFields
+    description: Drivers duplication copies root metadata and audience defaults, without offered rides, assignments, image, administrators, archive state or source event membership.
+  DriversEventOption:
+    $ref: ./events.yaml#/schemas/EventPickerOption
+  DriversEventOptions:
+    $ref: ./events.yaml#/schemas/EventPickerOptions
+paths:
+  /drivers-lists/create-entry:
+    get:
+      operationId: getDriversCreateEntry
+      x-surveyor-command:
+        retryPolicy: read
+        precondition: none
+      summary: Read account-only creation admission and public form context
+      security: []
+      parameters:
+        - $ref: "./common.yaml#/parameters/Context"
+        - $ref: "./common.yaml#/parameters/Locale"
+        - name: returnTo
+          in: query
+          schema:
+            type: string
+            maxLength: 2048
+        - name: eventId
+          in: query
+          description: Optional contextual selection; the controller omits rejected targets.
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Server-owned page admission
+          content:
+            application/json:
+              schema:
+                $ref: "./drivers.yaml#/schemas/DriversCreateEntry"
+        default:
+          $ref: "./common.yaml#/responses/Problem"
+  /drivers-lists/{listId}/entry:
+    get:
+      operationId: getDriversResourceEntry
+      x-surveyor-command:
+        retryPolicy: read
+        precondition: none
+      summary: Read detail or guest-entry admission without disclosing protected list data
+      security: []
+      parameters:
+        - $ref: "./common.yaml#/parameters/Context"
+        - $ref: "./common.yaml#/parameters/Locale"
+        - $ref: "./common.yaml#/parameters/ListId"
+        - name: view
+          in: query
+          required: true
+          schema:
+            type: string
+            enum:
+              - detail
+              - guest
+      responses:
+        "200":
+          description: Server-owned page admission
+          content:
+            application/json:
+              schema:
+                $ref: "./drivers.yaml#/schemas/DriversResourceEntry"
+        default:
+          $ref: "./common.yaml#/responses/Problem"
+  /drivers-lists/{listId}/guest:
+    get:
+      operationId: getDriversGuestEntry
+      x-surveyor-command:
+        retryPolicy: read
+        precondition: none
+      summary: get Drivers Guest Entry
+      security: []
+      parameters:
+        - $ref: "./common.yaml#/parameters/Context"
+        - $ref: "./common.yaml#/parameters/Locale"
+        - $ref: "./common.yaml#/parameters/ListId"
+      responses:
+        "200":
+          description: Confirmed operation result
+          headers:
+            X-Surveyor-Context:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "./auth.yaml#/schemas/GuestEntry"
+        default:
+          $ref: "./common.yaml#/responses/Problem"
+    post:
+      operationId: registerDriversGuest
+      x-surveyor-command:
+        retryPolicy: reconcile-only
+        precondition: none
+      summary: register Drivers Guest
+      security: []
+      parameters:
+        - $ref: "./common.yaml#/parameters/Context"
+        - $ref: "./common.yaml#/parameters/Locale"
+        - $ref: "./common.yaml#/parameters/Csrf"
+        - $ref: "./common.yaml#/parameters/ListId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "./auth.yaml#/schemas/GuestRegistrationInput"
+      responses:
+        "200":
+          description: Confirmed operation result
+          headers:
+            X-Surveyor-Context:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "./auth.yaml#/schemas/IdentityResult"
+        default:
+          $ref: "./common.yaml#/responses/Problem"
+  /drivers-lists/{listId}:
+    get:
+      operationId: getDriversList
+      x-surveyor-command:
+        retryPolicy: read
+        precondition: none
+      summary: Read an authorized drivers list
+      parameters:
+        - $ref: "./common.yaml#/parameters/Context"
+        - $ref: "./common.yaml#/parameters/Locale"
+        - $ref: "./common.yaml#/parameters/ListId"
+        - $ref: "./common.yaml#/parameters/IfNoneMatch"
+      responses:
+        "200":
+          description: Current authorized representation
+          headers:
+            X-Surveyor-Context:
+              schema:
+                type: string
+            Content-Language:
+              schema:
+                type: string
+            ETag:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "./drivers.yaml#/schemas/DriversListView"
+        "304":
+          description: Authorized representation unchanged; no response body
+        default:
+          $ref: "./common.yaml#/responses/Problem"
+    delete:
+      operationId: deleteDriversList
+      x-surveyor-command:
+        retryPolicy: reconcile-only
+        precondition: none
+      summary: delete Drivers List
+      description: Requires Read and Delete on the list. An applicable Everyone grant can admit a visitor without an active Profile.
+      security: []
+      parameters:
+        - $ref: "./common.yaml#/parameters/Context"
+        - $ref: "./common.yaml#/parameters/Locale"
+        - $ref: "./common.yaml#/parameters/ListId"
+        - $ref: "./common.yaml#/parameters/Csrf"
+      responses:
+        "200":
+          description: Authorized operation result
+          content:
+            application/json:
+              schema:
+                $ref: "./common.yaml#/schemas/MutationResult"
+        default:
+          $ref: "./common.yaml#/responses/Problem"
+  /drivers-lists/{listId}/metadata:
+    get:
+      operationId: getDriversMetadata
+      x-surveyor-command:
+        retryPolicy: read
+        precondition: none
+      summary: Read only editable drivers metadata
+      parameters:
+        - $ref: "./common.yaml#/parameters/Context"
+        - $ref: "./common.yaml#/parameters/Locale"
+        - $ref: "./common.yaml#/parameters/ListId"
+        - $ref: "./common.yaml#/parameters/IfNoneMatch"
+      responses:
+        "200":
+          description: Current authorized representation
+          headers:
+            X-Surveyor-Context:
+              schema:
+                type: string
+            Content-Language:
+              schema:
+                type: string
+            ETag:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "./drivers.yaml#/schemas/DriversMetadata"
+        "304":
+          description: Authorized representation unchanged; no response body
+        default:
+          $ref: "./common.yaml#/responses/Problem"
+    patch:
+      operationId: updateDriversMetadata
+      x-surveyor-command:
+        retryPolicy: reconcile-only
+        precondition: metadata
+      summary: Update selected drivers metadata with an exact edit precondition
+      parameters:
+        - $ref: "./common.yaml#/parameters/Context"
+        - $ref: "./common.yaml#/parameters/Locale"
+        - $ref: "./common.yaml#/parameters/ListId"
+        - $ref: "./common.yaml#/parameters/Csrf"
+        - $ref: "./common.yaml#/parameters/IfMatch"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "./drivers.yaml#/schemas/DriversMetadataPatch"
+      responses:
+        "200":
+          description: Current authorized representation
+          headers:
+            X-Surveyor-Context:
+              schema:
+                type: string
+            Content-Language:
+              schema:
+                type: string
+            ETag:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "./drivers.yaml#/schemas/DriversMetadata"
+        default:
+          $ref: "./common.yaml#/responses/Problem"
+  /drivers-lists/{listId}/description:
+    get:
+      operationId: getDriversDescription
+      x-surveyor-command:
+        retryPolicy: read
+        precondition: none
+      summary: Read only the independently granted description field
+      parameters:
+        - $ref: "./common.yaml#/parameters/Context"
+        - $ref: "./common.yaml#/parameters/Locale"
+        - $ref: "./common.yaml#/parameters/ListId"
+        - $ref: "./common.yaml#/parameters/IfNoneMatch"
+      responses:
+        "200":
+          description: Current independently authorized field baseline
+          headers:
+            ETag:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "./drivers.yaml#/schemas/DriversDescriptionBaseline"
+        "304":
+          description: Authorized baseline unchanged; no response body
+        default:
+          $ref: "./common.yaml#/responses/Problem"
+    patch:
+      operationId: updateDriversDescription
+      x-surveyor-command:
+        retryPolicy: reconcile-only
+        precondition: metadata
+      summary: Update only the independently granted description field
+      parameters:
+        - $ref: "./common.yaml#/parameters/Context"
+        - $ref: "./common.yaml#/parameters/Locale"
+        - $ref: "./common.yaml#/parameters/ListId"
+        - $ref: "./common.yaml#/parameters/Csrf"
+        - $ref: "./common.yaml#/parameters/IfMatch"
+      responses:
+        "200":
+          description: Updated description field baseline
+          headers:
+            ETag:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "./drivers.yaml#/schemas/DriversDescriptionBaseline"
+        default:
+          $ref: "./common.yaml#/responses/Problem"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "./drivers.yaml#/schemas/DriversDescriptionPatch"
+  /drivers-lists/{listId}/items/{itemId}/self-assignment:
+    put:
+      operationId: assignDriversItem
+      x-surveyor-command:
+        retryPolicy: natural-idempotent
+        precondition: none
+      summary: Idempotently take a drivers item as the active profile
+      parameters:
+        - $ref: "./common.yaml#/parameters/Context"
+        - $ref: "./common.yaml#/parameters/Locale"
+        - $ref: "./common.yaml#/parameters/ListId"
+        - $ref: "./common.yaml#/parameters/ItemId"
+        - $ref: "./common.yaml#/parameters/Csrf"
+      responses:
+        "200":
+          description: Current authorized representation
+          headers:
+            X-Surveyor-Context:
+              schema:
+                type: string
+            Content-Language:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "./drivers.yaml#/schemas/DriversAssignmentResult"
+        default:
+          $ref: "./common.yaml#/responses/Problem"
+    delete:
+      operationId: unassignDriversItem
+      x-surveyor-command:
+        retryPolicy: natural-idempotent
+        precondition: none
+      summary: Remove the active profile's drivers commitment
+      parameters:
+        - $ref: "./common.yaml#/parameters/Context"
+        - $ref: "./common.yaml#/parameters/Locale"
+        - $ref: "./common.yaml#/parameters/ListId"
+        - $ref: "./common.yaml#/parameters/ItemId"
+        - $ref: "./common.yaml#/parameters/Csrf"
+      responses:
+        "200":
+          description: Current authorized representation
+          headers:
+            X-Surveyor-Context:
+              schema:
+                type: string
+            Content-Language:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "./drivers.yaml#/schemas/DriversAssignmentResult"
+        default:
+          $ref: "./common.yaml#/responses/Problem"
+  /drivers-lists/create-context:
+    get:
+      operationId: getDriversCreateContext
+      x-surveyor-command:
+        retryPolicy: read
+        precondition: none
+      summary: get Drivers Create Context
+      parameters:
+        - $ref: "./common.yaml#/parameters/Context"
+        - $ref: "./common.yaml#/parameters/Locale"
+      responses:
+        "200":
+          description: Authorized operation result
+          content:
+            application/json:
+              schema:
+                $ref: "./common.yaml#/schemas/NormalizedPermissionCreationContext"
+        default:
+          $ref: "./common.yaml#/responses/Problem"
+  /drivers-lists:
+    post:
+      operationId: createDriversList
+      x-surveyor-command:
+        retryPolicy: reconcile-only
+        precondition: none
+      summary: create Drivers List
+      parameters:
+        - $ref: "./common.yaml#/parameters/Context"
+        - $ref: "./common.yaml#/parameters/Locale"
+        - $ref: "./common.yaml#/parameters/Csrf"
+      responses:
+        "201":
+          description: Authorized operation result
+          content:
+            application/json:
+              schema:
+                $ref: "./drivers.yaml#/schemas/DriversCreated"
+        default:
+          $ref: "./common.yaml#/responses/Problem"
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              $ref: "./drivers.yaml#/schemas/DriversCreateForm"
+            encoding:
+              data:
+                contentType: application/json
+  /drivers-lists/events:
+    get:
+      operationId: searchDriversEvents
+      x-surveyor-command:
+        retryPolicy: read
+        precondition: none
+      summary: search Drivers Events
+      parameters:
+        - $ref: "./common.yaml#/parameters/Context"
+        - $ref: "./common.yaml#/parameters/Locale"
+        - name: q
+          in: query
+          required: false
+          schema:
+            $ref: "./events.yaml#/schemas/EventPickerQuery/properties/q"
+        - name: from
+          in: query
+          required: false
+          schema:
+            $ref: "./events.yaml#/schemas/EventPickerQuery/properties/from"
+        - name: to
+          in: query
+          required: false
+          schema:
+            $ref: "./events.yaml#/schemas/EventPickerQuery/properties/to"
+        - name: period
+          in: query
+          required: false
+          schema:
+            $ref: "./events.yaml#/schemas/EventPickerQuery/properties/period"
+        - name: archive
+          in: query
+          required: false
+          schema:
+            $ref: "./events.yaml#/schemas/EventPickerQuery/properties/archive"
+        - name: deadline
+          in: query
+          required: false
+          schema:
+            $ref: "./events.yaml#/schemas/EventPickerQuery/properties/deadline"
+        - name: cursor
+          in: query
+          required: false
+          schema:
+            $ref: "./events.yaml#/schemas/EventPickerQuery/properties/cursor"
+        - name: selectedId
+          in: query
+          required: false
+          schema:
+            $ref: "./events.yaml#/schemas/EventPickerQuery/properties/selectedId"
+      responses:
+        "200":
+          description: Authorized operation result
+          content:
+            application/json:
+              schema:
+                $ref: "./events.yaml#/schemas/EventPickerOptions"
+        default:
+          $ref: "./common.yaml#/responses/Problem"
+  /drivers-lists/{listId}/duplicate:
+    get:
+      operationId: getDriversDuplicate
+      x-surveyor-command:
+        retryPolicy: read
+        precondition: none
+      summary: get Drivers Duplicate
+      parameters:
+        - $ref: "./common.yaml#/parameters/Context"
+        - $ref: "./common.yaml#/parameters/Locale"
+        - $ref: "./common.yaml#/parameters/ListId"
+        - name: eventId
+          in: query
+          description: Optional destination selection, independently authorized rather than copied from the source.
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Authorized operation result
+          content:
+            application/json:
+              schema:
+                $ref: "./common.yaml#/schemas/NormalizedDriversDuplicate"
+        default:
+          $ref: "./common.yaml#/responses/Problem"
+  /drivers-lists/{listId}/settings:
+    get:
+      operationId: getDriversSettings
+      x-surveyor-command:
+        retryPolicy: read
+        precondition: none
+      summary: get Drivers Settings
+      parameters:
+        - $ref: "./common.yaml#/parameters/Context"
+        - $ref: "./common.yaml#/parameters/Locale"
+        - $ref: "./common.yaml#/parameters/ListId"
+      responses:
+        "200":
+          description: Authorized operation result
+          content:
+            application/json:
+              schema:
+                $ref: "./drivers.yaml#/schemas/DriversSettings"
+        default:
+          $ref: "./common.yaml#/responses/Problem"
+  /drivers-lists/{listId}/items:
+    post:
+      operationId: createDriversItem
+      x-surveyor-command:
+        retryPolicy: reconcile-only
+        precondition: none
+      summary: create Drivers Item
+      parameters:
+        - $ref: "./common.yaml#/parameters/Context"
+        - $ref: "./common.yaml#/parameters/Locale"
+        - $ref: "./common.yaml#/parameters/ListId"
+        - $ref: "./common.yaml#/parameters/Csrf"
+      responses:
+        "201":
+          description: Authorized operation result
+          content:
+            application/json:
+              schema:
+                $ref: "./drivers.yaml#/schemas/DriversCreated"
+        default:
+          $ref: "./common.yaml#/responses/Problem"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "./drivers.yaml#/schemas/DriversNewItem"
+  /drivers-lists/{listId}/items/{itemId}/edit-baseline:
+    get:
+      operationId: getDriversItemEditBaseline
+      x-surveyor-command:
+        retryPolicy: read
+        precondition: none
+      summary: Read permitted item edit values independently of detail-page admission
+      parameters:
+        - $ref: "./common.yaml#/parameters/Context"
+        - $ref: "./common.yaml#/parameters/Locale"
+        - $ref: "./common.yaml#/parameters/ListId"
+        - $ref: "./common.yaml#/parameters/ItemId"
+        - $ref: "./common.yaml#/parameters/IfNoneMatch"
+      responses:
+        "200":
+          description: Current method-authorized item edit baseline
+          headers:
+            ETag:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "./drivers.yaml#/schemas/DriversItemEditBaseline"
+        "304":
+          description: Authorized edit baseline unchanged; no response body
+        default:
+          $ref: "./common.yaml#/responses/Problem"
+  /drivers-lists/{listId}/items/{itemId}:
+    patch:
+      operationId: updateDriversItem
+      x-surveyor-command:
+        retryPolicy: reconcile-only
+        precondition: item
+      summary: update Drivers Item
+      parameters:
+        - $ref: "./common.yaml#/parameters/Context"
+        - $ref: "./common.yaml#/parameters/Locale"
+        - $ref: "./common.yaml#/parameters/ListId"
+        - $ref: "./common.yaml#/parameters/ItemId"
+        - $ref: "./common.yaml#/parameters/Csrf"
+        - $ref: "./common.yaml#/parameters/IfMatch"
+      responses:
+        "200":
+          description: Authorized operation result
+          content:
+            application/json:
+              schema:
+                $ref: "./common.yaml#/schemas/MutationResult"
+        default:
+          $ref: "./common.yaml#/responses/Problem"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "./drivers.yaml#/schemas/DriversItemPatch"
+    delete:
+      operationId: deleteDriversItem
+      x-surveyor-command:
+        retryPolicy: reconcile-only
+        precondition: none
+      summary: delete Drivers Item
+      parameters:
+        - $ref: "./common.yaml#/parameters/Context"
+        - $ref: "./common.yaml#/parameters/Locale"
+        - $ref: "./common.yaml#/parameters/ListId"
+        - $ref: "./common.yaml#/parameters/ItemId"
+        - $ref: "./common.yaml#/parameters/Csrf"
+      responses:
+        "200":
+          description: Authorized operation result
+          content:
+            application/json:
+              schema:
+                $ref: "./common.yaml#/schemas/MutationResult"
+        default:
+          $ref: "./common.yaml#/responses/Problem"
+  /drivers-lists/{listId}/item-order:
+    get:
+      operationId: getDriversItemOrderBaseline
+      x-surveyor-command:
+        retryPolicy: read
+        precondition: none
+      summary: Read permitted order values independently of detail-page admission
+      parameters:
+        - $ref: "./common.yaml#/parameters/Context"
+        - $ref: "./common.yaml#/parameters/Locale"
+        - $ref: "./common.yaml#/parameters/ListId"
+        - $ref: "./common.yaml#/parameters/IfNoneMatch"
+      responses:
+        "200":
+          description: Current method-authorized item order baseline
+          headers:
+            ETag:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "./drivers.yaml#/schemas/DriversOrderEditBaseline"
+        "304":
+          description: Authorized order baseline unchanged; no response body
+        default:
+          $ref: "./common.yaml#/responses/Problem"
+    put:
+      operationId: reorderDriversItems
+      x-surveyor-command:
+        retryPolicy: reconcile-only
+        precondition: order
+      summary: reorder Drivers Items
+      parameters:
+        - $ref: "./common.yaml#/parameters/Context"
+        - $ref: "./common.yaml#/parameters/Locale"
+        - $ref: "./common.yaml#/parameters/ListId"
+        - $ref: "./common.yaml#/parameters/Csrf"
+        - $ref: "./common.yaml#/parameters/IfMatch"
+      responses:
+        "200":
+          description: Authorized operation result
+          content:
+            application/json:
+              schema:
+                $ref: "./common.yaml#/schemas/MutationResult"
+        default:
+          $ref: "./common.yaml#/responses/Problem"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "./drivers.yaml#/schemas/DriversItemOrder"
+  /drivers-lists/{listId}/assignments/{assignmentId}:
+    delete:
+      operationId: deleteDriversAssignment
+      x-surveyor-command:
+        retryPolicy: reconcile-only
+        precondition: none
+      summary: delete Drivers Assignment
+      parameters:
+        - $ref: "./common.yaml#/parameters/Context"
+        - $ref: "./common.yaml#/parameters/Locale"
+        - $ref: "./common.yaml#/parameters/ListId"
+        - $ref: "./common.yaml#/parameters/AssignmentId"
+        - $ref: "./common.yaml#/parameters/Csrf"
+      responses:
+        "200":
+          description: Authorized operation result
+          content:
+            application/json:
+              schema:
+                $ref: "./common.yaml#/schemas/MutationResult"
+        default:
+          $ref: "./common.yaml#/responses/Problem"
+  /drivers-lists/{listId}/header/edit-baseline:
+    get:
+      operationId: getDriversHeaderBaseline
+      x-surveyor-command:
+        retryPolicy: read
+        precondition: none
+      summary: Read only the granted header comparison hash
+      parameters:
+        - $ref: "./common.yaml#/parameters/Context"
+        - $ref: "./common.yaml#/parameters/Locale"
+        - $ref: "./common.yaml#/parameters/ListId"
+        - $ref: "./common.yaml#/parameters/IfNoneMatch"
+      responses:
+        "200":
+          description: Current independently authorized field baseline
+          headers:
+            ETag:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "./drivers.yaml#/schemas/DriversHeaderBaseline"
+        "304":
+          description: Authorized baseline unchanged; no response body
+        default:
+          $ref: "./common.yaml#/responses/Problem"
+  /drivers-lists/{listId}/header:
+    put:
+      operationId: uploadDriversHeader
+      x-surveyor-command:
+        retryPolicy: reconcile-only
+        precondition: settings
+      summary: upload Drivers Header
+      parameters:
+        - $ref: "./common.yaml#/parameters/Context"
+        - $ref: "./common.yaml#/parameters/Locale"
+        - $ref: "./common.yaml#/parameters/ListId"
+        - $ref: "./common.yaml#/parameters/Csrf"
+        - $ref: "./common.yaml#/parameters/IfMatch"
+      responses:
+        "200":
+          description: Authorized operation result
+          content:
+            application/json:
+              schema:
+                $ref: "./common.yaml#/schemas/MutationResult"
+        default:
+          $ref: "./common.yaml#/responses/Problem"
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              $ref: "./drivers.yaml#/schemas/DriversHeaderUpload"
+    delete:
+      operationId: deleteDriversHeader
+      x-surveyor-command:
+        retryPolicy: reconcile-only
+        precondition: settings
+      summary: delete Drivers Header
+      parameters:
+        - $ref: "./common.yaml#/parameters/Context"
+        - $ref: "./common.yaml#/parameters/Locale"
+        - $ref: "./common.yaml#/parameters/ListId"
+        - $ref: "./common.yaml#/parameters/Csrf"
+        - $ref: "./common.yaml#/parameters/IfMatch"
+      responses:
+        "200":
+          description: Authorized operation result
+          content:
+            application/json:
+              schema:
+                $ref: "./common.yaml#/schemas/MutationResult"
+        default:
+          $ref: "./common.yaml#/responses/Problem"
+    get:
+      operationId: getDriversHeader
+      x-surveyor-command:
+        retryPolicy: read
+        precondition: none
+      summary: Read the authorized drivers header image
+      parameters:
+        - $ref: "./common.yaml#/parameters/Context"
+        - $ref: "./common.yaml#/parameters/Locale"
+        - $ref: "./common.yaml#/parameters/ListId"
+      responses:
+        "200":
+          description: Stored JPEG, PNG or GIF bytes; media policy is enforced by the file endpoint
+          content:
+            application/octet-stream:
+              schema:
+                $ref: "./drivers.yaml#/schemas/DriversHeaderBinary"
+        default:
+          $ref: "./common.yaml#/responses/Problem"
+  /drivers-lists/{listId}/archive:
+    post:
+      operationId: archiveDriversList
+      x-surveyor-command:
+        retryPolicy: reconcile-only
+        precondition: none
+      summary: archive Drivers List
+      parameters:
+        - $ref: "./common.yaml#/parameters/Context"
+        - $ref: "./common.yaml#/parameters/Locale"
+        - $ref: "./common.yaml#/parameters/ListId"
+        - $ref: "./common.yaml#/parameters/Csrf"
+      responses:
+        "200":
+          description: Authorized operation result
+          content:
+            application/json:
+              schema:
+                $ref: "./common.yaml#/schemas/MutationResult"
+        default:
+          $ref: "./common.yaml#/responses/Problem"
+  /drivers-lists/{listId}/restore:
+    post:
+      operationId: restoreDriversList
+      x-surveyor-command:
+        retryPolicy: reconcile-only
+        precondition: none
+      summary: restore Drivers List
+      parameters:
+        - $ref: "./common.yaml#/parameters/Context"
+        - $ref: "./common.yaml#/parameters/Locale"
+        - $ref: "./common.yaml#/parameters/ListId"
+        - $ref: "./common.yaml#/parameters/Csrf"
+      responses:
+        "200":
+          description: Authorized operation result
+          content:
+            application/json:
+              schema:
+                $ref: "./common.yaml#/schemas/MutationResult"
+        default:
+          $ref: "./common.yaml#/responses/Problem"

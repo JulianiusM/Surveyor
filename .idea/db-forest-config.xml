@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<!--
+  Retains the database-forest plugin's serialized tree for the two saved local IDE datasources.
+  Its entries refer to the connection UUIDs in dataSources.xml and describe plugin layout.
+  They do not select an application database, change schema definitions or run database work;
+  the serialized data payload remains plugin-owned.
+-->
+
+<project version="4">
+  <component name="db-forest-configuration">
+    <data version="2">.
+	----------------------------------------
+	1:0:b12c2cb1-2552-4c46-a30e-565bc22051bc
+	2:0:c080aff9-40f2-4e45-8c3b-ee37fa6bc9ef
+		.</data>
+  </component>
+</project>

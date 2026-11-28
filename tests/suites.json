@@ -1,0 +1,172 @@
+{
+  "databaseFreeIntegration": [
+    "tests/integration/api-routing.spec.ts",
+    "tests/integration/frontend-development-runtime.spec.ts",
+    "tests/integration/frontend-session-admission.spec.ts",
+    "tests/integration/shared-entity-routing.spec.ts"
+  ],
+  "nightlyVitest": {},
+  "sharedFeatureFiles": {
+    "tests/unit/operational-settings.spec.ts": [
+      "permissions",
+      "identity"
+    ]
+  },
+  "features": {
+    "permissions": [
+      "permission-",
+      "shared-permission-"
+    ],
+    "identity": [
+      "identity",
+      "profile",
+      "authentication",
+      "session",
+      "oidc",
+      "admin-search-rate-limit"
+    ],
+    "activity": [
+      "activity"
+    ],
+    "finance": [
+      "finance",
+      "invoice",
+      "organizer-invoices"
+    ],
+    "event": [
+      "event"
+    ],
+    "packing": [
+      "packing"
+    ],
+    "drivers": [
+      "drivers"
+    ],
+    "surveys": [
+      "survey"
+    ],
+    "migrations": [
+      "migration",
+      "entity-archival",
+      "item-owner-reference"
+    ],
+    "frontend": [
+      "frontend",
+      "help"
+    ],
+    "infrastructure": []
+  },
+  "groupOverrides": {
+    "tests/integration/permission-storage-legacy-profile-migration.spec.ts": "permission-history"
+  },
+  "groups": {
+    "permissions": [
+      "permissions"
+    ],
+    "permission-history": [],
+    "domains": [
+      "activity",
+      "finance",
+      "event",
+      "packing",
+      "drivers",
+      "surveys"
+    ],
+    "web": [
+      "identity",
+      "frontend",
+      "infrastructure"
+    ],
+    "migrations": [
+      "migrations"
+    ]
+  },
+  "ciE2EReason": "Every retained application test file runs in routine CI, including historical migrations, compiler/watchers and source-runtime checks. Documentation suites execute separately with advisory verdicts.",
+  "tooling": [
+    "scripts/tests/release-publication.test.mjs",
+    "scripts/tests/run-migration.test.mjs",
+    "scripts/tests/test-suites.test.mjs",
+    "scripts/tests/development-policy-check.test.mjs",
+    "scripts/tests/typeorm-index-generation.test.mjs"
+  ],
+  "nightlyTooling": [],
+  "advisoryTooling": "Documentation tests are included in complete workload execution and timing, with their own advisory verdicts outside required application acceptance.",
+  "advisoryToolingFiles": [
+    "scripts/tests/documentation-check.test.mjs",
+    "scripts/tests/documentation-advisory.test.mjs",
+    "scripts/tests/package-documentation.test.mjs"
+  ],
+  "nightlyE2E": [],
+  "integrationFileCostMs": {
+    "tests/integration/activity-plan-interlinking.spec.ts": 12000,
+    "tests/integration/activity-production-boundaries.spec.ts": 7000,
+    "tests/integration/activity-property-integrity.spec.ts": 5000,
+    "tests/integration/activity-v1-api.spec.ts": 45000,
+    "tests/integration/activity-workflows.spec.ts": 35000,
+    "tests/integration/authentication-workflows.spec.ts": 44000,
+    "tests/integration/drivers-v1-api.spec.ts": 15000,
+    "tests/integration/drivers-workflows.spec.ts": 2000,
+    "tests/integration/entity-archival-migration.spec.ts": 14000,
+    "tests/integration/entity-archival.spec.ts": 95000,
+    "tests/integration/entity-overview.spec.ts": 95000,
+    "tests/integration/entity-properties.spec.ts": 10000,
+    "tests/integration/event-api.spec.ts": 35000,
+    "tests/integration/event-workflows.spec.ts": 2000,
+    "tests/integration/finance-api.spec.ts": 61000,
+    "tests/integration/finance-permission-concurrency.spec.ts": 6000,
+    "tests/integration/free-text-limits.spec.ts": 2000,
+    "tests/integration/frontend-document-feedback.spec.ts": 7000,
+    "tests/integration/frontend-profile-administration.spec.ts": 7000,
+    "tests/integration/frontend-profile-workflows.spec.ts": 26000,
+    "tests/integration/invoice-admin-feedback.spec.ts": 5000,
+    "tests/integration/invoice-history-changes.spec.ts": 9000,
+    "tests/integration/invoice-proof-lifecycle.spec.ts": 22000,
+    "tests/integration/invoice-workflows.spec.ts": 78000,
+    "tests/integration/migration-write-conventions.spec.ts": 20000,
+    "tests/integration/organizer-invoices.spec.ts": 13000,
+    "tests/integration/packing-api.spec.ts": 15000,
+    "tests/integration/packing-coexistence.spec.ts": 1000,
+    "tests/integration/packing-management-api.spec.ts": 68000,
+    "tests/integration/packing-public-actions.spec.ts": 9000,
+    "tests/integration/permission-access-editor.spec.ts": 6000,
+    "tests/integration/permission-activity-coordination.spec.ts": 4000,
+    "tests/integration/permission-activity-recommendations.spec.ts": 10000,
+    "tests/integration/permission-activity-slots.spec.ts": 16000,
+    "tests/integration/permission-activity-text-roles.spec.ts": 4000,
+    "tests/integration/permission-administration.spec.ts": 9000,
+    "tests/integration/permission-archival.spec.ts": 9000,
+    "tests/integration/permission-association.spec.ts": 8000,
+    "tests/integration/permission-catalogue-retirement-storage.spec.ts": 1000,
+    "tests/integration/permission-change-review.spec.ts": 31000,
+    "tests/integration/permission-contributions.spec.ts": 5000,
+    "tests/integration/permission-conversion-preflight.spec.ts": 128000,
+    "tests/integration/permission-creation.spec.ts": 5000,
+    "tests/integration/permission-delivery.spec.ts": 39000,
+    "tests/integration/permission-discovery.spec.ts": 32000,
+    "tests/integration/permission-event-metadata.spec.ts": 4000,
+    "tests/integration/permission-identity-comparison.spec.ts": 1000,
+    "tests/integration/permission-information.spec.ts": 20000,
+    "tests/integration/permission-inspection.spec.ts": 2000,
+    "tests/integration/permission-links-management.spec.ts": 7000,
+    "tests/integration/permission-prepared-evaluation.spec.ts": 9000,
+    "tests/integration/permission-query-authorization.spec.ts": 82000,
+    "tests/integration/permission-read-admission.spec.ts": 1000,
+    "tests/integration/permission-reading.spec.ts": 8000,
+    "tests/integration/permission-source-connectivity.spec.ts": 1000,
+    "tests/integration/permission-source-loading.spec.ts": 4000,
+    "tests/integration/permission-source-projection.spec.ts": 146000,
+    "tests/integration/permission-storage-legacy-profile-migration.spec.ts": 567000,
+    "tests/integration/permission-storage-migration.spec.ts": 393000,
+    "tests/integration/permission-storage.spec.ts": 76000,
+    "tests/integration/permission-uuid-workflows.spec.ts": 19000,
+    "tests/integration/permission-workflows.spec.ts": 15000,
+    "tests/integration/retained-output-authorization.spec.ts": 7000,
+    "tests/integration/session-renewal.spec.ts": 1000,
+    "tests/integration/shared-permission-administration.spec.ts": 46000,
+    "tests/integration/survey-workflows.spec.ts": 1000,
+    "tests/integration/surveys-v1-api.spec.ts": 9000,
+    "tests/integration/uuid-canonicalization-migration.spec.ts": 42000
+  },
+  "integrationUnknownFileCostMs": 60000,
+  "integrationSchedulingCostBasis": "Measured file spans from the 2026-11-26 V2 native MariaDB Vitest reports, including recorded cases and in-file hooks. Values are rounded to the nearest second with a one-second minimum. The runner uses these estimates for assignment and order. New unmeasured files use the declared fallback."
+}

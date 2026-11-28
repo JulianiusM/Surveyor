@@ -1,3 +1,11 @@
+/**
+ * Selects maintainer-facing Help content browser checks for the advisory documentation runner.
+ * Inherit the application's disposable E2E initializer/server configuration, browser projects and environment, overriding only this
+ * corpus's test directory/match and list reporting.
+ * The inherited runner owns process/database setup and teardown; this configuration grants no installed-data mutation
+ * or application acceptance.
+ */
+
 /*
  * Copyright 2026 Julian Malovanij
  *

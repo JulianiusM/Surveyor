@@ -1,0 +1,193 @@
+# Active backlog only. Record each new actionable finding once in the matching collection.
+# Completed, closed and permanently deferred records are in documentation-remediation-history.yml.
+# That archive is reference evidence, not a work queue: do not automatically select, retry or request its items.
+# IMP-117 is closed as unreproducible; D04V and OPSV-001 through OPSV-007 are permanently deferred.
+schema_version: 1
+implementation_defects:
+  - id: OVERVIEW-MYSQL-REPEATED-VISIBILITY
+    status: open
+    discovered_on: 2026-11-17
+    severity: medium
+    owner: Overview persistence maintainers
+    title: Repeated Overview visibility requests can fail on MySQL
+    implementation_evidence:
+      - src/backend/modules/database/services/UserService.ts
+      - src/backend/modules/entityArchival.ts
+      - tests/integration/packing-management-api.spec.ts
+    evidence:
+      - The existing mixed Overview scenario fails on MySQL during repeated private placement writes,
+        with TypeORM reporting that its input entity has no ID during generated-value hydration.
+      - The same complete file passes that scenario on MariaDB. The visibility writer, mapped entity
+        and scenario are unchanged by the current permission implementation.
+      - Source tracing identifies the native upsert hydration branch as the probable cause;
+        the MySQL result packet was not captured, so a zero generated ID remains an inference.
+    closes_when:
+      - A separately authorized repair preserves actor and root admission, private compound identity,
+        native write and tracking semantics, transaction rollback and unchanged repeated-write assertions.
+      - Current supported-engine evidence proves initial, changed, repeated and default-removal behavior
+        without suppressing native errors, fabricating identifiers or replaying mutations.
+    disposition: Outside the approved permission implementation delta; retain the failed MySQL evidence
+      and passing MariaDB result. No persistence remedy is authorized or implemented by this record.
+findings:
+  - id: HISTORICAL-GUEST-UPGRADE-AND-AUTOMATIC-SETUP
+    status: open
+    discovered_on: 2026-11-26
+    severity: high
+    category: migration
+    owner: Database migration maintainers
+    title: Investigate migration-only setup and lossless upgrades, including historical Guest states
+    implementation_evidence:
+      - docs/permission-rework/AUTHORIZATION.md
+      - docs/UPGRADING.md
+      - migrationDataSource.ts
+      - src/backend/migrations/1794787200000-CanonicalUuidPermissionStorage.ts
+    evidence:
+      - The shipped Guest migration was deliberately retired after the production installation was upgraded,
+        partly manually. C1 sets the recorded baseline as the direct-upgrade floor, subject to schema and history proof.
+      - An older schema uses integer Guest keys and resource-scoped guest links. The current application uses
+        UUID Guest keys and a different credential scope.
+    closes_when:
+      - Identify feasible native setup and ordered upgrade paths without schema synchronization.
+      - Retain the earlier Guest identity and credential incompatibilities as historical evidence.
+      - Define setup for an empty database and safe continuation for qualified partial and completed
+        database states at the original checkpoint on MariaDB and MySQL.
+      - Present separately reviewable options and verification needs before changing any startup or migration
+        behavior. Preserve existing data and shipped migration identities.
+    disposition: Scheduled for this reconciliation as investigation and design. Startup integration,
+      migration registry changes and installed execution retain their separate approval boundaries.
+  - id: PERMISSION-EVENT-REWORK-DEFAULTS
+    status: open
+    discovered_on: 2026-11-18
+    severity: medium
+    category: permission-rework
+    owner: Event rework maintainers
+    title: Define and adopt the final Event permission catalogue and creation defaults
+    implementation_evidence:
+      - src/backend/modules/lib/permissions.ts
+      - src/backend/modules/permissions/catalogue/defaults.ts
+      - src/backend/modules/event/management/metadata.ts
+      - src/backend/modules/event/participation/registration.ts
+      - docs/permission-rework/AUTHORIZATION.md
+      - docs/permission-rework/CONVERSION_BASELINE.md
+    evidence:
+      - Event v054 selects 21 declarations, the Registration starter and the finite linked-tool
+        inheritance selection. Prepared creation, Duplicate and recovery adopt the Registration starter.
+      - The Casual starter and future-only declarations are prepared; the Event rework owns their first
+        native use. The current organizer date correction, deadline-link management and independent
+        connection inspection have prepared guards. Existing link receiving and cutover callers still
+        need their exact v054 permission binding.
+      - The read-only converter refuses affected legacy bits where no exact approved v054 mapping exists.
+    closes_when:
+      - Verify the selected defaults in current Registration creation, Duplicate and recovery. Keep
+        the independently tested Casual starter ready for its future owner.
+      - Verify exact v054 permission binding on existing Event callers and resolve conversion before
+        the separately approved activation procedure.
+    disposition: Current attendance, roster, ordinary cards, link management and participant PDF have prepared bindings. Complete the remaining current hosts before conversion and activation.
+  - id: PERMISSION-FINANCE-INDEPENDENT-AUTHORITY
+    status: open
+    discovered_on: 2026-11-19
+    severity: medium
+    category: permission-rework
+    owner: Finance maintainers
+    title: Define Finance-owned permission authority and resolve legacy organizer conversion
+    implementation_evidence:
+      - src/backend/modules/invoice/authority.ts
+      - src/backend/controller/eventPoolController.ts
+      - src/backend/modules/event/participation/registration.ts
+      - src/backend/migrations/1795564800000-ConvertPermissions.ts
+    evidence:
+      - Legacy organizer Finance uses Event Admin and Manage Assignments for reads and Manage Assignments for
+        commands. The temporary prepared panel and commands use Configure Event with ordinary Read.
+      - Attendance admission remains independent of Finance. Participant Finance and own proofs retain their own rules.
+      - The durable Finance permission model and conversion of existing sources remain unresolved.
+    closes_when:
+      - Define the separate Finance entity's ownership, delegated operations and information boundaries through
+        an explicitly approved design.
+      - Resolve each affected legacy source without silently widening or losing existing effective authority.
+        Verify independent organizer, participant, proof and owner-change behavior at actual Finance callers.
+    disposition: Interim prepared Event binding only. This item leaves permanent Finance authority, legacy
+      conversion and installed activation open.
+  - id: PERF-PERMISSION-MIXED-BASELINE
+    status: open
+    discovered_on: 2026-11-17
+    severity: medium
+    category: permission-performance
+    owner: permission source and query maintainers
+    title: Permission latency objective remains unmet despite improved admission
+    implementation_evidence:
+      - src/backend/modules/database/services/EntityAdminService.ts
+      - docs/permission-rework/history/HISTORY.md
+    evidence:
+      - Both supported-engine cold baselines complete 800 of 1000 requests and return 200 controlled
+        unavailable results; successful p99 is 7.856 seconds on MariaDB and 8.409 seconds on MySQL.
+      - A representative 100-key source query has 108 UNION operations and expensive EXPLAIN planning.
+        These loaded-host observations have no matched pre-UUID baseline and establish no live-route regression.
+      - Approved improvements now complete every request in the latest five 1000-request waves on both
+        engines with no failures or oracle mismatches. Cold p99 is 472 ms MariaDB and 509 ms MySQL;
+        genuine warm repeats use zero SQL but still have p99 of 28 and 18 ms respectively.
+      - Current 100-key SQL has eight UNION ALL branches and EXPLAIN takes about 11 and 16 ms.
+        Local service improvements do not establish the general few-millisecond objective or normalized HTTP adoption.
+    closes_when:
+      - Separately authorized improvements preserve snapshot, identity, complete-source and permission semantics.
+      - Newly authorized representative mixed and collection measurements establish the intended capacity
+        and latency, reporting every failure and successful percentile without hiding cold or expired work.
+    disposition: Approved changes and scoped correctness proof are complete; general latency acceptance
+      remains open. Evidence is consolidated in permission history.
+  - id: PERF-UUID-MARIADB-PREFLIGHT
+    status: open
+    discovered_on: 2026-11-17
+    severity: medium
+    category: migration-performance
+    owner: UUID migration maintainers
+    title: MariaDB canonical UUID preflight scales poorly on clean predecessor graphs
+    implementation_evidence:
+      - src/backend/migrations/1794787200000-CanonicalUuidPermissionStorage.ts
+      - docs/permission-rework/history/HISTORY.md
+    evidence:
+      - Actual stopped-writer preparation on six-table disposable graphs took 444, 1788 and 39167 ms
+        on MariaDB for 100, 1000 and 5000 rows per table; MySQL took 583, 775 and 885 ms.
+        All independent row-preservation and FK restoration checks passed.
+      - Five transformed canonical orphan joins are a candidate cost. Analogous EXPLAIN evidence
+        replaces parent PRIMARY lookup with index scan and block nested-loop access; whole-phase
+        timings do not establish each query's contribution or an installed-data downtime estimate.
+      - Small old-versus-aggregate validity probes have mixed results and do not justify a production change.
+    impact: Larger stopped-writer conversions may have substantial preparation cost; the bounded fixture
+      does not establish an installed distribution or unsafe migration behavior.
+    closes_when:
+      - Newly authorized representative assessment identifies actual query costs and establishes
+        acceptable preparation latency on both engines.
+      - Any later correction preserves legacy UUID equivalence, full-row reconciliation, exact evidence,
+        orphan refusals and actual design/installed-operation approval boundaries.
+    disposition: Assessment complete with an unresolved scaling finding; approved storage and lossless
+      probes remain in place. No further run or installed operation is authorized by this record.
+  - id: TEST-LOCAL-RUNTIME-VERIFICATION
+    status: blocked
+    discovered_on: 2026-10-29
+    severity: medium
+    category: ide-verification
+    owner: development tooling maintainers
+    title: Two current-source WebStorm inspections still time out
+    implementation_evidence:
+      - tests/integration/authentication-workflows.spec.ts
+      - src/backend/migrations/1786335515684-AddRegistrationDeadlineSettings.ts
+    evidence:
+      - Fresh current-source inspections, including a 120-second request and an alternative IDE
+        lint retry, still report timedOut true for the authentication workflow test and provide no
+        complete inspection.
+      - Every other previously unavailable inspection is complete. Activity's three unused contract
+        parameters now follow the existing Event underscore convention with accurate JSDoc; its
+        fresh 120-second inspection returns zero diagnostics without a timedOut field.
+      - The corrected registration-settings migration also returns timedOut true with no completed
+        diagnostics after fresh 60-second and 120-second requests. Its real migration tests, server
+        build, typechecking and fresh two-file Sonar analysis pass; this is a tool-verification gap.
+    impact: The requested WebStorm inventory remains incomplete for these two files. An inspection
+      timeout establishes neither a source defect nor a successful inspection.
+    closes_when:
+      - Obtain completed current-source WebStorm inspections for the two named files
+        and classify its actual findings against source and runtime boundaries.
+      - Report any still-unavailable inspection separately; register a new concrete source defect
+        only when evidence establishes it.
+    disposition: Only this named IDE inventory is blocked on tool availability. Completed Activity,
+      runtime and Sonar verification are not queued again. Permanently deferred D04V and OPSV
+      rehearsals remain excluded from automatic work selection.
+work_packages: []

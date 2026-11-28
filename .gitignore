@@ -1,3 +1,9 @@
+# Owns Surveyor's repository-wide exclusions for local state and reproducible outputs.
+# The grouped rules retain IDE/tool caches, credentials, disposable test/browser reports,
+# uploads and generated build/API/localization/style files outside authored tracked source.
+# Ignore patterns control Git discovery only; generators and runtime owners still determine
+# how those files are produced and used. Shared IDE-local exclusions also live in .idea/.gitignore.
+
 ### JetBrains+all template
 # Covers JetBrains IDEs: IntelliJ, RubyMine, PhpStorm, AppCode, PyCharm, CLion, Android Studio, WebStorm and Rider
 # Reference: https://intellij-support.jetbrains.com/hc/en-us/articles/206544839
@@ -193,6 +199,7 @@ dist
 
 # Gatsby files
 .cache/
+
 # Comment in the public line in if your project uses Gatsby and not Next.js
 # https://nextjs.org/blog/next-9-1#public-directory-support
 # public
@@ -272,15 +279,32 @@ $RECYCLE.BIN/
 
 settings.csv
 
-src/public/js/**/*.gen.js
-src/public/js/**/*.gen.js.map
+src/public/style/print.css
+src/public/style/print.css.map
 
-src/public/style/**/*.css
-src/public/style/**/*.css.map
+# Optional Sass IDE output; Vite consumes the authored Sass and pilot.css directly.
+src/frontend/styles/accordion.css
+src/frontend/styles/application.css
+src/frontend/styles/help.css
+src/frontend/styles/style.css
+src/frontend/styles/timezone-select.css
 
 src.zip
 /playwright.config.js
 /scripts/e2e.db.init.js
-/src/modules/database/__index__.ts
+/src/backend/modules/database/__index__.ts
+/.generated/
+/src/types/shared/api/
+/src/types/shared/LocalizationTypes.d.ts
+/src/common/localization/generated/
 /uploads/
+
+# Generated application-test and advisory documentation reports.
+/artifacts/
 test_output.txt
+
+# Runtime choice data is generated from the authored API enums.
+/src/common/generated/domainChoices.ts
+
+# Credential policy limits are generated from the authored NewPassword schema.
+/src/common/generated/passwordPolicy.ts

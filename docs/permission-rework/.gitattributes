@@ -1,0 +1,4 @@
+# Preserve audited source and frozen history hashes across checkouts.
+/concept-input/SURVEYOR_PERMISSION_CONCEPT_2026_10_27.txt -text
+/concept-input/DECISIONS_2026_10_27.json -text
+/history/IMPLEMENTATION_PLAN_2026_11_05.txt -text

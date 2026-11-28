@@ -5,11 +5,11 @@ documentation-metadata
 audience: maintainers; documentation contributors
 owner: survey-feature and permission-system maintainers
 status: current
-last-verified: 2026-09-05
+last-verified: 2026-10-14
 verification-baseline: docs-baseline-2026-09-05-d00
-verification-scope: maintainer-confirmed-product-contract-and-static-behavior
-source-anchors: src/routes/survey.ts; src/controller/surveyController.ts; src/views/surveyor/survey-create.pug; src/middleware/guestFlowFactory.ts; src/modules/lib/permissions.ts; docs/documentation-remediation.yml
-next-review: D03
+verification-scope: editorial dependency disposition against the backlog and advisory documentation policy; original technical decision retained without new runtime verification
+source-anchors: src/backend/controller/surveyController.ts; src/backend/modules/lib/permissions.ts; docs/backlog/documentation-remediation-history.yml; docs/policies/DOCUMENTATION_POLICY.md; src/frontend/; src/backend/routes/api/v1/
+next-review: survey-permission-or-access-model-change
 -->
 
 ## Decision status
@@ -26,9 +26,9 @@ This record changes documentation state only. It does not modify the survey impl
 
 The survey feature follows its own participation and access flow:
 
-- `src/views/surveyor/survey-create.pug` contains the survey fields and date-combination controls, but no permission matrix.
-- `src/controller/surveyController.ts` creates the survey and combinations without saving general audience permissions.
-- `src/routes/survey.ts` exposes survey-specific participation actions such as voting and adding combinations.
+- `survey-create.pug` (the retired native owner) contains the survey fields and date-combination controls, but no permission matrix.
+- `src/backend/controller/surveyController.ts` creates the survey and combinations without saving general audience permissions.
+- `survey.ts` (the retired native owner) exposes survey-specific participation actions such as voting and adding combinations.
 - The shared creation router may provide permission-related view metadata, but a feature participates in the permission
   system only when its view, controller, routes, and persistence model consume that capability.
 
@@ -63,8 +63,22 @@ other areas remain confined to migration-control records under the documentation
 
 ## Gate effect
 
+**Historical dependency disposition (2026-09-05):**
+
 `DEC-005` no longer blocks D03 or D09. D03 is ready but remains held until the decision wave is complete. D09 remains
 blocked by D01, D03, and `DEC-001`.
 
+**Current disposition (2026-10-14, maintainer-approved editorial correction):** the
+[historical backlog](../backlog/documentation-remediation-history.yml) records D01, D03 and D09 as done and `DEC-001`/`DEC-005`
+as resolved. The paragraph above preserves the original dependency history. Documentation review is advisory under
+the [documentation policy](../policies/DOCUMENTATION_POLICY.md#documentation-is-never-a-delivery-gate); it does not
+block application delivery. The survey permission exception and its technical decision remain unchanged.
+
 This decision is reopened only if surveys intentionally adopt the general permission system or their feature-specific
 access model is redesigned.
+
+## P11 evidence reconciliation (2026-10-25)
+
+The explicitly requested cutover retires the native template/route owners identified in the original implementation
+evidence. Their source remains in Git history. The decision itself is unchanged; current component and versioned
+adapter consumers reuse the same controller/domain policy. Source anchors above identify retained owners.

@@ -1,158 +1,125 @@
+/**
+ * Exercises the production scalar admission helpers shared by list/search endpoints without HTTP or database setup.
+ * Endpoint-specific defaults and caps are supplied explicitly to distinguish numeric coercion from minimum/maximum
+ * admission.
+ * Search examples protect ordinary names and addresses while rejecting broad short inputs, wildcard characters and
+ * statement fragments.
+ * These assertions establish the helper contract; endpoint authorization and parameter-schema integration remain with
+ * their respective suites.
+ */
+
 import {describe, expect, it} from 'vitest';
-import {APIError} from '../../src/modules/lib/errors';
-import {enforceAssignmentItemScope} from '../../src/middleware/assignFlowFactory';
-import {coerceLimit, enforceChildResourceScope, performAPIAction, SQL_ALLOW_LIST} from '../../src/modules/lib/util';
-import {createApiActionCase, createApiRequest, createRecordingAction} from '../factories/apiActionFactory';
+import {coerceLimit, SQL_ALLOW_LIST} from '../../src/backend/modules/lib/util';
 import {createQueryLimitCase} from '../factories/queryLimitFactory';
 
+/**
+ * Inspect the actual shared scalar limit and search-expression helpers used by API callers.
+ * Nested groups supply endpoint-specific bounds and literal admitted/refused search examples independently.
+ * These pure helper checks establish no endpoint authorization, HTTP parameter decoding or database query execution.
+ */
 describe('API contract behavior suite', () => {
-    describe('authenticated API action guard', () => {
-        // Canary: protects a high-value production behavior while avoiding private implementation details.
-        it('passes the request body and profile id to protected API actions', async () => {
-            const apiCase = createApiActionCase();
-            const action = createRecordingAction();
 
-            await performAPIAction(apiCase.request, action);
-
-            expect(action.calls).toEqual([{body: apiCase.expectedBody, profileId: apiCase.expectedProfileId}]);
-        });
-
-        // Canary: protects a high-value production behavior while avoiding private implementation details.
-        it('passes nested payloads without reshaping client input', async () => {
-            const request = createApiRequest({
-                profileId: 'profile-2',
-                body: {items: [{id: 'item-1', quantity: 2}], meta: {source: 'api'}},
-            });
-            const action = createRecordingAction();
-
-            await performAPIAction(request, action);
-
-            expect(action.calls).toEqual([{body: request.body, profileId: 'profile-2'}]);
-        });
-
-        // Canary: protects a high-value production behavior while avoiding private implementation details.
-        it('rejects protected actions without an authenticated profile', async () => {
-            await expect(performAPIAction(createApiRequest({body: {title: 'No profile'}}), createRecordingAction())).rejects.toMatchObject({
-                name: APIError.name,
-                message: 'Unknown user',
-                status: 401,
-            });
-        });
-
-        // Canary: protects a high-value production behavior while avoiding private implementation details.
-        it('does not invoke protected actions when authentication is missing', async () => {
-            const action = createRecordingAction();
-
-            await expect(performAPIAction(createApiRequest({body: {title: 'Do not call'}}), action)).rejects.toBeInstanceOf(APIError);
-
-            expect(action.calls).toEqual([]);
-        });
-
-        // Canary: protects a high-value production behavior while avoiding private implementation details.
-        it('treats an empty profile id as unauthenticated', async () => {
-            await expect(performAPIAction(createApiRequest({profileId: '', body: {title: 'Empty profile'}}), createRecordingAction())).rejects.toMatchObject({
-                status: 401,
-            });
-        });
-    });
-
-    describe('assignment resource boundary', () => {
-        it('accepts an assignment item only when it belongs to the resource in the route', async () => {
-            await expect(enforceAssignmentItemScope(
-                'plan-1',
-                'slot-1',
-                async () => 'plan-1',
-            )).resolves.toBeUndefined();
-        });
-
-        it('rejects an assignment item taken from a different resource', async () => {
-            await expect(enforceAssignmentItemScope(
-                'plan-1',
-                'slot-from-plan-2',
-                async () => 'plan-2',
-            )).rejects.toMatchObject({status: 404});
-        });
-
-        it('does not expose resolver failures for unknown assignment items', async () => {
-            await expect(enforceAssignmentItemScope(
-                'plan-1',
-                'missing-slot',
-                async () => {
-                    throw new Error('database details');
-                },
-            )).rejects.toMatchObject({
-                status: 404,
-                message: 'Assignment item not found in this resource',
-            });
-        });
-    });
-
-    describe('nested API resource boundary', () => {
-        it('accepts child resources only under their actual parent', () => {
-            expect(() => enforceChildResourceScope('list-1', 'list-1', 'item-1')).not.toThrow();
-        });
-
-        it('rejects a child ID combined with a different parent URL', () => {
-            expect(() => enforceChildResourceScope('list-1', 'list-2', 'item-2')).toThrowError(
-                expect.objectContaining({status: 404}),
-            );
-        });
-    });
-
+    /**
+     * Inspect Number-based list-limit shaping with explicit endpoint defaults and caps.
+     * Cases distinguish finite requested values, nonnumeric/absent defaults and empty/nonpositive minimum shaping.
+     * The fixture states expected results directly and does not call production coercion to construct its oracle.
+     */
     describe('list limit input shaping', () => {
-        // Canary: protects a high-value production behavior while avoiding private implementation details.
+
+        /**
+         * Use the independent default limit fixture containing a numeric string within its supplied endpoint bounds.
+         * Require actual coerceLimit output to equal the explicitly stored expectedLimit.
+         * The case exercises scalar shaping without decoding an HTTP query or starting the later list query.
+         */
         it('uses the requested API limit when it is within bounds', () => {
+
+            // Read an independently expected bounded numeric request before invoking production shaping.
             const limitCase = createQueryLimitCase();
             expect(coerceLimit(limitCase.input, limitCase.defaultLimit, limitCase.maxLimit)).toBe(limitCase.expectedLimit);
         });
 
-        // Canary: protects a high-value production behavior while avoiding private implementation details.
+        /**
+         * Replace only the fixture input with nonnumeric text and its expected result with the supplied default of 10.
+         * Require actual Number-based shaping to select that endpoint default.
+         * Malformed numeric input remains distinct from empty or nonpositive finite values selecting the minimum.
+         */
         it('falls back to the endpoint default for non-numeric limits', () => {
+
+            // The fixture supplies both malformed input and its endpoint-specific expected fallback.
             const limitCase = createQueryLimitCase({input: 'many', expectedLimit: 10});
             expect(coerceLimit(limitCase.input, limitCase.defaultLimit, limitCase.maxLimit)).toBe(limitCase.expectedLimit);
         });
 
-        // Canary: protects a high-value production behavior while avoiding private implementation details.
+        /**
+         * Request 26 against the fixture's explicit endpoint maximum of 25.
+         * Require the actual shared shaper to return the independently supplied capped result.
+         * This observes the scalar cap before later expensive query work without executing a query.
+         */
         it('caps list limits at the endpoint maximum to protect expensive queries', () => {
-            const limitCase = createQueryLimitCase({input: '100', expectedLimit: 25});
+
+            // The fixture expected cap stays literal while the actual helper applies the endpoint bounds.
+            const limitCase = createQueryLimitCase({input: '26', expectedLimit: 25});
             expect(coerceLimit(limitCase.input, limitCase.defaultLimit, limitCase.maxLimit)).toBe(limitCase.expectedLimit);
         });
 
-        // Canary: protects a high-value production behavior while avoiding private implementation details.
+        /**
+         * Supply an absent optional value with an endpoint-specific default of 50 and maximum of 100.
+         * Require the actual shared shaper to retain that default rather than another endpoint configuration.
+         * The independent fixture owns expectedLimit; no request parser or endpoint permission is exercised.
+         */
         it('uses endpoint-specific defaults for optional list limits', () => {
+
+            // Use explicit optional-input/default/cap values so endpoint settings cannot be confused.
             const limitCase = createQueryLimitCase({input: undefined, defaultLimit: 50, maxLimit: 100, expectedLimit: 50});
             expect(coerceLimit(limitCase.input, limitCase.defaultLimit, limitCase.maxLimit)).toBe(limitCase.expectedLimit);
         });
 
-        // Canary: protects a high-value production behavior while avoiding private implementation details.
-        it('raises empty list limits to the minimum page size', () => {
-            const limitCase = createQueryLimitCase({input: '', expectedLimit: 1});
-            expect(coerceLimit(limitCase.input, limitCase.defaultLimit, limitCase.maxLimit)).toBe(limitCase.expectedLimit);
+        /**
+         * Pass empty text, zero and a negative numeric string through the same actual shaper.
+         * Require each finite Number conversion to reach the literal minimum of 1 instead of the malformed-input default.
+         * The case keeps all explicit inputs and expected results independent from implementation calculations.
+         */
+        it('raises empty and non-positive list limits to the minimum page size', () => {
+
+            // Empty and nonpositive finite conversions share the minimum outcome, separate from nonnumeric defaulting.
+            for (const input of ['', '0', '-1']) expect(coerceLimit(input, 10, 50), input).toBe(1);
         });
     });
 
+    /**
+     * Inspect the production search allow-list with literal ordinary and rejected input examples.
+     * Names/address punctuation must remain usable while a short fragment and a wildcard/statement sample fail.
+     * This finite expression check does not establish SQL parameter binding or general query-security correctness.
+     */
     describe('search query allow-list contract', () => {
-        // Canary: protects a high-value production behavior while avoiding private implementation details.
+
+        /**
+         * Pass literal ordinary search names and address punctuation through the production expression.
+         * Require each supplied sample to match without normalizing or replacing its text.
+         * This preserves these admitted examples without implying source visibility or executing a LIKE query.
+         */
         it('allows ordinary names used by user and entity search endpoints', () => {
-            expect(SQL_ALLOW_LIST.test('summer camp')).toBe(true);
+
+            // Each ordinary name/address example must match the real expression independently.
+            for (const input of ['summer camp', 'camper@example.com', 'alex+driver-1']) {
+                expect(SQL_ALLOW_LIST.test(input), input).toBe(true);
+            }
         });
 
-        // Canary: protects a high-value production behavior while avoiding private implementation details.
-        it('allows email fragments used by participant search endpoints', () => {
-            expect(SQL_ALLOW_LIST.test('camper@example.com')).toBe(true);
-        });
-
-        // Canary: protects a high-value production behavior while avoiding private implementation details.
-        it('allows plus and dash characters used in real account identifiers', () => {
-            expect(SQL_ALLOW_LIST.test('alex+driver-1')).toBe(true);
-        });
-
-        // Canary: protects a high-value production behavior while avoiding private implementation details.
+        /**
+         * Test the literal two-character ordinary fragment against the actual search expression.
+         * Require refusal despite the absence of wildcard or statement punctuation.
+         * This isolates the existing minimum-length rule from character admission and database work.
+         */
         it('rejects very short broad searches that would create noisy scans', () => {
             expect(SQL_ALLOW_LIST.test('ab')).toBe(false);
         });
 
-        // Canary: protects a high-value production behavior while avoiding private implementation details.
+        /**
+         * Test one literal wildcard/statement-shaped sample against the actual search expression.
+         * Require refusal of that supplied text rather than broadening a later search predicate.
+         * The assertion covers this expression example, without claiming general SQL injection prevention.
+         */
         it('rejects SQL wildcard and statement characters from search input', () => {
             expect(SQL_ALLOW_LIST.test("%' OR 1=1 --")).toBe(false);
         });

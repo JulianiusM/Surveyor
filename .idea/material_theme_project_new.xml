@@ -1,4 +1,12 @@
 <?xml version="1.0" encoding="UTF-8"?>
+
+<!--
+  Stores the Material Theme IDE plugin's migrated project metadata and existing state keys.
+  The migration/pristine flags and plugin user identifier belong to editor presentation.
+  They are unrelated to Surveyor application users, saved themes, authentication or runtime
+  configuration; their opaque values remain owned by the plugin.
+-->
+
 <project version="4">
   <component name="MaterialThemeProjectNewConfig">
     <option name="metadata">

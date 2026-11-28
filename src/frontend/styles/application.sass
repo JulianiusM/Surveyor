@@ -1,0 +1,10 @@
+// Owns the complete stylesheet import order shared by client entry and server-rendered document delivery.
+// Icons precede installed Bootstrap/base feature styles, then Help and Vue-specific overrides, preserving
+// the established cascade before JavaScript initializes. Vite resolves local font URLs and emits build
+// assets from this same source; importing it adds presentation only and does not transfer interactive
+// state back to Bootstrap plugins or introduce a separate SSR theme.
+
+@use "bootstrap-icons/font/bootstrap-icons.css"
+@use "style"
+@use "help"
+@use "frontend.css"

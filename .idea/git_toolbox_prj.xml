@@ -1,4 +1,12 @@
 <?xml version="1.0" encoding="UTF-8"?>
+
+<!--
+  Retains GitToolBox project overrides enabling commit-message and issue-key validation.
+  These switches configure the IDE plugin's commit interaction and keep its existing values.
+  They do not install Git hooks or define CI acceptance; repository policies and actual
+  command-line workflows remain separate from this local editor integration.
+-->
+
 <project version="4">
   <component name="GitToolBoxProjectSettings">
     <option name="commitMessageIssueKeyValidationOverride">

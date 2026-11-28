@@ -1,7 +1,11 @@
+// Compile the backend and shared runtime graph into dist with TypeORM decorator
+// metadata. Browser and test declarations retain separate compilation owners;
+// direct source tools also use this project's ts-node environment.
 {
   "extends": "./tsconfig.json",
   "compilerOptions": {
     "noEmit": false,
+    "rootDir": "src",
     "outDir": "dist",
     "lib": [
       "ES2024"
@@ -10,10 +14,17 @@
       "node"
     ]
   },
+  "include": [
+    "src/backend/**/*",
+    "src/common/**/*",
+    "src/types/server/express.d.ts"
+  ],
   "exclude": [
     "node_modules",
     "dist",
-    "src/public/js"
+    "src/frontend",
+    "src/types/browser/FrontendUiTypes.d.ts",
+    "src/types/tests"
   ],
   "ts-node": {
     "files": true,

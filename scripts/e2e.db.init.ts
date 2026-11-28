@@ -14,12 +14,22 @@
  * limitations under the License.
  */
 
+/**
+ * Owns explicit reset and minimal local-login fixtures for the disposable E2E MariaDB target.
+ * The selected E2E dotenv/environment config supplies the connection and seeded credentials; the name check
+ * rejects obvious non-E2E targets but does not establish operator authorization by itself. Initialization
+ * clears the target, applies the current migration sequence and seeds one
+ * active User/Profile pair. This command changes database state and is not an application startup hook.
+ */
+
 import 'reflect-metadata';
-import bcrypt from "bcryptjs";
+import bcrypt from 'bcryptjs';
 import * as dotenv from 'dotenv';
 import {DataSource} from 'typeorm';
-import {Profile} from "../src/modules/database/entities/user/Profile";
-import {User} from "../src/modules/database/entities/user/User";
+import {Profile} from '../src/backend/modules/database/entities/user/Profile';
+import {User} from '../src/backend/modules/database/entities/user/User';
+import {migrations} from '../src/backend/modules/database/__index__';
+import {generateUniqueId} from '../src/backend/modules/lib/identity/generation';
 
 dotenv.config({path: process.env.E2E_DOTENV_FILE ?? '.env.e2e'});
 
@@ -41,46 +51,43 @@ export const E2EDataSource = new DataSource({
     password: process.env.E2E_DB_PASSWORD,
     database: DB_NAME,
     timezone: 'Z' as any,
+
     // @ts-ignore common driver option
     dateStrings: ['DATE'],
-    entities: ['src/modules/database/entities/**/*.ts'],
-    migrations: ['src/migrations/*.ts'],
-    subscribers: ['src/modules/database/subscribers/**/*.ts'],
-    // Never use synchronize in CI; rely on migrations.
+    entities: ['src/backend/modules/database/entities/**/*.ts'],
+    migrations,
+    migrationsTransactionMode: 'each',
+    subscribers: ['src/backend/modules/database/subscribers/**/*.ts'],
+
+    // The guarded reset below leaves schema creation to the ordinary native sequence.
     synchronize: false,
     logging: false,
 });
 
+/**
+ * Reset the already selected E2E datasource and create the account/Profile used by browser login fixtures.
+ * Await the guarded reset and native migrations before seeding.
+ * Hash the configured fixture password with bcrypt, persist the matching Profile, then close on success.
+ * Failures reach the process-level handler; this function adds no rollback or automatic reset retry.
+ */
 async function main() {
     await E2EDataSource.initialize();
 
     console.log("Resetting E2E database...")
 
-    // Clear all tables (TypeORM v0.3+)
+    // Delegate schema clearing and its foreign-key-check lifecycle to TypeORM.
     const qr = E2EDataSource.createQueryRunner();
     await qr.connect();
-    // MariaDB: speed up truncation
-    await qr.query('SET FOREIGN_KEY_CHECKS = 0');
     await qr.clearDatabase(); // drops all tables
-    await qr.query('SET FOREIGN_KEY_CHECKS = 1');
     await qr.release();
 
     console.log("Purged...")
 
-    // Recreate the disposable E2E schema from entities.
-    // Run migrations only when explicitly requested; the smoke E2E suite needs a stable
-    // production-shaped schema but should not fail on non-idempotent historical migrations.
-    await E2EDataSource.synchronize(true)
-    console.log("Synced...")
-    if (process.env.E2E_RUN_MIGRATIONS === 'true') {
-        await E2EDataSource.runMigrations();
-        console.log("Migrated...")
-    } else {
-        console.log("Skipped migrations for synchronized E2E schema...")
-    }
+    // Create the application tables and triggers through the same sequence as an empty installation.
+    await E2EDataSource.runMigrations();
+    console.log('Migrated...');
 
-    // ---- Seed minimal fixture data ----
-    // Example: create a test admin user. Replace with your own seeder logic.
+    // Seed the configured active account after schema preparation; these are fixture credentials, not defaults.
     const userRepo = E2EDataSource.getRepository(User);
     const passwordHash = await bcrypt.hash(process.env.E2E_ADMIN_PASSWORD!, 10);
     const adminUser = await userRepo.save(userRepo.create({
@@ -92,19 +99,25 @@ async function main() {
     }));
 
     // The local login controller stores the first profile on the session.
-    // Keep the seed realistic by creating the same user profile that normal registration creates.
+    // Allocate explicitly through the shared owner and retain creation-only collision rejection.
     const profileRepo = E2EDataSource.getRepository(Profile);
-    await profileRepo.save(profileRepo.create({
+    await profileRepo.insert({
+        id: generateUniqueId(),
         name: process.env.E2E_ADMIN_USERNAME!,
         user: adminUser,
-    }));
+    });
     console.log("Users created...")
 
     await E2EDataSource.destroy();
+
     // eslint-disable-next-line no-console
     console.log('E2E database re-initialized.');
 }
 
+/**
+ * Report the failed reset/seed invocation and exit unsuccessfully for its runner.
+ * Earlier schema or fixture writes may already be durable; this handler never replays initialization.
+ */
 main().catch((err) => {
     console.error(err);
     process.exit(1);

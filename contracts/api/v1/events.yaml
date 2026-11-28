@@ -1,0 +1,1844 @@
+# Owns Event API metadata, registration, participant information, registration links and connected-resource discovery.
+# Named request/response schemas bind browser adapters and backend transport to the same field and choice definitions.
+# Shared admission/creation contracts remain in common.yaml; invoice-pool workflows keep their finance.yaml owner.
+# Server operations separately enforce registration, information disclosure, deadlines and current command authority.
+schemas:
+  EventDeadlineReturnToken:
+    description: Bounded opaque deadline-link context for Event entry and registration.
+    type: string
+    maxLength: 256
+  EventParticipationBlockedActions:
+    type: object
+    additionalProperties: false
+    required: [saveOwnRegistration]
+    properties:
+      saveOwnRegistration: {$ref: './common.yaml#/schemas/PermissionOperationBlockedReason'}
+  EventDietaryChoice:
+    type: string
+    enum: [MEAT, FISH, VEGETARIAN, VEGAN, HALAL, KOSHER, ALLERGIES, COMMENT]
+    x-surveyor-runtime-choices:
+      exportName: eventDietaryChoices
+      groupsExportName: eventDietaryGroups
+      groups:
+        meal: [MEAT, FISH, VEGETARIAN, VEGAN]
+        requirement: [HALAL, KOSHER, ALLERGIES]
+        text: [COMMENT]
+  EventPickerQuery:
+    description: Shared bounded event-discovery filters. Each consuming endpoint owns its authorization and selected-event visibility.
+    type: object
+    additionalProperties: false
+    properties:
+      q:
+        type: string
+        maxLength: 200
+      from:
+        type: string
+        format: date
+      to:
+        type: string
+        format: date
+      period:
+        type: string
+        enum: [all, upcoming, ongoing, ended]
+      archive:
+        type: string
+        enum: [all, active, archived]
+      deadline:
+        type: string
+        enum: [all, open, passed]
+      cursor:
+        type: string
+        maxLength: 2048
+      selectedId:
+        type: string
+        format: uuid
+  EventPickerOption:
+    description: Authorized event choice shared by selectors; private calendar, archive, deadline and description facts are present only when separately admitted.
+    type: object
+    additionalProperties: false
+    required:
+      - id
+      - title
+    properties:
+      id:
+        $ref: './common.yaml#/schemas/Uuid'
+      title:
+        type: string
+      startDate:
+        type: string
+      endDate:
+        type: string
+      archived:
+        type: boolean
+      description:
+        type:
+          - string
+          - 'null'
+      deadlinePassed:
+        type: boolean
+  EventPickerOptions:
+    type: object
+    additionalProperties: false
+    required:
+      - items
+      - selected
+      - nextCursor
+    properties:
+      supportsDetailFilters:
+        description: False for an admitted title-only source that cannot query private calendar, archive or deadline details. Existing full-detail sources may omit this field.
+        type: boolean
+      items:
+        type: array
+        items:
+          $ref: '#/schemas/EventPickerOption'
+      selected:
+        anyOf:
+          - $ref: '#/schemas/EventPickerOption'
+          - type: 'null'
+      nextCursor:
+        type:
+          - string
+          - 'null'
+  EventCreateForm:
+    type: object
+    additionalProperties: false
+    required: [data]
+    properties:
+      data: {$ref: '#/schemas/NormalizedEventCreateInput'}
+      image: {type: string, format: binary}
+  EventCreated:
+    type: object
+    additionalProperties: false
+    required: [id]
+    properties:
+      id: {$ref: './common.yaml#/schemas/Uuid'}
+  EventCreateContext:
+    $ref: ./common.yaml#/schemas/EntityCreationContext
+  EventCreateEntry:
+    $ref: ./common.yaml#/schemas/NormalizedPermissionCreationEntry
+  EventResourceEntry:
+    $ref: ./common.yaml#/schemas/EntityResourceEntry
+  EventMetadataPatch:
+    type: object
+    additionalProperties: false
+    minProperties: 1
+    properties:
+      title:
+        type: string
+        minLength: 1
+        maxLength: 255
+      description:
+        type:
+          - string
+          - "null"
+        maxLength: 16000
+      startDate:
+        type: string
+        pattern: ^\d{4}-\d{2}-\d{2}$
+      endDate:
+        type: string
+        pattern: ^\d{4}-\d{2}-\d{2}$
+      location:
+        type:
+          - string
+          - "null"
+        maxLength: 255
+      bindingDeadline:
+        type:
+          - string
+          - "null"
+      deadlineTz:
+        type: string
+        maxLength: 255
+      maxParticipants:
+        anyOf:
+          - type: number
+          - type: string
+          - type: "null"
+      requireDietaryInfo:
+        type: boolean
+      allowDietComment:
+        type: boolean
+      allowRegDateUpdatesAfterDeadline:
+        type: boolean
+      allowRegCancelationAfterDeadline:
+        type: boolean
+      allowRegDietUpdateAfterDeadline:
+        type: boolean
+  EventCreateInput:
+    type: object
+    additionalProperties: false
+    required:
+      - title
+      - startDate
+      - endDate
+      - defaultPermissions
+    properties:
+      title: &eventCreateTitle
+        type: string
+        minLength: 1
+      description: &eventCreateDescription
+        type: string
+        maxLength: 16000
+      startDate: &eventCreateStartDate
+        type: string
+        pattern: ^\d{4}-\d{2}-\d{2}$
+      endDate: &eventCreateEndDate
+        type: string
+        pattern: ^\d{4}-\d{2}-\d{2}$
+      location: &eventCreateLocation
+        type: string
+        maxLength: 255
+      bindingDeadline: &eventCreateBindingDeadline
+        type: string
+      deadlineTz: &eventCreateDeadlineTz
+        type: string
+      maxParticipants: &eventCreateMaxParticipants
+        anyOf:
+          - type: number
+          - type: string
+          - type: "null"
+      requireDietaryInfo: &eventCreateRequireDietaryInfo
+        type: boolean
+      allowDietComment: &eventCreateAllowDietComment
+        type: boolean
+      allowRegDateUpdatesAfterDeadline: &eventCreateAllowRegDateUpdatesAfterDeadline
+        type: boolean
+      allowRegCancelationAfterDeadline: &eventCreateAllowRegCancelationAfterDeadline
+        type: boolean
+      allowRegDietUpdateAfterDeadline: &eventCreateAllowRegDietUpdateAfterDeadline
+        type: boolean
+      defaultPermissions:
+        $ref: ./common.yaml#/schemas/PermissionDefaults
+  NormalizedEventCreateInput:
+    description: Prepared Event creation fields with the current provisional normalized permission starter.
+    type: object
+    additionalProperties: false
+    required: [title, startDate, endDate, permissions]
+    properties:
+      title: *eventCreateTitle
+      description: *eventCreateDescription
+      startDate: *eventCreateStartDate
+      endDate: *eventCreateEndDate
+      location: *eventCreateLocation
+      bindingDeadline: *eventCreateBindingDeadline
+      deadlineTz: *eventCreateDeadlineTz
+      maxParticipants: *eventCreateMaxParticipants
+      requireDietaryInfo: *eventCreateRequireDietaryInfo
+      allowDietComment: *eventCreateAllowDietComment
+      allowRegDateUpdatesAfterDeadline: *eventCreateAllowRegDateUpdatesAfterDeadline
+      allowRegCancelationAfterDeadline: *eventCreateAllowRegCancelationAfterDeadline
+      allowRegDietUpdateAfterDeadline: *eventCreateAllowRegDietUpdateAfterDeadline
+      permissions: {$ref: './common.yaml#/schemas/NormalizedPermissionCreationSettings'}
+  EventDuplicate:
+    type: object
+    additionalProperties: false
+    required:
+      - values
+      - formContext
+    properties:
+      values:
+        $ref: "#/schemas/EventCreateInput"
+      formContext:
+        $ref: "#/schemas/EventCreateContext"
+  NormalizedEventDuplicate:
+    description: Prepared readable Event form fields and fresh destination permission defaults.
+    type: object
+    additionalProperties: false
+    required: [values, formContext]
+    properties:
+      values:
+        type: object
+        additionalProperties: false
+        required: [title, startDate, endDate]
+        properties:
+          title: *eventCreateTitle
+          description: *eventCreateDescription
+          startDate: *eventCreateStartDate
+          endDate: *eventCreateEndDate
+          location: *eventCreateLocation
+          bindingDeadline: *eventCreateBindingDeadline
+          deadlineTz: *eventCreateDeadlineTz
+          maxParticipants: *eventCreateMaxParticipants
+          requireDietaryInfo: *eventCreateRequireDietaryInfo
+          allowDietComment: *eventCreateAllowDietComment
+          allowRegDateUpdatesAfterDeadline: *eventCreateAllowRegDateUpdatesAfterDeadline
+          allowRegCancelationAfterDeadline: *eventCreateAllowRegCancelationAfterDeadline
+          allowRegDietUpdateAfterDeadline: *eventCreateAllowRegDietUpdateAfterDeadline
+      formContext: {$ref: './common.yaml#/schemas/NormalizedPermissionCreationContext'}
+  EventMetadataValues:
+    description: Only the fields permitted by the independently granted Event metadata method.
+    type: object
+    additionalProperties: false
+    properties:
+      title:
+        type: string
+      description:
+        type:
+          - string
+          - "null"
+      startDate:
+        type: string
+      endDate:
+        type: string
+      location:
+        type:
+          - string
+          - "null"
+      bindingDeadline:
+        type:
+          - string
+          - "null"
+      deadlineTz:
+        type: string
+      maxParticipants:
+        type:
+          - number
+          - "null"
+      requireDietaryInfo:
+        type: boolean
+      allowDietComment:
+        type: boolean
+      allowRegDateUpdatesAfterDeadline:
+        type: boolean
+      allowRegCancelationAfterDeadline:
+        type: boolean
+      allowRegDietUpdateAfterDeadline:
+        type: boolean
+    minProperties: 1
+  EventMetadata:
+    type: object
+    additionalProperties: false
+    required:
+      - id
+      - values
+      - editableFields
+      - editToken
+    properties:
+      id:
+        $ref: ./common.yaml#/schemas/Uuid
+      values:
+        $ref: "#/schemas/EventMetadataValues"
+      editableFields:
+        type: array
+        items:
+          type: string
+          enum:
+            - title
+            - description
+            - startDate
+            - endDate
+            - location
+            - bindingDeadline
+            - deadlineTz
+            - maxParticipants
+            - requireDietaryInfo
+            - allowDietComment
+            - allowRegDateUpdatesAfterDeadline
+            - allowRegCancelationAfterDeadline
+            - allowRegDietUpdateAfterDeadline
+      editToken:
+        $ref: ./common.yaml#/schemas/FieldComparisonToken
+  EventRegistration:
+    type: object
+    additionalProperties: false
+    required:
+      - id
+      - arrivalDate
+      - departureDate
+      - dietary
+      - allergyNotes
+      - dietComment
+    properties:
+      id:
+        $ref: ./common.yaml#/schemas/DecimalId
+      arrivalDate:
+        type: string
+      departureDate:
+        type: string
+      dietary:
+        type: array
+        items:
+          $ref: '#/schemas/EventDietaryChoice'
+      allergyNotes:
+        type: string
+      dietComment:
+        type: string
+  EventRegistrationInput:
+    type: object
+    additionalProperties: false
+    required:
+      - arrivalDate
+      - departureDate
+    properties:
+      arrivalDate:
+        type: string
+        pattern: ^\d{4}-\d{2}-\d{2}$
+      departureDate:
+        type: string
+        pattern: ^\d{4}-\d{2}-\d{2}$
+      dietary:
+        type: array
+        items:
+          $ref: '#/schemas/EventDietaryChoice'
+      allergyNotes:
+        type: string
+        maxLength: 4000
+      dietComment:
+        type: string
+        maxLength: 4000
+      regToken:
+        oneOf:
+          - $ref: '#/schemas/EventDeadlineReturnToken'
+          - type: 'null'
+  EventRegistrationDates:
+    type: object
+    additionalProperties: false
+    required:
+      - arrivalDate
+      - departureDate
+    properties:
+      arrivalDate:
+        type: string
+        pattern: ^\d{4}-\d{2}-\d{2}$
+      departureDate:
+        type: string
+        pattern: ^\d{4}-\d{2}-\d{2}$
+  EventRegistrationDateBaseline:
+    description: The current accepted dates and exact comparison evidence for one selected organizer row.
+    type: object
+    additionalProperties: false
+    required: [registrationId, values, editToken]
+    properties:
+      registrationId:
+        type: integer
+        minimum: 1
+        maximum: 9007199254740991
+      values:
+        $ref: '#/schemas/EventRegistrationDates'
+      editToken:
+        $ref: './common.yaml#/schemas/FieldComparisonToken'
+  EventRegistrationReviewCommand:
+    description: One current Event registration action. Only organizer removal names a registration.
+    oneOf:
+      - type: object
+        additionalProperties: false
+        required: [kind, input]
+        properties:
+          kind: {const: save}
+          input: {$ref: '#/schemas/EventRegistrationInput'}
+      - type: object
+        additionalProperties: false
+        required: [kind]
+        properties:
+          kind: {const: cancel}
+      - type: object
+        additionalProperties: false
+        required: [kind, registrationId]
+        properties:
+          kind: {const: remove}
+          registrationId: {$ref: './common.yaml#/schemas/DecimalId'}
+  EventRegistrationReviewedInput:
+    description: The unchanged action and explicit acknowledgement from a current Event registration review.
+    type: object
+    additionalProperties: false
+    required: [command, acknowledgement]
+    properties:
+      command:
+        $ref: '#/schemas/EventRegistrationReviewCommand'
+      acknowledgement:
+        $ref: './permission-review.yaml#/schemas/NormalizedPermissionReviewAcknowledgement'
+  EventView:
+    description: Ordinary Event and own-registration facts, with independently supplied action and finance context.
+    type: object
+    additionalProperties: false
+    required:
+      - id
+      - title
+      - headerUrl
+      - headerVersion
+      - startDate
+      - endDate
+      - location
+      - bindingDeadline
+      - timezone
+      - maxParticipants
+      - requireDietaryInfo
+      - allowDietComment
+      - allowRegDateUpdatesAfterDeadline
+      - allowRegCancelationAfterDeadline
+      - allowRegDietUpdateAfterDeadline
+      - isFull
+      - registration
+      - archive
+    properties:
+      id:
+        $ref: ./common.yaml#/schemas/Uuid
+      preparedAccess:
+        type: boolean
+        const: true
+        description: The current controlled Profile qualifies for the prepared Access Settings drawer.
+      preparedMetadata:
+        type: boolean
+        const: true
+        description: The prepared Settings drawer can request currently editable Event metadata.
+      preparedSettings:
+        type: boolean
+        const: true
+        description: The current Event grants admit an independently qualified Settings action.
+      title:
+        type: string
+      description:
+        type:
+          - string
+          - "null"
+      headerUrl:
+        type:
+          - string
+          - "null"
+      headerVersion:
+        type:
+          - string
+          - "null"
+      startDate:
+        type: string
+      endDate:
+        type: string
+      location:
+        type:
+          - string
+          - "null"
+      bindingDeadline:
+        type:
+          - string
+          - "null"
+      timezone:
+        type: string
+      maxParticipants:
+        type:
+          - number
+          - "null"
+      requireDietaryInfo:
+        type: boolean
+      allowDietComment:
+        type: boolean
+      allowRegDateUpdatesAfterDeadline:
+        type: boolean
+      allowRegCancelationAfterDeadline:
+        type: boolean
+      allowRegDietUpdateAfterDeadline:
+        type: boolean
+      registrationCount:
+        type: integer
+        minimum: 0
+      isFull:
+        type: boolean
+      registration:
+        anyOf:
+          - $ref: "#/schemas/EventRegistration"
+          - type: "null"
+      information:
+        description: Independent entry into admitted participant and attachment sources and the qualified participant export.
+        type: object
+        additionalProperties: false
+        required: [participants, attachments]
+        properties:
+          participants: {type: boolean}
+          attachments: {type: boolean}
+          exportParticipants: {type: boolean}
+          organizerFinance: {type: boolean}
+      participationActions:
+        description: Separately qualified prepared participation controls. Each operation still checks its current source.
+        type: object
+        additionalProperties: false
+        required: [organizer, editAcceptedDates, removeRegistration, saveOwnRegistration, cancelOwnRegistration]
+        properties:
+          organizer: {type: boolean}
+          editAcceptedDates: {type: boolean}
+          removeRegistration: {type: boolean}
+          saveOwnRegistration: {type: boolean}
+          cancelOwnRegistration: {type: boolean}
+          blockedActions:
+            $ref: '#/schemas/EventParticipationBlockedActions'
+      ownCancellationClosed:
+        description: Current owner referral for an ordinarily admitted viewer's own saved registration whose native cancellation deadline has passed.
+        type: object
+        additionalProperties: false
+        required: [ownerName]
+        properties:
+          ownerName:
+            type: [string, 'null']
+            maxLength: 50
+      capabilities:
+        type: object
+        additionalProperties: false
+        required:
+          - register
+          - admin
+          - participants
+          - manageRegistrations
+          - items
+          - settings
+          - exportParticipants
+          - manageAssignments
+        properties:
+          register:
+            type: boolean
+          admin:
+            type: boolean
+          participants:
+            type: boolean
+          manageRegistrations:
+            type: boolean
+          items:
+            type: boolean
+          settings:
+            type: boolean
+          exportParticipants:
+            type: boolean
+          manageAssignments:
+            type: boolean
+      archive:
+        $ref: ./common.yaml#/schemas/EntityArchive
+      hasInvoicePools:
+        type: boolean
+        description: Only own registered profiles receive pool existence for the finance destination; no finance
+          aggregate.
+  EventSettings:
+    type: object
+    additionalProperties: false
+    required:
+      - id
+      - title
+      - settingsToken
+      - headerUrl
+      - headerVersion
+      - editableFields
+      - capabilities
+      - archive
+      - access
+    properties:
+      id:
+        $ref: ./common.yaml#/schemas/Uuid
+      title:
+        type: string
+      settingsToken:
+        $ref: ./common.yaml#/schemas/ComparisonToken
+      headerUrl:
+        type:
+          - string
+          - "null"
+      headerVersion:
+        type:
+          - string
+          - "null"
+      editableFields:
+        $ref: "#/schemas/EventMetadata/properties/editableFields"
+      capabilities:
+        type: object
+        additionalProperties: false
+        required:
+          - editHeader
+          - managePermissions
+          - duplicate
+          - remove
+          - manageArchive
+          - archive
+          - restore
+          - manageAutomation
+        properties:
+          editHeader:
+            type: boolean
+          managePermissions:
+            type: boolean
+          duplicate:
+            type: boolean
+          duplicateRequiresAccount:
+            type: boolean
+            const: true
+          remove:
+            type: boolean
+          manageArchive:
+            type: boolean
+          archive:
+            type: boolean
+          restore:
+            type: boolean
+          manageAutomation:
+            type: boolean
+          export:
+            type: boolean
+      archive:
+        $ref: ./common.yaml#/schemas/EntityArchive
+      access:
+        anyOf:
+          - $ref: ./common.yaml#/schemas/EntityAccess
+          - type: "null"
+  EventParticipant:
+    type: object
+    additionalProperties: false
+    required:
+      - id
+      - profileId
+      - name
+    properties:
+      id:
+        $ref: ./common.yaml#/schemas/DecimalId
+      profileId:
+        $ref: ./common.yaml#/schemas/NullableUuid
+      name:
+        type: string
+      email:
+        type:
+          - string
+          - "null"
+      arrivalDate:
+        type:
+          - string
+          - "null"
+      departureDate:
+        type:
+          - string
+          - "null"
+      dietary:
+        type: array
+        items:
+          type: object
+          additionalProperties: false
+          required:
+            - choice
+            - additionalInfo
+          properties:
+            choice:
+              type: string
+              enum:
+                - MEAT
+                - FISH
+                - VEGETARIAN
+                - VEGAN
+                - HALAL
+                - KOSHER
+                - ALLERGIES
+                - COMMENT
+            additionalInfo:
+              type:
+                - string
+                - "null"
+  EventParticipants:
+    type: object
+    additionalProperties: false
+    required:
+      - participants
+      - generatedAt
+    properties:
+      participants:
+        type: array
+        items:
+          $ref: "#/schemas/EventParticipant"
+      hiddenParticipantCount:
+        type: integer
+        minimum: 0
+        description: Distinct omitted Profiles in this actual Event roster after permitted own registration and contextual information rows.
+      totals:
+        type: array
+        items:
+          type: object
+          additionalProperties: false
+          required:
+            - key
+            - count
+          properties:
+            key:
+              type: string
+            count:
+              type: integer
+              minimum: 0
+      dateTotals:
+        type: array
+        items:
+          type: object
+          additionalProperties: false
+          required:
+            - date
+            - count
+          properties:
+            date:
+              type: string
+            count:
+              type: integer
+              minimum: 0
+      allergies:
+        type: array
+        items:
+          type: string
+      comments:
+        type: array
+        items:
+          type: string
+      generatedAt:
+        type: string
+  EventRegistrationLink:
+    type: object
+    additionalProperties: false
+    required:
+      - id
+      - token
+      - createdAt
+      - expiresAt
+      - revokedAt
+      - used
+      - profileId
+      - status
+    properties:
+      id:
+        $ref: ./common.yaml#/schemas/Uuid
+      token:
+        type: string
+      createdAt:
+        type: string
+      expiresAt:
+        type:
+          - string
+          - "null"
+      revokedAt:
+        type:
+          - string
+          - "null"
+      used:
+        type: boolean
+      profileId:
+        $ref: ./common.yaml#/schemas/NullableUuid
+      status:
+        $ref: '#/schemas/EventRegistrationLinkStatus'
+  EventRegistrationLinkStatus:
+    type: string
+    enum: [active, expired, revoked, consumed]
+  EventRegistrationLinks:
+    type: object
+    additionalProperties: false
+    not:
+      properties:
+        projection: {}
+      required: [projection]
+    required:
+      - items
+    properties:
+      items:
+        type: array
+        items:
+          $ref: "#/schemas/EventRegistrationLink"
+  PreparedEventRegistrationLinks:
+    description: Current management terms and stored tokens. No row identifies a recipient.
+    type: object
+    unevaluatedProperties: false
+    required: [projection, items]
+    properties:
+      projection: {const: management}
+      items:
+        type: array
+        items:
+          type: object
+          unevaluatedProperties: false
+          required: [id, token, createdAt, expiresAt, remainingUses, status]
+          properties:
+            id: {$ref: './common.yaml#/schemas/Uuid'}
+            token: {type: string, minLength: 1}
+            expiresAt: {type: [string, 'null']}
+            createdAt: {type: string, format: date-time}
+            remainingUses: {type: integer, minimum: 0}
+            status: {$ref: '#/schemas/EventRegistrationLinkStatus'}
+  EventRegistrationLinksResponse:
+    description: The exact native list or the separately admitted prepared management projection at cutover.
+    oneOf:
+      - $ref: '#/schemas/EventRegistrationLinks'
+      - $ref: '#/schemas/PreparedEventRegistrationLinks'
+  EventRegistrationLinkInput:
+    type: object
+    additionalProperties: false
+    properties:
+      expiresAt:
+        type:
+          - string
+          - "null"
+      maxUses:
+        type: integer
+        minimum: 1
+        maximum: 32767
+  EventThingsToDo:
+    type: object
+    additionalProperties: false
+    required:
+      - items
+    properties:
+      mayUnlink:
+        description: The current Profile may unlink these already visible connections from the Event.
+        type: boolean
+      items:
+        type: array
+        items:
+          $ref: ./common.yaml#/schemas/EntityCard
+  EventCreatedRegistrationLink:
+    type: object
+    additionalProperties: false
+    required:
+      - id
+      - token
+    properties:
+      id:
+        $ref: ./common.yaml#/schemas/Uuid
+      token:
+        type: string
+  EventAutomaticArchivalInput:
+    $ref: ./common.yaml#/schemas/AutomaticArchivalInput
+  EventCreationFields:
+    type: object
+    additionalProperties: false
+    required:
+      - title
+      - startDate
+      - endDate
+      - defaultPermissions
+    properties:
+      title:
+        type: string
+      description:
+        type: string
+      startDate:
+        type: string
+      endDate:
+        type: string
+      location:
+        type: string
+      bindingDeadline:
+        type: string
+      deadlineTz:
+        type: string
+      maxParticipants:
+        anyOf:
+          - type: number
+          - type: string
+          - type: "null"
+      requireDietaryInfo:
+        type: boolean
+      allowDietComment:
+        type: boolean
+      allowRegDateUpdatesAfterDeadline:
+        type: boolean
+      allowRegCancelationAfterDeadline:
+        type: boolean
+      allowRegDietUpdateAfterDeadline:
+        type: boolean
+      defaultPermissions:
+        $ref: ./common.yaml#/schemas/PermissionDefaults
+  EventCreationSubmission:
+    type: object
+    additionalProperties: false
+    required:
+      - fields
+    properties:
+      fields:
+        $ref: "#/schemas/EventCreationFields"
+      error:
+        type: string
+paths:
+  /events:
+    post:
+      operationId: createEvent
+      x-surveyor-command: {retryPolicy: reconcile-only, precondition: none}
+      summary: Create an Event through the existing creation and default initialization owners
+      parameters:
+        - {$ref: "./common.yaml#/parameters/Context"}
+        - {$ref: "./common.yaml#/parameters/Locale"}
+        - {$ref: "./common.yaml#/parameters/Csrf"}
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema: {$ref: '#/schemas/EventCreateForm'}
+      responses:
+        '201':
+          description: Existing creation and default initialization completed
+          content:
+            application/json:
+              schema: {$ref: '#/schemas/EventCreated'}
+        default: {$ref: "./common.yaml#/responses/Problem"}
+  /events/{eventId}/things-to-do/{entityType}/{entityId}:
+    delete:
+      operationId: deleteEventChild
+      x-surveyor-command: {retryPolicy: reconcile-only, precondition: none}
+      summary: Delete an admitted linked tool from its Event host
+      description: Requires the applicable Event view, the current Event relationship, and Read and Delete on the linked tool. An applicable Everyone grant can admit a visitor without an active Profile.
+      security: []
+      parameters:
+        - {$ref: "./common.yaml#/parameters/Context"}
+        - {$ref: "./common.yaml#/parameters/Locale"}
+        - {$ref: "./common.yaml#/parameters/Csrf"}
+        - {name: eventId, in: path, required: true, schema: {type: string, format: uuid}}
+        - {name: entityType, in: path, required: true, schema: {type: string, enum: [packing, activity, drivers]}}
+        - {name: entityId, in: path, required: true, schema: {type: string, format: uuid}}
+        - {name: view, in: query, schema: {type: string, enum: [detail, admin]}}
+      responses:
+        '200':
+          description: Existing child deletion completed
+          content:
+            application/json:
+              schema: {$ref: './common.yaml#/schemas/MutationResult'}
+        default: {$ref: "./common.yaml#/responses/Problem"}
+  /events/create-entry:
+    get:
+      operationId: getEventCreateEntry
+      x-surveyor-command:
+        retryPolicy: read
+        precondition: none
+      summary: get Event Create Entry
+      parameters:
+        - $ref: "./common.yaml#/parameters/Context"
+        - $ref: "./common.yaml#/parameters/Locale"
+        - name: returnTo
+          in: query
+          schema:
+            type: string
+            maxLength: 2048
+      responses:
+        "200":
+          description: Permitted Event projection
+          content:
+            application/json:
+              schema:
+                $ref: "#/schemas/EventCreateEntry"
+        default:
+          $ref: "./common.yaml#/responses/Problem"
+      security: []
+  /events/create-context:
+    get:
+      operationId: getEventCreateContext
+      x-surveyor-command:
+        retryPolicy: read
+        precondition: none
+      summary: get Event Create Context
+      parameters:
+        - $ref: "./common.yaml#/parameters/Context"
+        - $ref: "./common.yaml#/parameters/Locale"
+      responses:
+        "200":
+          description: Permitted Event projection
+          content:
+            application/json:
+              schema:
+                $ref: "./common.yaml#/schemas/NormalizedPermissionCreationContext"
+        default:
+          $ref: "./common.yaml#/responses/Problem"
+  /events/{eventId}/entry:
+    get:
+      operationId: getEventResourceEntry
+      x-surveyor-command:
+        retryPolicy: read
+        precondition: none
+      summary: get Event Resource Entry
+      parameters:
+        - $ref: "./common.yaml#/parameters/Context"
+        - $ref: "./common.yaml#/parameters/Locale"
+        - &a1
+          name: eventId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: view
+          in: query
+          required: true
+          schema:
+            type: string
+            enum:
+              - detail
+              - guest
+              - admin
+        - name: regToken
+          in: query
+          schema: {$ref: '#/schemas/EventDeadlineReturnToken'}
+      responses:
+        "200":
+          description: Permitted Event projection
+          content:
+            application/json:
+              schema:
+                $ref: "#/schemas/EventResourceEntry"
+        default:
+          $ref: "./common.yaml#/responses/Problem"
+      security: []
+  /events/{eventId}:
+    get:
+      operationId: getEvent
+      x-surveyor-command:
+        retryPolicy: read
+        precondition: none
+      summary: get Event
+      parameters:
+        - $ref: "./common.yaml#/parameters/Context"
+        - $ref: "./common.yaml#/parameters/Locale"
+        - *a1
+        - name: view
+          in: query
+          schema:
+            type: string
+            enum:
+              - detail
+              - admin
+      responses:
+        "200":
+          description: Permitted Event projection
+          content:
+            application/json:
+              schema:
+                $ref: "#/schemas/EventView"
+        default:
+          $ref: "./common.yaml#/responses/Problem"
+    delete:
+      operationId: deleteEvent
+      x-surveyor-command:
+        retryPolicy: reconcile-only
+        precondition: none
+      summary: delete Event
+      description: Requires Read and Delete on the Event and independent admission for each cascading child. An applicable Everyone grant can admit a visitor without an active Profile.
+      security: []
+      parameters:
+        - $ref: "./common.yaml#/parameters/Context"
+        - $ref: "./common.yaml#/parameters/Locale"
+        - *a1
+        - $ref: "./common.yaml#/parameters/Csrf"
+      responses:
+        "200":
+          description: Confirmed result of the existing shared Event operation
+          content:
+            application/json:
+              schema:
+                $ref: ./common.yaml#/schemas/MutationResult
+        default:
+          $ref: "./common.yaml#/responses/Problem"
+  /events/{eventId}/duplicate:
+    get:
+      operationId: getEventDuplicate
+      x-surveyor-command:
+        retryPolicy: read
+        precondition: none
+      summary: get Event Duplicate
+      parameters:
+        - $ref: "./common.yaml#/parameters/Context"
+        - $ref: "./common.yaml#/parameters/Locale"
+        - *a1
+      responses:
+        "200":
+          description: Permitted Event projection
+          content:
+            application/json:
+              schema:
+                $ref: "#/schemas/NormalizedEventDuplicate"
+        default:
+          $ref: "./common.yaml#/responses/Problem"
+      security: []
+  /events/{eventId}/metadata:
+    get:
+      operationId: getEventMetadata
+      x-surveyor-command:
+        retryPolicy: read
+        precondition: none
+      summary: get Event Metadata
+      parameters:
+        - $ref: "./common.yaml#/parameters/Context"
+        - $ref: "./common.yaml#/parameters/Locale"
+        - *a1
+        - $ref: "./common.yaml#/parameters/IfNoneMatch"
+      responses:
+        "200":
+          description: Permitted Event projection
+          content:
+            application/json:
+              schema:
+                $ref: "#/schemas/EventMetadata"
+          headers:
+            ETag:
+              schema:
+                type: string
+        "304":
+          description: Current authorized representation unchanged; no response body
+        default:
+          $ref: "./common.yaml#/responses/Problem"
+      security: []
+    patch:
+      operationId: updateEventMetadata
+      x-surveyor-command:
+        retryPolicy: reconcile-only
+        precondition: metadata
+      summary: update Event Metadata
+      parameters:
+        - $ref: "./common.yaml#/parameters/Context"
+        - $ref: "./common.yaml#/parameters/Locale"
+        - *a1
+        - $ref: "./common.yaml#/parameters/Csrf"
+        - $ref: "./common.yaml#/parameters/IfMatch"
+      responses:
+        "200":
+          description: Confirmed result of the existing shared Event operation
+          content:
+            application/json:
+              schema:
+                $ref: "#/schemas/EventMetadata"
+          headers:
+            ETag:
+              schema:
+                type: string
+        default:
+          $ref: "./common.yaml#/responses/Problem"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/schemas/EventMetadataPatch"
+      security: []
+  /events/{eventId}/settings:
+    get:
+      operationId: getEventSettings
+      x-surveyor-command:
+        retryPolicy: read
+        precondition: none
+      summary: get Event Settings
+      parameters:
+        - $ref: "./common.yaml#/parameters/Context"
+        - $ref: "./common.yaml#/parameters/Locale"
+        - *a1
+      responses:
+        "200":
+          description: Permitted Event projection
+          content:
+            application/json:
+              schema:
+                $ref: "#/schemas/EventSettings"
+        default:
+          $ref: "./common.yaml#/responses/Problem"
+  /events/{eventId}/registration/review:
+    post:
+      operationId: reviewPreparedEventRegistration
+      summary: Review the current Event registration action
+      x-surveyor-command:
+        retryPolicy: reconcile-only
+        precondition: none
+      parameters:
+        - $ref: "./common.yaml#/parameters/Context"
+        - $ref: "./common.yaml#/parameters/Locale"
+        - $ref: "./common.yaml#/parameters/Csrf"
+        - *a1
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/schemas/EventRegistrationReviewCommand"
+      responses:
+        "200":
+          description: Current qualified consequences for this exact proposed action
+          content:
+            application/json:
+              schema:
+                $ref: "./permission-review.yaml#/schemas/NormalizedPermissionChangeReview"
+        default:
+          $ref: "./common.yaml#/responses/Problem"
+    patch:
+      operationId: confirmPreparedEventRegistration
+      summary: Confirm the reviewed Event registration action
+      x-surveyor-command:
+        retryPolicy: reconcile-only
+        precondition: none
+      parameters:
+        - $ref: "./common.yaml#/parameters/Context"
+        - $ref: "./common.yaml#/parameters/Locale"
+        - $ref: "./common.yaml#/parameters/Csrf"
+        - *a1
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/schemas/EventRegistrationReviewedInput"
+      responses:
+        "200":
+          description: The checked registration action completed
+          content:
+            application/json:
+              schema:
+                $ref: "./common.yaml#/schemas/MutationResult"
+        default:
+          $ref: "./common.yaml#/responses/Problem"
+  /events/{eventId}/registrations/{registrationId}/dates:
+    parameters:
+      - *a1
+      - name: registrationId
+        in: path
+        required: true
+        schema:
+          $ref: "./common.yaml#/schemas/DecimalId"
+    get:
+      operationId: getPreparedEventRegistrationDates
+      summary: Read a selected accepted Event registration's current date baseline
+      x-surveyor-command:
+        retryPolicy: read
+        precondition: none
+      parameters:
+        - $ref: "./common.yaml#/parameters/Context"
+        - $ref: "./common.yaml#/parameters/Locale"
+      responses:
+        "200":
+          description: The current date baseline and matching edit token
+          headers:
+            ETag:
+              schema: {type: string}
+          content:
+            application/json:
+              schema:
+                $ref: "#/schemas/EventRegistrationDateBaseline"
+        default:
+          $ref: "./common.yaml#/responses/Problem"
+    patch:
+      operationId: updatePreparedEventRegistrationDates
+      summary: Confirm the date replacement against the selected current registration
+      x-surveyor-command:
+        retryPolicy: reconcile-only
+        precondition: metadata
+      parameters:
+        - $ref: "./common.yaml#/parameters/Context"
+        - $ref: "./common.yaml#/parameters/Locale"
+        - $ref: "./common.yaml#/parameters/Csrf"
+        - $ref: "./common.yaml#/parameters/IfMatch"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/schemas/EventRegistrationDates"
+      responses:
+        "200":
+          description: The accepted dates after comparison and the resulting edit token
+          headers:
+            ETag:
+              schema: {type: string}
+          content:
+            application/json:
+              schema:
+                $ref: "#/schemas/EventRegistrationDateBaseline"
+        default:
+          $ref: "./common.yaml#/responses/Problem"
+  /events/{eventId}/participants:
+    get:
+      operationId: getEventParticipants
+      security: []
+      x-surveyor-command:
+        retryPolicy: read
+        precondition: none
+      summary: get Event Participants
+      parameters:
+        - $ref: "./common.yaml#/parameters/Context"
+        - $ref: "./common.yaml#/parameters/Locale"
+        - *a1
+      responses:
+        "200":
+          description: Permitted Event projection
+          content:
+            application/json:
+              schema:
+                $ref: "#/schemas/EventParticipants"
+        default:
+          $ref: "./common.yaml#/responses/Problem"
+  /events/{eventId}/registrations/{registrationId}/contributions:
+    get:
+      operationId: getPreparedEventParticipantContributions
+      security: []
+      summary: Inspect qualified contributions for one current Event registration
+      x-surveyor-command:
+        retryPolicy: read
+        precondition: none
+      parameters:
+        - *a1
+        - name: registrationId
+          in: path
+          required: true
+          schema:
+            $ref: "./common.yaml#/schemas/DecimalId"
+        - $ref: "./common.yaml#/parameters/Context"
+        - $ref: "./common.yaml#/parameters/Locale"
+      responses:
+        "200":
+          description: Contributions independently visible to the current coordinator
+          content:
+            application/json:
+              schema:
+                $ref: "./permission-review.yaml#/schemas/NormalizedPermissionParticipantContributions"
+        default:
+          $ref: "./common.yaml#/responses/Problem"
+  /events/{eventId}/links:
+    get:
+      operationId: listEventRegistrationLinks
+      security: []
+      x-surveyor-command:
+        retryPolicy: read
+        precondition: none
+      summary: list Event Registration Links
+      parameters:
+        - $ref: "./common.yaml#/parameters/Context"
+        - $ref: "./common.yaml#/parameters/Locale"
+        - *a1
+      responses:
+        "200":
+          description: Permitted Event projection
+          content:
+            application/json:
+              schema:
+                $ref: "#/schemas/EventRegistrationLinksResponse"
+        default:
+          $ref: "./common.yaml#/responses/Problem"
+    post:
+      operationId: createEventRegistrationLink
+      x-surveyor-command:
+        retryPolicy: reconcile-only
+        precondition: none
+      summary: create Event Registration Link
+      parameters:
+        - $ref: "./common.yaml#/parameters/Context"
+        - $ref: "./common.yaml#/parameters/Locale"
+        - *a1
+        - $ref: "./common.yaml#/parameters/Csrf"
+      responses:
+        "200":
+          description: Confirmed result of the existing shared Event operation
+          content:
+            application/json:
+              schema:
+                $ref: "#/schemas/EventCreatedRegistrationLink"
+        default:
+          $ref: "./common.yaml#/responses/Problem"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/schemas/EventRegistrationLinkInput"
+  /events/{eventId}/links/{linkId}:
+    delete:
+      operationId: revokeEventRegistrationLink
+      security: []
+      x-surveyor-command:
+        retryPolicy: reconcile-only
+        precondition: none
+      summary: revoke Event Registration Link
+      parameters:
+        - $ref: "./common.yaml#/parameters/Context"
+        - $ref: "./common.yaml#/parameters/Locale"
+        - *a1
+        - $ref: "./common.yaml#/parameters/Csrf"
+        - name: linkId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Confirmed result of the existing shared Event operation
+          content:
+            application/json:
+              schema:
+                $ref: ./common.yaml#/schemas/MutationResult
+        default:
+          $ref: "./common.yaml#/responses/Problem"
+  /events/{eventId}/things-to-do:
+    get:
+      operationId: getEventThingsToDo
+      x-surveyor-command:
+        retryPolicy: read
+        precondition: none
+      summary: get Event Things To Do
+      parameters:
+        - $ref: "./common.yaml#/parameters/Context"
+        - $ref: "./common.yaml#/parameters/Locale"
+        - *a1
+        - &a2
+          name: view
+          in: query
+          schema:
+            type: string
+            enum:
+              - detail
+              - admin
+      responses:
+        "200":
+          description: Permitted Event projection
+          content:
+            application/json:
+              schema:
+                $ref: "#/schemas/EventThingsToDo"
+        default:
+          $ref: "./common.yaml#/responses/Problem"
+  /events/{eventId}/header/edit-baseline:
+    get:
+      operationId: getEventHeaderBaseline
+      x-surveyor-command:
+        retryPolicy: read
+        precondition: none
+      summary: get Event Header Baseline
+      parameters:
+        - $ref: "./common.yaml#/parameters/Context"
+        - $ref: "./common.yaml#/parameters/Locale"
+        - *a1
+        - $ref: "./common.yaml#/parameters/IfNoneMatch"
+      responses:
+        "200":
+          description: Permitted Event projection
+          content:
+            application/json:
+              schema:
+                $ref: ./common.yaml#/schemas/EntityHeaderBaseline
+          headers:
+            ETag:
+              schema:
+                type: string
+        "304":
+          description: Current authorized representation unchanged; no response body
+        default:
+          $ref: "./common.yaml#/responses/Problem"
+      security: []
+  /events/{eventId}/header:
+    put:
+      operationId: uploadEventHeader
+      x-surveyor-command:
+        retryPolicy: reconcile-only
+        precondition: metadata
+      summary: upload Event Header
+      parameters:
+        - $ref: "./common.yaml#/parameters/Context"
+        - $ref: "./common.yaml#/parameters/Locale"
+        - *a1
+        - $ref: "./common.yaml#/parameters/Csrf"
+        - $ref: "./common.yaml#/parameters/IfMatch"
+      responses:
+        "200":
+          description: Confirmed result of the existing shared Event operation
+          content:
+            application/json:
+              schema:
+                $ref: ./common.yaml#/schemas/MutationResult
+        default:
+          $ref: "./common.yaml#/responses/Problem"
+      security: []
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              $ref: ./common.yaml#/schemas/EntityHeaderUpload
+    delete:
+      operationId: deleteEventHeader
+      x-surveyor-command:
+        retryPolicy: reconcile-only
+        precondition: metadata
+      summary: delete Event Header
+      parameters:
+        - $ref: "./common.yaml#/parameters/Context"
+        - $ref: "./common.yaml#/parameters/Locale"
+        - *a1
+        - $ref: "./common.yaml#/parameters/Csrf"
+        - $ref: "./common.yaml#/parameters/IfMatch"
+      responses:
+        "200":
+          description: Confirmed result of the existing shared Event operation
+          content:
+            application/json:
+              schema:
+                $ref: ./common.yaml#/schemas/MutationResult
+        default:
+          $ref: "./common.yaml#/responses/Problem"
+      security: []
+    get:
+      operationId: getEventHeader
+      x-surveyor-command:
+        retryPolicy: read
+        precondition: none
+      summary: get Event Header
+      parameters:
+        - $ref: "./common.yaml#/parameters/Context"
+        - $ref: "./common.yaml#/parameters/Locale"
+        - *a1
+      responses:
+        "200":
+          description: Permitted Event projection
+          content:
+            application/octet-stream:
+              schema:
+                $ref: ./common.yaml#/schemas/EntityHeaderBinary
+        default:
+          $ref: "./common.yaml#/responses/Problem"
+      security: []
+  /events/{eventId}/archive:
+    post:
+      operationId: archiveEvent
+      x-surveyor-command:
+        retryPolicy: reconcile-only
+        precondition: none
+      summary: archive Event
+      parameters:
+        - $ref: "./common.yaml#/parameters/Context"
+        - $ref: "./common.yaml#/parameters/Locale"
+        - *a1
+        - $ref: "./common.yaml#/parameters/Csrf"
+      responses:
+        "200":
+          description: Confirmed result of the existing shared Event operation
+          content:
+            application/json:
+              schema:
+                $ref: ./common.yaml#/schemas/MutationResult
+        default:
+          $ref: "./common.yaml#/responses/Problem"
+  /events/{eventId}/restore:
+    post:
+      operationId: restoreEvent
+      x-surveyor-command:
+        retryPolicy: reconcile-only
+        precondition: none
+      summary: restore Event
+      parameters:
+        - $ref: "./common.yaml#/parameters/Context"
+        - $ref: "./common.yaml#/parameters/Locale"
+        - *a1
+        - $ref: "./common.yaml#/parameters/Csrf"
+      responses:
+        "200":
+          description: Confirmed result of the existing shared Event operation
+          content:
+            application/json:
+              schema:
+                $ref: ./common.yaml#/schemas/MutationResult
+        default:
+          $ref: "./common.yaml#/responses/Problem"
+  /events/{eventId}/things-to-do/{entityType}/{entityId}/archive:
+    post:
+      operationId: archiveEventChild
+      x-surveyor-command:
+        retryPolicy: reconcile-only
+        precondition: none
+      summary: archive Event Child
+      parameters:
+        - $ref: "./common.yaml#/parameters/Context"
+        - $ref: "./common.yaml#/parameters/Locale"
+        - $ref: "./common.yaml#/parameters/Csrf"
+        - name: eventId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: entityType
+          in: path
+          required: true
+          schema:
+            type: string
+            enum:
+              - activity
+              - drivers
+              - packing
+        - name: entityId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - *a2
+      responses:
+        "200":
+          description: Confirmed existing shared lifecycle result
+          content:
+            application/json:
+              schema:
+                $ref: ./common.yaml#/schemas/MutationResult
+        default:
+          $ref: "./common.yaml#/responses/Problem"
+  /events/{eventId}/things-to-do/{entityType}/{entityId}/restore:
+    post:
+      operationId: restoreEventChild
+      x-surveyor-command:
+        retryPolicy: reconcile-only
+        precondition: none
+      summary: restore Event Child
+      parameters:
+        - $ref: "./common.yaml#/parameters/Context"
+        - $ref: "./common.yaml#/parameters/Locale"
+        - $ref: "./common.yaml#/parameters/Csrf"
+        - name: eventId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: entityType
+          in: path
+          required: true
+          schema:
+            type: string
+            enum:
+              - activity
+              - drivers
+              - packing
+        - name: entityId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - *a2
+      responses:
+        "200":
+          description: Confirmed existing shared lifecycle result
+          content:
+            application/json:
+              schema:
+                $ref: ./common.yaml#/schemas/MutationResult
+        default:
+          $ref: "./common.yaml#/responses/Problem"
+  /events/{eventId}/things-to-do/{entityType}/{entityId}/automatic-archive:
+    put:
+      operationId: setEventChildAutomaticArchival
+      x-surveyor-command:
+        retryPolicy: reconcile-only
+        precondition: none
+      summary: set Event Child Automatic Archival
+      parameters:
+        - $ref: "./common.yaml#/parameters/Context"
+        - $ref: "./common.yaml#/parameters/Locale"
+        - $ref: "./common.yaml#/parameters/Csrf"
+        - name: eventId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: entityType
+          in: path
+          required: true
+          schema:
+            type: string
+            enum:
+              - activity
+              - drivers
+              - packing
+        - name: entityId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - *a2
+      responses:
+        "200":
+          description: Confirmed existing shared lifecycle result
+          content:
+            application/json:
+              schema:
+                $ref: ./common.yaml#/schemas/MutationResult
+        default:
+          $ref: "./common.yaml#/responses/Problem"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/schemas/EventAutomaticArchivalInput"
+  /events/{eventId}/automatic-archive:
+    put:
+      operationId: setEventAutomaticArchival
+      x-surveyor-command:
+        retryPolicy: reconcile-only
+        precondition: none
+      summary: set Event Automatic Archival
+      parameters:
+        - $ref: "./common.yaml#/parameters/Context"
+        - $ref: "./common.yaml#/parameters/Locale"
+        - $ref: "./common.yaml#/parameters/Csrf"
+        - name: eventId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Confirmed existing shared lifecycle result
+          content:
+            application/json:
+              schema:
+                $ref: ./common.yaml#/schemas/MutationResult
+        default:
+          $ref: "./common.yaml#/responses/Problem"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/schemas/EventAutomaticArchivalInput"
+
+  /events/{eventId}/guest:
+    get:
+      operationId: getEventGuestEntry
+      x-surveyor-command:
+        retryPolicy: read
+        precondition: none
+      summary: Read the public Event guest-entry title
+      security: []
+      parameters:
+        - &a1
+          $ref: "./common.yaml#/parameters/Context"
+        - &a2
+          $ref: "./common.yaml#/parameters/Locale"
+        - &a3
+          name: eventId
+          in: path
+          required: true
+          schema:
+            $ref: "./common.yaml#/schemas/Uuid"
+      responses:
+        "200":
+          description: Authorized operation result
+          content:
+            application/json:
+              schema:
+                $ref: "./auth.yaml#/schemas/GuestEntry"
+        default:
+          $ref: "./common.yaml#/responses/Problem"
+    post:
+      operationId: registerEventGuest
+      x-surveyor-command:
+        retryPolicy: reconcile-only
+        precondition: none
+      summary: Register a guest through the existing identity completion owner
+      security: []
+      parameters:
+        - *a1
+        - *a2
+        - *a3
+        - $ref: "./common.yaml#/parameters/Csrf"
+        - name: regToken
+          in: query
+          schema: {$ref: '#/schemas/EventDeadlineReturnToken'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "./auth.yaml#/schemas/GuestRegistrationInput"
+      responses:
+        "200":
+          description: Authorized operation result
+          content:
+            application/json:
+              schema:
+                $ref: "./auth.yaml#/schemas/IdentityResult"
+        default:
+          $ref: "./common.yaml#/responses/Problem"

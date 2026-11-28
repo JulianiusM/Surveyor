@@ -1,0 +1,121 @@
+# Preserve the fixed-source help controller's existing presentation contract.
+# Owns the Help reader API for reviewed articles, navigation, table-of-contents and bounded search presentation.
+# The server renderer and browser reader share these named response shapes through generated declarations/validators.
+# Requests select supported topics/languages; the Help source owner retains fixed-corpus, trusted-content and asset rules.
+# Filesystem paths and parsed Markdown implementation state never form part of this browser-facing contract.
+schemas:
+  HelpDocumentSummary:
+    type: object
+    additionalProperties: false
+    required: [name, title, path, url]
+    properties:
+      name: {type: string}
+      title: {type: string}
+      path: {type: string}
+      url: {type: string}
+
+      # Summaries identify the language of their selected reviewed article.
+      contentLocale: {type: string}
+  HelpNavigationGroup:
+    type: object
+    additionalProperties: false
+    required: [title, docs]
+    properties:
+      title: {type: string}
+      docs:
+        type: array
+        items: {$ref: '#/schemas/HelpDocumentSummary'}
+  HelpTocEntry:
+    type: object
+    additionalProperties: false
+    required: [id, title, level]
+    properties:
+      id: {type: string}
+      title: {type: string}
+      level: {type: integer}
+  HelpSearchResult:
+    type: object
+    additionalProperties: false
+    required: [title, url, excerpt]
+    properties:
+      title: {type: string}
+      url: {type: string}
+      sectionTitle: {type: string}
+      excerpt: {type: string}
+      contentLocale: {type: string}
+  HelpPageData:
+    type: object
+    additionalProperties: false
+    required: [locale, title, content, docsList, docsGroups, currentDoc, toc]
+    properties:
+      locale: {type: string}
+
+      # Interface locale remains requested when an absent translation uses English.
+      contentLocale: {type: string}
+
+      # Covers article, topic/search labels and referenced figures; the client must announce it.
+      fallbackToEnglish: {type: boolean}
+      title: {type: string}
+
+      # HTML is trusted only because the existing fixed-release-source help renderer validated it.
+      content: {type: string}
+      docsList:
+        type: array
+        items: {$ref: '#/schemas/HelpDocumentSummary'}
+      docsGroups:
+        type: array
+        items: {$ref: '#/schemas/HelpNavigationGroup'}
+      currentDoc: {type: string}
+      toc:
+        type: array
+        items: {$ref: '#/schemas/HelpTocEntry'}
+      searchQuery: {type: string}
+      searchResults:
+        type: array
+        items: {$ref: '#/schemas/HelpSearchResult'}
+paths:
+  /help:
+    get:
+      operationId: getHelpPage
+      x-surveyor-command: {retryPolicy: read, precondition: none}
+      summary: Read fixed-source help or search its contents
+      security: []
+      parameters:
+        - $ref: "./common.yaml#/parameters/Context"
+        - $ref: "./common.yaml#/parameters/Locale"
+        - $ref: "./help.yaml#/parameters/HelpDocument"
+        - $ref: "./help.yaml#/parameters/HelpQuery"
+      responses:
+        "200":
+          description: Current authorized representation
+          headers:
+            X-Surveyor-Context:
+              schema:
+                type: string
+            Content-Language:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "./help.yaml#/schemas/HelpPageData"
+        default:
+          $ref: "./common.yaml#/responses/Problem"
+
+parameters:
+  HelpDocument:
+    in: query
+    name: doc
+    required: false
+    schema:
+      type: string
+      minLength: 1
+      maxLength: 100
+      pattern: ^[a-zA-Z0-9_-]+$
+  HelpQuery:
+    in: query
+    name: q
+    required: false
+    schema:
+      type: string
+      maxLength: 100

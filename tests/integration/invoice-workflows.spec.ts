@@ -1,42 +1,54 @@
-import {purgeExpiredInvoices} from '../../src/modules/invoice/retention';
-import {savePoolTakeovers} from '../../src/modules/invoice/takeovers';
-import {invoiceSettledShareImpact} from '../../src/modules/invoice/coverage';
-import * as invoiceOperations from '../../src/modules/invoice/invoiceOperations';
-import * as poolOperations from '../../src/modules/invoice/poolOperations';
+/**
+ * Exercises native invoice evidence/review/retention and pool calculation/settlement workflows on actual ORM rows.
+ * Cases distinguish current inputs, applied snapshots, signed payments and refunds, participant allocation and
+ * staged coverage notices. Real SQL schedules coordinate competing writers. Only external mail delivery is replaced.
+ * Literal accounting oracles complement saved-row comparisons and deliberately seeded earlier snapshot formats.
+ */
+
+import type {InvoiceWorkflowsInvoiceContext as InvoiceContext, InvoiceSubmissionCase} from '../../src/types/tests/TestInvoiceTypes';
+import type {TestSqlQueryMatcher} from '../../src/types/tests/TestMigrationTypes';
+import {purgeExpiredInvoices} from '../../src/backend/modules/invoice/proofs/retention';
+import {savePoolTakeovers} from '../../src/backend/modules/invoice/operations/takeovers';
+import {invoiceSettledShareImpact} from '../../src/backend/modules/invoice/calculation/coverage';
+import * as invoiceOperations from '../../src/backend/modules/invoice/operations/invoiceOperations';
+import * as poolOperations from '../../src/backend/modules/invoice/operations/poolOperations';
 import {Request} from 'express';
 import fs from 'node:fs';
 import path from 'node:path';
 import {afterAll, beforeAll, beforeEach, describe, expect, it, vi} from 'vitest';
-import eventPoolController from '../../src/controller/eventPoolController';
-import {AddInvoicePoolFactors1789344000000} from '../../src/migrations/1789344000000-AddInvoicePoolFactors';
-import {AddInvoiceSettlementSnapshots1789430400000} from '../../src/migrations/1789430400000-AddInvoiceSettlementSnapshots';
-import {AddInvoiceShareRounding1789516800000} from '../../src/migrations/1789516800000-AddInvoiceShareRounding';
-import {AppDataSource} from '../../src/modules/database/dataSource';
-import {Event} from '../../src/modules/database/entities/event/Event';
-import {EventInvoicePool} from '../../src/modules/database/entities/event/EventInvoicePool';
-import {Profile} from '../../src/modules/database/entities/user/Profile';
-import * as invoiceService from '../../src/modules/database/services/EventInvoiceService';
-import * as eventService from '../../src/modules/database/services/EventService';
-import mailer from '../../src/modules/email';
-import {createInvoiceSubmissionCase, type InvoiceSubmissionCase} from '../factories/invoiceFactory';
-import {
-    createIntegrationEvent,
-    persistIntegrationProfile,
-    registerEventAttendance,
-} from '../keywords/coreDomainKeywords';
-import {closeIntegrationDatabase, initializeIntegrationDatabase} from '../support/database';
+import * as eventPoolController from '../../src/backend/controller/eventPoolController';
+import {AppDataSource} from '../../src/backend/modules/database/dataSource';
 
-interface InvoiceContext {
-    event: Event;
-    poolId: string;
-}
+import {EventInvoicePool} from '../../src/backend/modules/database/entities/event/EventInvoicePool';
+import {EventInvoiceShare} from '../../src/backend/modules/database/entities/event/EventInvoiceShare';
+import {Profile} from '../../src/backend/modules/database/entities/user/Profile';
+import * as invoiceService from '../../src/backend/modules/database/services/EventInvoiceService';
+import * as eventService from '../../src/backend/modules/database/services/EventService';
+import mailer from '../../src/backend/modules/email';
+import {projectEventParticipants} from '../../src/backend/modules/lib/util';
+import {createInvoiceSubmissionCase} from '../factories/invoiceFactory';
+import {
+    createIntegrationEvent, persistIntegrationProfile, registerEventAttendance,
+} from '../keywords/coreDomainKeywords';
+import {
+    closeIntegrationDatabase, drainIntegrationDatabaseFixtures, initializeIntegrationDatabase,
+    withIntegrationDatabaseFixture,
+} from '../support/database';
+import {observeQuery, pauseAfterQuery, requireQueryAttempt} from '../support/queryScheduling';
 
 let organizer: Profile;
 let participant: Profile;
+let calculationSecond: Profile;
+let calculationThird: Profile;
 const proofPaths = new Set<string>();
 const sendEmail = vi.spyOn(mailer, 'sendEmail').mockResolvedValue(undefined);
+const concurrentAttendanceCase = 'serializes attendance and participant-factor edits without losing either change';
+let concurrentAttendanceContext: Awaited<ReturnType<typeof createCalculationContext>> | undefined;
 
-async function createInvoiceContext(title: string): Promise<InvoiceContext> {
+/** Create the actual pool with its first member and optional initial credit mode.
+ * Ordinary callers still omit that input, exercising the creator's default;
+ * signed-settlement fixtures choose their initial mode without rewriting allocation. */
+async function createInvoiceContext(title: string, subtractPersonalInvoices?: boolean): Promise<InvoiceContext> {
     const eventId = await createIntegrationEvent(organizer.id, title);
     await registerEventAttendance(eventId, participant, {
         arrivalDate: '2027-06-01',
@@ -48,12 +60,19 @@ async function createInvoiceContext(title: string): Promise<InvoiceContext> {
         description: 'Participant costs',
         distribution: 'EQUAL',
         assignAll: 'on',
+
+        // Forward a deliberate mode only; undefined must retain the real
+        // omitted-field default rather than becoming an explicit true value.
+        ...(subtractPersonalInvoices === undefined ? {} : {subtractPersonalInvoices}),
     });
     return {event, poolId};
 }
 
+/** Create exclusively owned proof bytes and submit them through the native participant operation, returning its saved invoice ID.
+ * Track only the newly written file; production input/proof validation, persistence and confirmation preparation remain intact. */
 async function submitInvoice(context: InvoiceContext, submission: InvoiceSubmissionCase = createInvoiceSubmissionCase()): Promise<number> {
     await fs.promises.mkdir(path.dirname(submission.proofPath), {recursive: true});
+
     // Teardown owns only newly created fixtures, never an existing upload at an overridden path.
     await fs.promises.writeFile(submission.proofPath, '%PDF-1.4 integration proof', {flag: 'wx'});
     proofPaths.add(submission.proofPath);
@@ -72,30 +91,135 @@ async function submitInvoice(context: InvoiceContext, submission: InvoiceSubmiss
     return pool!.invoices[pool!.invoices.length - 1].id;
 }
 
-beforeAll(async () => {
+/** Keep schema and shared actor preparation owned through a framework hook failure. */
+async function prepareInvoiceFixture(): Promise<void> {
     await initializeIntegrationDatabase();
     organizer = await persistIntegrationProfile({name: 'Invoice Organizer'});
     participant = await persistIntegrationProfile({name: 'Invoice Participant'});
+    calculationSecond = await persistIntegrationProfile({name: 'Calculation second participant'});
+    calculationThird = await persistIntegrationProfile({name: 'Calculation third participant'});
+}
+
+/** Run schema and shared-actor setup as one tracked operation, preserving its existing hook budget. */
+beforeAll(async () => {
+    await withIntegrationDatabaseFixture(prepareInvoiceFixture)();
 }, 120_000);
 
-beforeEach(() => {
+/** Drain previous work, isolate mail observations and prepare only the concurrency story's genuinely calculated predecessor. */
+beforeEach(async ({task}) => {
+    await drainIntegrationDatabaseFixtures();
     sendEmail.mockClear();
+    concurrentAttendanceContext = undefined;
+
+    // Build this case's complete, genuinely calculated predecessor before timing its competing edits.
+    // The tracked hook retains ownership if preparation outlives the framework hook budget.
+    if (task.name === concurrentAttendanceCase) {
+        await withIntegrationDatabaseFixture(async function prepareConcurrentAttendance() {
+            concurrentAttendanceContext = await createCalculationContext('Concurrent attendance');
+            await eventPoolController.closePool(concurrentAttendanceContext.event, concurrentAttendanceContext.poolId);
+        })();
+    }
 });
 
+/** Drain owned work and best-effort remove tracked proofs; nested finalizers retain database-close and mail-restoration attempts. */
 afterAll(async () => {
-    await Promise.all(Array.from(proofPaths).map((proofPath) => fs.promises.unlink(proofPath).catch(() => undefined)));
-    await closeIntegrationDatabase();
-    sendEmail.mockRestore();
+    await drainIntegrationDatabaseFixtures();
+    try {
+        await Promise.all(Array.from(proofPaths).map((proofPath) => fs.promises.unlink(proofPath).catch(() => undefined)));
+    } finally {
+        try { await closeIntegrationDatabase(); }
+        finally { sendEmail.mockRestore(); }
+    }
 });
 
+/** Exercise the current calculation and rollback owners with saved settlements and earlier snapshot formats. */
+describe('saved settlement and snapshot compatibility', () => {
+
+    /** Carry a recorded payment through recalculation and refuse rollback on a closed pool without a previous snapshot. */
+    it('carries settlement credit and refuses to restore a pool without a saved snapshot', withIntegrationDatabaseFixture(async () => {
+        const {poolId, event, firstId} = await createCalculationContext('Settlement credit');
+        await poolOperations.saveInvoicePoolAssignments(poolId, false, true, false, [], []);
+        await eventPoolController.closePool(event, poolId, {sendEmails: false});
+        const before = (await invoiceService.getPoolWithInvoices(poolId))!;
+        const firstShareId = before.shares.find((share) => share.registrationId === firstId)!.id;
+        await poolOperations.recordShareSettlement(poolId, firstShareId, true);
+        const paid = (await invoiceService.getPoolWithInvoices(poolId))!;
+        expect(paid.shares.map((share) => share.id)).toEqual(before.shares.map((share) => share.id));
+        expect(paid.shares.find((share) => share.id === firstShareId)!.isPaid).toBeTruthy();
+
+        // Recalculation carries the saved payment into the next snapshot.
+        await eventPoolController.recalculatePool(event, poolId, {sendEmails: false});
+        const recalculated = (await invoiceService.getPoolWithInvoices(poolId))!;
+        expect(recalculated.shares.find((share) => share.registrationId === firstId)).toMatchObject({
+            paymentCreditAmount: 50, shareAmount: 0,
+        });
+        expect(recalculated.calculationSnapshot).toBeTruthy();
+
+        // Seed a closed pool from the era before snapshots, with its original settlement evidence intact.
+        const legacy = await createInvoiceContext('Closed pool without a snapshot');
+        const registration = (await eventService.getRegistrationFor(participant.id, legacy.event.id))!;
+        await AppDataSource.getRepository(EventInvoicePool).update(legacy.poolId,
+            {status: 'CLOSED', totalAmount: 50, invoiceAmount: 50});
+        const shares = AppDataSource.getRepository(EventInvoiceShare);
+        await shares.save(shares.create({pool: {id: legacy.poolId}, registration: {id: registration.id},
+            baseShareAmount: 50, extraAmount: 0, invoiceCreditAmount: 0, paymentCreditAmount: 0,
+            shareAmount: 50, isPaid: true, paidAt: new Date('2026-01-02T03:04:05Z')}));
+        const legacyBefore = (await invoiceService.getPoolWithInvoices(legacy.poolId))!;
+        expect(legacyBefore.calculationSnapshot).toBeNull();
+        expect(legacyBefore.sendCalculationEmails).toBeTruthy();
+        expect(legacyBefore.shares).toEqual([expect.objectContaining({paymentCreditAmount: 0,
+            shareAmount: 50, paidAt: new Date('2026-01-02T03:04:05Z')})]);
+
+        // The saved tinyint flag has the same meaning in either driver's Boolean/numeric representation.
+        expect(Number(legacyBefore.shares[0].isPaid)).toBe(1);
+        await expect(eventPoolController.rollbackPoolChanges(legacy.event, legacy.poolId)).rejects.toThrow(/snapshot|previous/i);
+        expect(await invoiceService.getPoolWithInvoices(legacy.poolId)).toEqual(legacyBefore);
+    }));
+
+    /** Preserve settled shares through rollback of a snapshot without rounding, then verify recalculation records the current setting. */
+    it('retains settlement when restoring and recalculating a snapshot without rounding', withIntegrationDatabaseFixture(async () => {
+        const {poolId, event, firstId} = await createCalculationContext('Earlier rounding snapshot');
+        await poolOperations.saveInvoicePoolAssignments(poolId, false, true, false, [], []);
+        await eventPoolController.closePool(event, poolId, {sendEmails: false});
+        const initial = (await invoiceService.getPoolWithInvoices(poolId))!;
+        await poolOperations.recordShareSettlement(poolId, initial.shares.find(share => share.registrationId === firstId)!.id, true);
+        const before = (await invoiceService.getPoolWithInvoices(poolId))!;
+
+        // Represent a released stale snapshot from before rounding was stored in its settings.
+        const legacySnapshot = initial.calculationSnapshot!;
+        delete legacySnapshot.settings.roundUpShares;
+        await AppDataSource.getRepository(EventInvoicePool).update(poolId, {
+            calculationSnapshot: legacySnapshot, roundUpShares: true, needsRecalculation: true,
+            calculationRevision: before.calculationRevision + 1,
+        });
+
+        const result = await eventPoolController.rollbackPoolChanges(event, poolId);
+        expect(result.needsRecalculation).toBeTruthy();
+        const rolledBack = (await invoiceService.getPoolWithInvoices(poolId))!;
+        expect(rolledBack.roundUpShares).toBeTruthy();
+        expect(rolledBack.shares).toEqual(before.shares);
+        await eventPoolController.recalculatePool(event, poolId, {sendEmails: false});
+        const recalculated = (await invoiceService.getPoolWithInvoices(poolId))!;
+        expect(recalculated.needsRecalculation).toBeFalsy();
+        expect(recalculated.calculationSnapshot!.settings.roundUpShares).toBe(true);
+        expect(recalculated.shares.find(share => share.registrationId === firstId)).toMatchObject({paymentCreditAmount: 50, shareAmount: 0});
+    }));
+});
+
+/** Register real participant submission/review/proof lifetimes, with SMTP substitution only at the delivery boundary. */
 describe('invoice review and retention workflows', () => {
-    it('completes submission while the confirmation email is still pending', async () => {
+
+    /** Hold external confirmation mail and require the native submission to return its actual NEW invoice before delivery settles.
+     * A bounded completion observation preserves failure while cleanup releases/drains any still-owned submission. */
+    it('completes submission while the confirmation email is still pending', withIntegrationDatabaseFixture(async () => {
         const context = await createInvoiceContext('Slow confirmation');
-        sendEmail.mockReturnValueOnce(new Promise(() => undefined));
+        const delivery = Promise.withResolvers<void>();
+        sendEmail.mockReturnValueOnce(delivery.promise);
+        const submission = submitInvoice(context);
         let timeout: ReturnType<typeof setTimeout> | undefined;
         try {
             const invoiceId = await Promise.race([
-                submitInvoice(context),
+                submission,
                 new Promise<never>((_resolve, reject) => {
                     timeout = setTimeout(() => reject(new Error('Submission waited for the confirmation email')), 3000);
                 }),
@@ -103,10 +227,17 @@ describe('invoice review and retention workflows', () => {
             expect(await invoiceService.getInvoiceWithRegistration(context.poolId, invoiceId)).toMatchObject({status: 'NEW'});
         } finally {
             clearTimeout(timeout);
-        }
-    });
 
-    it('confirms a participant invoice submission by email', async () => {
+            // If a regression waits for mail, preserve the deadline failure but
+            // release that owned side effect and settle SQL before another case.
+            delivery.resolve();
+            await Promise.allSettled([submission]);
+        }
+    }));
+
+    /** Submit real proof/evidence and reload its NEW invoice, then inspect the confirmation requested from the external mail boundary.
+     * Saved amount/description and independent recipient/receipt literals protect both history and message preparation. */
+    it('confirms a participant invoice submission by email', withIntegrationDatabaseFixture(async () => {
         const context = await createInvoiceContext('Submission confirmation');
         const submission = createInvoiceSubmissionCase();
 
@@ -126,9 +257,11 @@ describe('invoice review and retention workflows', () => {
                 ]),
             }),
         );
-    });
+    }));
 
-    it('accepts organizer corrections and emails the effective invoice amount', async () => {
+    /** Approve a submitted invoice with separate amount/description corrections and reload effective pool totals.
+     * Original evidence stays saved, while the notification reflects the actual accepted override. */
+    it('accepts organizer corrections and emails the effective invoice amount', withIntegrationDatabaseFixture(async () => {
         const context = await createInvoiceContext('Accepted correction');
         const invoiceId = await submitInvoice(context);
         sendEmail.mockClear();
@@ -162,9 +295,11 @@ describe('invoice review and retention workflows', () => {
                 ]),
             }),
         );
-    });
+    }));
 
-    it('retains a rejected invoice, its proof, and the organizer reason in history', async () => {
+    /** Reject real submitted evidence and require saved rejection history plus continued access to its proof bytes.
+     * The participant notification must carry the organizer's actual reason rather than deleting or replacing the original invoice. */
+    it('retains a rejected invoice, its proof, and the organizer reason in history', withIntegrationDatabaseFixture(async () => {
         const context = await createInvoiceContext('Rejected invoice');
         const submission = createInvoiceSubmissionCase();
         const invoiceId = await submitInvoice(context, submission);
@@ -195,9 +330,11 @@ describe('invoice review and retention workflows', () => {
                 ]),
             }),
         );
-    });
+    }));
 
-    it('deletes invoice records and proofs once the configured event retention window passes', async () => {
+    /** Create independent older/newer Event evidence and invoke actual retention at an explicit reference instant.
+     * Only the expired invoice and its owned proof disappear; newer saved evidence remains readable. */
+    it('deletes invoice records and proofs once the configured event retention window passes', withIntegrationDatabaseFixture(async () => {
         const expiredContext = await createInvoiceContext('Expired invoice');
         const retainedContext = await createInvoiceContext('Retained invoice');
         await eventService.updateEventDates(expiredContext.event.id, '2026-02-19', '2026-02-20');
@@ -215,29 +352,43 @@ describe('invoice review and retention workflows', () => {
         await expect(invoiceService.getInvoiceWithRegistration(retainedContext.poolId, retainedInvoiceId)).resolves.toBeTruthy();
         await expect(fs.promises.access(expiredSubmission.proofPath)).rejects.toThrow();
         await expect(fs.promises.access(retainedSubmission.proofPath)).resolves.toBeUndefined();
-    });
+    }));
 });
 
-async function createCalculationContext(title: string) {
-    const context = await createInvoiceContext(title);
+/** Prepare two real members and accepted costs for later financial commands.
+ * The optional credit mode belongs to creation; factor and settlement changes
+ * remain actual operations inside the case that exercises them. */
+async function createCalculationContext(title: string, subtractPersonalInvoices?: boolean) {
+    const context = await createInvoiceContext(title, subtractPersonalInvoices);
     await eventService.updateEventDates(context.event.id, '2027-06-01', '2027-06-05');
     context.event = (await eventService.getEventById(context.event.id))!;
-    const second = await persistIntegrationProfile({name: `${title} second participant`});
+    const second = calculationSecond;
     await registerEventAttendance(context.event.id, second, {
         arrivalDate: '2027-06-01', departureDate: '2027-06-05',
     });
     const firstId = (await eventService.getRegistrationFor(participant.id, context.event.id))!.id;
     const secondId = (await eventService.getRegistrationFor(second.id, context.event.id))!.id;
-    const invoiceId = await submitInvoice(context, createInvoiceSubmissionCase({amount: 100}));
-    await invoiceOperations.acceptSavedInvoice(context.poolId, invoiceId);
+    const invoiceId = await prepareCalculationInvoice(context, 100);
     return {...context, firstId, secondId, invoiceId};
+}
+
+/** Persist the calculation's actual participant credit through the locked writer.
+ * Calculation fixtures need stored attribution/status, not another filesystem
+ * upload or submission email. The native submission/proof cases above retain
+ * real mandatory-file admission, bytes, confirmation and retention witnesses. */
+async function prepareCalculationInvoice(context: InvoiceContext, amount: number): Promise<number> {
+    const registration = (await eventService.getRegistrationFor(participant.id, context.event.id))!;
+    const invoiceId = await invoiceOperations.persistSubmittedInvoice(context.poolId, registration.id, amount, 'Shared groceries');
+    await invoiceOperations.acceptSavedInvoice(context.poolId, invoiceId);
+    return invoiceId;
 }
 
 /** Add a third real event member so reassignment can be tested without bypassing pool membership. */
 async function createTakeoverContext(title: string) {
     const context = await createCalculationContext(title);
+
     // Registration uses the public attendance workflow and receives assign-all pool membership.
-    const third = await persistIntegrationProfile({name: `${title} third participant`});
+    const third = calculationThird;
     await registerEventAttendance(context.event.id, third, {
         arrivalDate: '2027-06-01', departureDate: '2027-06-03',
     });
@@ -245,14 +396,86 @@ async function createTakeoverContext(title: string) {
     return {...context, third, thirdId};
 }
 
+/** Register allocation-scope cleanup with real historical dependent rows and independently retained invoices/attendance. */
+describe('pool assignment adjustment cleanup', () => {
+
+    /** Seed historical out-of-scope dependents through real DBAL, then clear the final explicit allocation through the feature.
+     * Empty membership must prune coverage/adjustments without falling back to all Event members or deleting invoice/attendance evidence. */
+    it('prunes seeded stale takeovers and surcharges when the final explicit assignment is cleared', withIntegrationDatabaseFixture(async () => {
+        const {event, poolId, firstId, secondId, invoiceId} = await createCalculationContext('Final explicit allocation');
+        await poolOperations.saveInvoicePoolAssignments(poolId, false, false, false, [firstId], []);
+        await poolOperations.savePoolSurcharge(poolId, firstId, 8, 'Assigned member adjustment', true);
+
+        // Reproduce historical stale dependents with real ORM rows. Ordinary business
+        // admission correctly rejects adding these for the now unassigned second member.
+
+        /** Persist only the deliberate stale dependency condition on the actual transaction manager, bypassing normal feature admission. */
+        await AppDataSource.transaction(async function seedHistoricalAllocation(manager) {
+            await invoiceService.insertTakeovers(poolId, [{payerId: firstId, beneficiaryId: secondId}], manager);
+            await invoiceService.saveSurcharge(poolId, secondId, -3, 'Historical unassigned rebate', false, manager);
+        });
+        const seeded = (await invoiceService.getPoolWithInvoices(poolId))!;
+        expect(seeded.assignments.map(assignment => assignment.registrationId)).toEqual([firstId]);
+        expect(seeded.takeovers).toHaveLength(1);
+        expect(seeded.surcharges).toHaveLength(2);
+
+        // The empty explicit scope must remain empty, rather than fall back to all
+        // event members. Allocation cleanup must not remove invoices or attendance.
+        await poolOperations.saveInvoicePoolAssignments(poolId, false, false, false, [], []);
+        const cleared = (await invoiceService.getPoolWithInvoices(poolId))!;
+        expect(cleared.assignments).toEqual([]);
+        expect(cleared.takeovers).toEqual([]);
+        expect(cleared.surcharges).toEqual([]);
+        expect(cleared.invoices.map(invoice => invoice.id)).toEqual([invoiceId]);
+        expect((await eventService.getRegistrationsForEvent(event.id)).map(registration => registration.id).sort((left, right) => left - right))
+            .toEqual([firstId, secondId].sort((left, right) => left - right));
+    }));
+
+    /** Reduce a real three-member allocation after coverage and signed adjustments have been saved.
+     * Eligible dependent rows retain their physical identities/content; only removed-member dependents are pruned. */
+    it('retains eligible adjustment rows and prunes only dependencies outside the new allocation', withIntegrationDatabaseFixture(async () => {
+        const {event, poolId, firstId, secondId, thirdId, invoiceId} = await createTakeoverContext('Retained explicit allocation');
+        await poolOperations.saveInvoicePoolAssignments(poolId, false, false, false, [firstId, secondId, thirdId], []);
+        await savePoolTakeovers(poolId, firstId, [secondId, thirdId], true);
+        const retainedSurcharge = await poolOperations.savePoolSurcharge(poolId, firstId, 12.5, 'Retained member adjustment', true);
+        await poolOperations.savePoolSurcharge(poolId, thirdId, -3.25, 'Removed member rebate', false);
+        const seeded = (await invoiceService.getPoolWithInvoices(poolId))!;
+        const retainedTakeover = seeded.takeovers.find(takeover => takeover.beneficiaryRegistrationId === secondId)!;
+        expect(seeded.takeovers).toHaveLength(2);
+        expect(seeded.surcharges).toHaveLength(2);
+
+        // Reduce eligibility through the production operation. Retained records keep
+        // their actual identities and saved content, rather than being reconstructed.
+        await poolOperations.saveInvoicePoolAssignments(poolId, false, false, false, [firstId, secondId], []);
+        const remaining = (await invoiceService.getPoolWithInvoices(poolId))!;
+        expect(remaining.assignments.map(assignment => assignment.registrationId).sort((left, right) => left - right))
+            .toEqual([firstId, secondId].sort((left, right) => left - right));
+        expect(remaining.takeovers).toHaveLength(1);
+        expect(remaining.takeovers[0]).toMatchObject({id: retainedTakeover.id,
+            payerRegistrationId: firstId, beneficiaryRegistrationId: secondId});
+        expect(remaining.surcharges).toHaveLength(1);
+        expect(remaining.surcharges[0]).toMatchObject({id: retainedSurcharge.id,
+            registrationId: firstId, amount: '12.50', note: 'Retained member adjustment'});
+        expect(remaining.surcharges[0].subtractFromPool).toBeTruthy();
+        expect(remaining.invoices.map(invoice => invoice.id)).toEqual([invoiceId]);
+        expect((await eventService.getRegistrationsForEvent(event.id)).map(registration => registration.id))
+            .toEqual(expect.arrayContaining([firstId, secondId, thirdId]));
+    }));
+});
+
+/** Register coverage planning/application/rollback and known/unknown legacy provenance with actual committed ledgers. */
 describe('staged takeover notifications', () => {
-    it('blocks participant coverage changes while participant invoices are disabled but immediately applies organizer planning edits', async () => {
+
+    /** Disable participant submissions and reject participant coverage at both adapter/locked feature boundaries.
+     * Authorized organizer planning remains valid before first calculation and sends its immediate relationship notices once. */
+    it('blocks participant coverage changes while participant invoices are disabled but immediately applies organizer planning edits', withIntegrationDatabaseFixture(async () => {
         const {event, poolId, firstId, secondId} = await createCalculationContext('Organizer invoice coverage');
         const open = (await invoiceService.getPoolWithInvoices(poolId))!;
         await eventPoolController.changePoolSubmissionState(event, poolId, {
             status: 'ORGANIZER_ONLY', expectedRevision: open.calculationRevision,
         });
         sendEmail.mockClear();
+
         // Both the controller flow and the locked operation enforce participant access independently of UI visibility.
         await expect(eventPoolController.updateTakeovers(event, poolId, {payerId: firstId, beneficiaries: [secondId]},
             {profile: participant} as Request['session'], false)).rejects.toMatchObject({status: 409});
@@ -268,9 +491,11 @@ describe('staged takeover notifications', () => {
         await eventPoolController.closePool(event, poolId, {sendEmails: false});
         expect(sendEmail).not.toHaveBeenCalled();
         expect((await invoiceService.getPoolWithInvoices(poolId))!.status).toBe('CLOSED');
-    });
+    }));
 
-    it('notifies open-pool edits immediately once and does not replay them at first calculation', async () => {
+    /** Save open-pool coverage with duplicate beneficiary input, then repeat its equivalent request and calculate.
+     * Only the first relationship change requests notices; the applied snapshot retains the same deduplicated pair without replay. */
+    it('notifies open-pool edits immediately once and does not replay them at first calculation', withIntegrationDatabaseFixture(async () => {
         const {event, poolId, firstId, secondId} = await createCalculationContext('Immediate coverage');
         sendEmail.mockClear();
         await eventPoolController.updateTakeovers(event, poolId, {
@@ -291,9 +516,11 @@ describe('staged takeover notifications', () => {
         expect(sendEmail).not.toHaveBeenCalled();
         expect((await invoiceService.getPoolWithInvoices(poolId))!.calculationSnapshot!.takeovers)
             .toEqual([{payerRegistrationId: firstId, beneficiaryRegistrationId: secondId}]);
-    });
+    }));
 
-    it('keeps closed edits pending and sends only the final applied delta after the calculation commits', async () => {
+    /** Stage repeated coverage edits after closure without replacing frozen shares/snapshot or requesting mail.
+     * Recalculation must publish the final pair before notification observers reload it, and unchanged recalculation sends no repeat. */
+    it('keeps closed edits pending and sends only the final applied delta after the calculation commits', withIntegrationDatabaseFixture(async () => {
         const {event, poolId, firstId, secondId} = await createCalculationContext('Deferred coverage');
         await eventPoolController.updatePoolSettings(event, poolId, {distribution: 'EQUAL', sendCalculationEmails: false});
         await eventPoolController.closePool(event, poolId);
@@ -314,8 +541,14 @@ describe('staged takeover notifications', () => {
 
         // Observe the public DBAL at the mail boundary: each recipient sees the committed snapshot.
         const observations: Promise<EventInvoicePool | null>[] = [];
+
+        /** Begin a real public DBAL read at each external notification request and retain its snapshot for post-operation assertions. */
         function observeCommittedNotice(): Promise<void> {
-            observations.push(invoiceService.getPoolWithInvoices(poolId));
+            const observation = invoiceService.getPoolWithInvoices(poolId);
+            observations.push(observation);
+
+            // Observe early rejection immediately; the unchanged Promise remains the later assertion's actual outcome.
+            void observation.catch(() => undefined);
             return Promise.resolve();
         }
         sendEmail.mockImplementation(observeCommittedNotice);
@@ -332,15 +565,21 @@ describe('staged takeover notifications', () => {
                 expect(committed!.shares[0]).toMatchObject({registrationId: firstId, baseShareAmount: 100});
             }
         } finally {
+
+            // Every started read belongs to this case even when recalculation or a preceding assertion rejects.
+            await Promise.allSettled(observations);
             sendEmail.mockResolvedValue(undefined);
         }
+
         // Recalculation without a new applied change must never send the same notices again.
         sendEmail.mockClear();
         await eventPoolController.recalculatePool(event, poolId);
         expect(sendEmail).not.toHaveBeenCalled();
-    });
+    }));
 
-    it('does not notify remove-and-readd changes or rollback, and preserves current settlement records', async () => {
+    /** Stage equivalent remove/readd coverage and later roll back a real pending removal after recording settlement.
+     * Neither no-op application nor rollback sends notices, and restoring inputs preserves current paid shares/snapshot. */
+    it('does not notify remove-and-readd changes or rollback, and preserves current settlement records', withIntegrationDatabaseFixture(async () => {
         const {event, poolId, firstId, secondId} = await createCalculationContext('Coverage rollback');
         await eventPoolController.updateTakeovers(event, poolId, {payerId: firstId, beneficiaries: [secondId]},
             {profile: organizer} as Request['session'], true);
@@ -368,14 +607,17 @@ describe('staged takeover notifications', () => {
         expect(restored.calculationSnapshot).toEqual(calculated.calculationSnapshot);
         expect(restored.needsRecalculation).toBeFalsy();
         expect(sendEmail).not.toHaveBeenCalled();
-    });
+    }));
 
-    it('notifies final reassignment once per recipient without reporting intermediate staged responsibilities', async () => {
+    /** Remove, restore and finally reassign a beneficiary before recalculation, retaining only the final applied delta.
+     * Old payer, new payer and beneficiary each receive one coherent relationship notice with the actual organizer attribution. */
+    it('notifies final reassignment once per recipient without reporting intermediate staged responsibilities', withIntegrationDatabaseFixture(async () => {
         const {event, poolId, firstId, secondId, thirdId, third} = await createTakeoverContext('Reassigned coverage');
         await eventPoolController.updateTakeovers(event, poolId, {payerId: firstId, beneficiaries: [secondId]},
             {profile: organizer} as Request['session'], true);
         await eventPoolController.closePool(event, poolId, {sendEmails: false});
         sendEmail.mockClear();
+
         // Remove, restore, and finally reassign the same beneficiary before applying any calculation.
         await eventPoolController.updateTakeovers(event, poolId, {payerId: firstId, beneficiaries: []},
             {profile: organizer} as Request['session'], true);
@@ -388,7 +630,7 @@ describe('staged takeover notifications', () => {
 
         // Old payer, new payer, and beneficiary each receive one coherent message, even for reassignment.
         expect(sendEmail).toHaveBeenCalledTimes(3);
-        const recipients = await eventService.getEventParticipants(event.id);
+        const recipients = await eventService.getEventParticipantRows(event.id).then(projectEventParticipants);
         const beneficiary = recipients.find(row => Number(row.id) === secondId)!;
         expect(sendEmail.mock.calls.map(call => call[0].address).sort())
             .toEqual([participant.user!.email, third.user!.email, beneficiary.email].sort());
@@ -396,14 +638,16 @@ describe('staged takeover notifications', () => {
         expect(beneficiaryMessage).toMatchObject({
             details: expect.arrayContaining([{label: 'Your records updated by', value: organizer.name}]),
             sections: [{title: 'What changed for you', items: [
-                expect.stringContaining(third.name), expect.stringContaining(participant.name),
-            ]}],
+                    expect.stringContaining(third.name), expect.stringContaining(participant.name),
+                ]}],
         });
         expect((await invoiceService.getPoolWithInvoices(poolId))!.calculationSnapshot!.takeovers)
             .toEqual([{payerRegistrationId: thirdId, beneficiaryRegistrationId: secondId}]);
-    });
+    }));
 
-    it('does not apply or notify staged coverage from an outdated preview', async () => {
+    /** Change coverage after preview and reject recalculation using that old revision.
+     * Saved shares/snapshot stay applied, current inputs remain pending and no speculative relationship notice is requested. */
+    it('does not apply or notify staged coverage from an outdated preview', withIntegrationDatabaseFixture(async () => {
         const {event, poolId, firstId, secondId} = await createCalculationContext('Stale coverage preview');
         await eventPoolController.closePool(event, poolId, {sendEmails: false});
         const preview = await eventPoolController.previewPool(event, poolId);
@@ -418,11 +662,14 @@ describe('staged takeover notifications', () => {
         expect(rejected.calculationSnapshot).toEqual(saved.calculationSnapshot);
         expect(rejected.needsRecalculation).toBeTruthy();
         expect(sendEmail).not.toHaveBeenCalled();
-    });
+    }));
 
-    it('establishes a legacy snapshot without guessing historic applied coverage or sending speculative notices', async () => {
+    /** Explicitly model an installation with saved shares but no historical snapshot, then apply current coverage.
+     * The new snapshot records actual current pairs without inventing an earlier applied delta to notify. */
+    it('establishes a legacy snapshot without guessing historic applied coverage or sending speculative notices', withIntegrationDatabaseFixture(async () => {
         const {event, poolId, firstId, secondId} = await createCalculationContext('Legacy coverage');
         await eventPoolController.closePool(event, poolId, {sendEmails: false});
+
         // Simulate an installation predating snapshot provenance without changing its saved shares.
         await AppDataSource.getRepository(EventInvoicePool).update(poolId, {calculationSnapshot: null});
         await eventPoolController.updateTakeovers(event, poolId, {payerId: firstId, beneficiaries: [secondId]},
@@ -432,14 +679,17 @@ describe('staged takeover notifications', () => {
         expect((await invoiceService.getPoolWithInvoices(poolId))!.calculationSnapshot!.takeovers)
             .toEqual([{payerRegistrationId: firstId, beneficiaryRegistrationId: secondId}]);
         expect(sendEmail).not.toHaveBeenCalled();
-    });
+    }));
 
-    it('uses frozen contribution attribution when a legacy snapshot lacks its explicit takeover list', async () => {
+    /** Remove only the older snapshot's explicit coverage list while retaining its numeric contribution provenance.
+     * Both rollback and later recalculation must resolve those proved applied pairs, preserving shares and notifying only actual removal. */
+    it('uses frozen contribution attribution when a legacy snapshot lacks its explicit takeover list', withIntegrationDatabaseFixture(async () => {
         const {event, poolId, firstId, secondId} = await createCalculationContext('Legacy attributed coverage');
         await eventPoolController.updateTakeovers(event, poolId, {payerId: firstId, beneficiaries: [secondId]},
             {profile: organizer} as Request['session'], true);
         await eventPoolController.closePool(event, poolId, {sendEmails: false});
         const saved = (await invoiceService.getPoolWithInvoices(poolId))!;
+
         // Older numeric provenance still records which beneficiary's base belonged to this payer.
         const legacySnapshot = structuredClone(saved.calculationSnapshot)!;
         Reflect.deleteProperty(legacySnapshot, 'takeovers');
@@ -465,12 +715,14 @@ describe('staged takeover notifications', () => {
         expect(sendEmail).toHaveBeenCalledTimes(2);
         const payerMessage = sendEmail.mock.calls.find(call => call[0].address === participant.user!.email)![2];
         expect(payerMessage).toMatchObject({sections: [{title: 'What changed for you', items: [
-            expect.stringContaining('no longer covering'),
-        ]}]});
+                    expect.stringContaining('no longer covering'),
+                ]}]});
         expect((await invoiceService.getPoolWithInvoices(poolId))!.calculationSnapshot!.takeovers).toEqual([]);
-    });
+    }));
 
-    it('does not guess applied coverage from a legacy snapshot that has neither saved coverage source', async () => {
+    /** Remove both historical coverage sources from an explicit legacy snapshot and stage a current pair.
+     * Rollback must refuse before mutation; a new calculation may establish current evidence without speculative historical notices. */
+    it('does not guess applied coverage from a legacy snapshot that has neither saved coverage source', withIntegrationDatabaseFixture(async () => {
         const {event, poolId, firstId, secondId} = await createCalculationContext('Legacy missing evidence');
         await eventPoolController.closePool(event, poolId, {sendEmails: false});
         const saved = (await invoiceService.getPoolWithInvoices(poolId))!;
@@ -482,6 +734,7 @@ describe('staged takeover notifications', () => {
         await eventPoolController.updateTakeovers(event, poolId, {payerId: firstId, beneficiaries: [secondId]},
             {profile: organizer} as Request['session'], true);
         expect((await invoiceService.getPoolWithInvoices(poolId))!.shares).toEqual(saved.shares);
+
         // Unknown historic coverage cannot be safely restored. Reject before any rollback write or notification.
         await expect(eventPoolController.rollbackPoolChanges(event, poolId)).rejects.toMatchObject({status: 409});
         const rejected = (await invoiceService.getPoolWithInvoices(poolId))!;
@@ -493,9 +746,11 @@ describe('staged takeover notifications', () => {
         expect((await invoiceService.getPoolWithInvoices(poolId))!.calculationSnapshot!.takeovers)
             .toEqual([{payerRegistrationId: firstId, beneficiaryRegistrationId: secondId}]);
         expect(sendEmail).not.toHaveBeenCalled();
-    });
+    }));
 });
 
+/** Persist one Profile/registration per supplied stay length and an actual nights-based pool with an accepted fixed cost.
+ * Return real registration IDs in input order so independent numeric literals can address distinct saved calculation classes. */
 async function createRosterCalculationContext(title: string, nights: number[]) {
     const eventId = await createIntegrationEvent(organizer.id, title, nights.length);
     await eventService.updateEventDates(eventId, '2027-06-01', '2027-06-05');
@@ -512,22 +767,21 @@ async function createRosterCalculationContext(title: string, nights: number[]) {
         name: title, distribution: 'NIGHTS', assignAll: true, subtractPersonalInvoices: true,
     });
     const context = {event, poolId, registrationIds};
-    const invoiceId = await submitInvoice(context, createInvoiceSubmissionCase({amount: 1000}));
-    await invoiceOperations.acceptSavedInvoice(poolId, invoiceId);
+    await prepareCalculationInvoice(context, 1000);
     return context;
 }
 
+/** Register signed correcting-credit lifetimes and mandatory notices independently of optional bulk/coverage notifications. */
 describe('retained settled share responsibility', () => {
+
+    /** Exempt or cover a genuinely settled payer, preview/apply its signed correcting credit and settle the resulting transfer.
+     * Literal positive/refund paths check marker cleanup, retained-versus-removed zero rows and repeated no-op silence. */
     it.each([
         {change: 'exempt', refunded: false, sendEmails: false},
-        {change: 'exempt', refunded: false, sendEmails: true},
         {change: 'covered', refunded: false, sendEmails: false},
-        {change: 'covered', refunded: false, sendEmails: true},
         {change: 'covered', refunded: true, sendEmails: false},
-        {change: 'covered', refunded: true, sendEmails: true},
-    ])('keeps correcting credit after $change and clears it once settled (original refund=$refunded, bulk emails=$sendEmails)', async (scenario) => {
-        const {event, poolId, firstId, secondId} = await createCalculationContext('Retained settled responsibility');
-        await poolOperations.saveInvoicePoolAssignments(poolId, false, true, scenario.refunded, [], []);
+    ])('keeps correcting credit after $change and clears it once settled (original refund=$refunded, bulk emails=$sendEmails)', withIntegrationDatabaseFixture(async (scenario) => {
+        const {event, poolId, firstId, secondId} = await createCalculationContext('Retained settled responsibility', scenario.refunded);
         await eventPoolController.closePool(event, poolId, {sendEmails: false});
         let pool = (await invoiceService.getPoolWithInvoices(poolId))!;
         const first = pool.shares.find(share => share.registrationId === firstId)!;
@@ -544,6 +798,7 @@ describe('retained settled share responsibility', () => {
                     {profile: organizer} as Request['session'], true);
             }
         }
+
         // Pending edits and rollback cannot publish a changed financial responsibility or send its notice.
         await stageChange();
         expect(sendEmail).not.toHaveBeenCalled();
@@ -568,6 +823,7 @@ describe('retained settled share responsibility', () => {
         expect(retained).toMatchObject({baseShareAmount: 0, extraAmount: 0, invoiceCreditAmount: 0,
             paymentCreditAmount: first.shareAmount, shareAmount: -first.shareAmount});
         expect(Boolean(retained.isPaid)).toBe(false);
+
         // One explicit financial notice is mandatory even when bulk calculation mail is disabled.
         // Enabled bulk mail skips this recipient; coverage notices still reach all affected relationships.
         const explicit = sendEmail.mock.calls.filter(call => call[0].address === participant.user!.email
@@ -592,6 +848,7 @@ describe('retained settled share responsibility', () => {
         } else {
             expect(previewShare).toBeUndefined();
         }
+
         // Apply the same projection: a covered orphan is removed; an actual exempt allocation stays ordinary.
         await eventPoolController.recalculatePool(event, poolId, {expectedRevision: clearedPreview.revision, sendEmails: false});
         pool = (await invoiceService.getPoolWithInvoices(poolId))!;
@@ -604,6 +861,14 @@ describe('retained settled share responsibility', () => {
         }
         expect(pool.calculationSnapshot!.settledRegistrationIds).not.toContain(firstId);
         expect(invoiceSettledShareImpact(pool, firstId)).toBeNull();
+
+        // Both signed paths have now cancelled to the same absent covered row.
+        // The non-refund covered case retains the repeated zero/no-op witnesses.
+        if (scenario.refunded) {
+            expect(sendEmail).not.toHaveBeenCalled();
+            return;
+        }
+
         // Repeated previews and no-op calculations must not resurrect old IDs, rows, or financial notices.
         const nextPreview = await eventPoolController.previewPool(event, poolId);
         expect(nextPreview.settledRegistrationIds).not.toContain(firstId);
@@ -623,13 +888,46 @@ describe('retained settled share responsibility', () => {
             expect(finalPool.shares.find(share => share.registrationId === firstId)).toBeUndefined();
         }
         expect(sendEmail).not.toHaveBeenCalled();
-    });
+    }));
 
-    it('notifies a refunded payer during active-credit reassignment and clears the marker after repayment', async () => {
+    /** Apply one paid-to-exempt responsibility change while requesting optional bulk mail too.
+     * The affected payer receives exactly its mandatory financial notice, while only the other recipient gets ordinary calculation mail. */
+    it('deduplicates the mandatory responsibility notice when bulk calculation mail is enabled', withIntegrationDatabaseFixture(async () => {
+        const {event, poolId, firstId} = await createCalculationContext('Bulk responsibility deduplication', false);
+        await eventPoolController.closePool(event, poolId, {sendEmails: false});
+        const original = (await invoiceService.getPoolWithInvoices(poolId))!.shares.find(share => share.registrationId === firstId)!;
+        expect(original.shareAmount).toBe(50);
+        await poolOperations.recordShareSettlement(poolId, original.id, true);
+        await poolOperations.saveInvoicePoolAssignments(poolId, false, true, false, [], [firstId]);
+        sendEmail.mockClear();
+
+        // One actual recalculation changes responsibility and requests optional
+        // bulk mail together. The complete signed-credit journeys remain above.
+        await eventPoolController.recalculatePool(event, poolId, {sendEmails: true});
+        const pool = (await invoiceService.getPoolWithInvoices(poolId))!;
+        expect(pool.shares.find(share => share.registrationId === firstId))
+            .toMatchObject({paymentCreditAmount: 50, shareAmount: -50});
+        expect(sendEmail.mock.calls.filter(call => call[0].address === participant.user!.email
+            && call[1] === 'Your payment responsibility changed')).toHaveLength(1);
+        expect(sendEmail.mock.calls.filter(call => call[0].address === participant.user!.email
+            && call[1] === 'Your invoice pool recalculated')).toHaveLength(0);
+        expect(sendEmail.mock.calls.filter(call => call[0].address !== participant.user!.email
+            && call[1] === 'Your invoice pool recalculated')).toHaveLength(1);
+    }));
+
+    /** Carry a recorded negative refund through coverage and payer reassignment, then repay its correcting balance.
+     * Required financial history/notices persist only while credit remains active; later relationship changes cannot resurrect them. */
+    it('notifies a refunded payer during active-credit reassignment and clears the marker after repayment', withIntegrationDatabaseFixture(async () => {
         const {event, poolId, firstId, secondId, thirdId} = await createTakeoverContext('Retained refund reassignment');
-        await poolOperations.saveInvoicePoolAssignments(poolId, false, true, true, [], []);
+
+        // Creation already selects dynamic assign-all membership and personal
+        // invoice credit. Rewriting those defaults only materializes equivalent
+        // factor-one rows before the signed settlement/reassignment being tested.
         await eventPoolController.closePool(event, poolId, {sendEmails: false});
         let pool = (await invoiceService.getPoolWithInvoices(poolId))!;
+        expect({isDefault: Boolean(pool.isDefault), assignAll: Boolean(pool.assignAll),
+            subtractPersonalInvoices: Boolean(pool.subtractPersonalInvoices)})
+            .toEqual({isDefault: false, assignAll: true, subtractPersonalInvoices: true});
         const original = pool.shares.find(share => share.registrationId === firstId)!;
         expect(original.shareAmount).toBeLessThan(0);
         await poolOperations.recordShareSettlement(poolId, original.id, true);
@@ -677,84 +975,34 @@ describe('retained settled share responsibility', () => {
         expect(pool.shares.find(share => share.registrationId === firstId)).toBeUndefined();
         expect(pool.calculationSnapshot!.settledRegistrationIds).not.toContain(firstId);
         expect(sendEmail).not.toHaveBeenCalled();
-    });
+    }));
 });
 
+/** Register persisted numeric classes, current-input revisions, signed settlement, read-only preview and deliberate rollback/recalculation. */
 describe('invoice pool factors, rebates, and recalculation', () => {
-    it.each([true, false])('reconciles a 28-person scenario assuming four nights except E with roundUpShares=%s', async (roundUpShares) => {
-        // A..Z, AA, AB; A and all other unspecified stays are explicitly four nights, E is three.
-        const nights = Array.from({length: 28}, (_, index) => index === 4 ? 3 : 4);
-        const {poolId, event, registrationIds: ids} = await createRosterCalculationContext('28-person stated scenario', nights);
+
+    /** Persist a mixed-stay roster with weighted factors, exemption, signed adjustments and combined payers.
+     * Independently derived upward-rounded literals check the real input mapping and committed money/snapshot, complementing pure calculator tests. */
+    it('persists the mixed-stay roster calculation, covered shares and exemption with upward rounding', withIntegrationDatabaseFixture(async () => {
+
+        // Numeric permutations run against the pure production calculator. This representative
+        // keeps the real registration/assignment read mapping and saved money/snapshot boundary.
+        const roundUpShares = true;
+        const nights = [4, 4, 4, 4, 2, 4, 4, 3, 4];
+        const {poolId, event, registrationIds: ids} = await createRosterCalculationContext('Nine distinct persisted calculation classes', nights);
         await poolOperations.saveInvoicePoolSettings(poolId, 'NIGHTS', undefined, false, roundUpShares);
-        await poolOperations.saveInvoicePoolAssignments(poolId, false, true, true, [], [], {[ids[0]]: 2});
-        await poolOperations.savePoolSurcharge(poolId, ids[0], -5, 'A redistributed rebate', true);
-        await poolOperations.savePoolSurcharge(poolId, ids[4], -5, 'E redistributed rebate', true);
-        await poolOperations.savePoolSurcharge(poolId, ids[4], 20, 'E additional charge', false);
-        await poolOperations.savePoolSurcharge(poolId, ids[9], -5, 'J redistributed rebate', true);
-        await poolOperations.savePoolSurcharge(poolId, ids[9], 10, 'J redistributed charge', true);
-        await savePoolTakeovers(poolId, ids[0], [ids[4]], true);
-        await savePoolTakeovers(poolId, ids[1], [ids[11], ids[7]], true);
-
-        // Independent arithmetic: 115 weighted nights, shared 1000 - (-5) = 1005, adjustments +15.
-        const expected = roundUpShares
-            ? {base: 1005.10, gross: 1020.10, net: 20.10, difference: 0.10, aBase: 96.14, aNet: -893.86, b: 104.88, j: 39.96, other: 34.96}
-            : {base: 1004.82, gross: 1019.82, net: 19.82, difference: -0.18, aBase: 96.12, aNet: -893.88, b: 104.85, j: 39.95, other: 34.95};
-        const preview = await eventPoolController.previewPool(event, poolId);
-        expect(preview.roundUpShares).toBe(roundUpShares);
-        expect(preview.totals).toMatchObject({
-            invoiceAmount: 1000, redistributedAmount: -5, distributableAmount: 1005,
-            allocatedBaseAmount: expected.base, roundingDifference: expected.difference,
-            adjustmentAmount: 15, grossAmount: expected.gross, invoiceCreditAmount: 1000,
-            expectedNetAmount: 20, calculatedAmount: expected.net,
-        });
-        // Attendance, factor weights, and individual rounding remain distinct from takeover sums.
-        expect(preview.explanation).toMatchObject({
-            assignedParticipants: 28, exemptParticipants: 0, attendanceUnits: 111,
-            eligibleAttendanceUnits: 111, effectiveWeight: 115, distributableAmount: 1005,
-            distributionMethod: 'NIGHTS', roundUpShares,
-        });
-        expect(preview.explanation.contributions.find(row => row.registrationId === ids[0]))
-            .toMatchObject({attendanceWeight: 4, factor: 2, effectiveWeight: 8, payerRegistrationId: ids[0]});
-        expect(preview.explanation.contributions.find(row => row.registrationId === ids[4]))
-            .toMatchObject({attendanceWeight: 3, factor: 1, effectiveWeight: 3, payerRegistrationId: ids[0]});
-        await eventPoolController.closePool(event, poolId, {sendEmails: false, expectedRevision: preview.revision});
-        let pool = (await invoiceService.getPoolWithInvoices(poolId))!;
-        expect(pool.calculationSnapshot!.explanation).toEqual(preview.explanation);
-        expect(pool.shares).toHaveLength(25);
-        expect(pool.shares.find(share => share.registrationId === ids[0])).toMatchObject({
-            baseShareAmount: expected.aBase, extraAmount: 10, invoiceCreditAmount: 1000, shareAmount: expected.aNet,
-        });
-        expect(pool.shares.find(share => share.registrationId === ids[1])!.shareAmount).toBe(expected.b);
-        expect(pool.shares.find(share => share.registrationId === ids[9])!.shareAmount).toBe(expected.j);
-        const ordinary = pool.shares.filter(share => ![ids[0], ids[1], ids[9]].includes(share.registrationId));
-        expect(ordinary).toHaveLength(22);
-        expect(ordinary.every(share => share.shareAmount === expected.other)).toBe(true);
-        expect(pool.shares.reduce((sum, share) => sum + Math.round(share.shareAmount * 100), 0)).toBe(Math.round(expected.net * 100));
-
-        // Turning invoice credit off changes only that credit, including within the combined payer share.
-        await poolOperations.saveInvoicePoolAssignments(poolId, false, true, false, [], [], {[ids[0]]: 2});
-        await eventPoolController.recalculatePool(event, poolId, {sendEmails: false});
-        pool = (await invoiceService.getPoolWithInvoices(poolId))!;
-        expect(pool.shares.find(share => share.registrationId === ids[0])).toMatchObject({
-            baseShareAmount: expected.aBase, extraAmount: 10, invoiceCreditAmount: 0,
-        });
-        expect(pool.shares.reduce((sum, share) => sum + Math.round(share.shareAmount * 100), 0)).toBe(Math.round(expected.gross * 100));
-    }, 30_000);
-
-    it.each([true, false])('reconciles an anonymous mixed-stay roster with an exemption and roundUpShares=%s', async (roundUpShares) => {
-        const nights = [4,4,4,4,4,4,1,4,4,4,2,4,4,4,4,4,2,4,4,4,4,4,3,4,2,3,4,1];
-        const {poolId, event, registrationIds: ids} = await createRosterCalculationContext('28-person mixed stays', nights);
-        await poolOperations.saveInvoicePoolSettings(poolId, 'NIGHTS', undefined, false, roundUpShares);
-        await poolOperations.saveInvoicePoolAssignments(poolId, false, true, true, [], [ids[12]], {[ids[0]]: 2, [ids[5]]: 0.75});
-        for (const [index, amount, redistributed] of [[0, -5, true], [25, -5, true], [1, -5, true], [1, 10, true], [16, 20, false]] as const) {
+        await poolOperations.saveInvoicePoolAssignments(poolId, false, true, true, [], [ids[2]], {[ids[0]]: 2, [ids[5]]: 0.75});
+        for (const [index, amount, redistributed] of [[0, -5, true], [7, -5, true], [1, -5, true], [1, 10, true], [4, 20, false]] as const) {
             await poolOperations.savePoolSurcharge(poolId, ids[index], amount, 'Roster adjustment', redistributed);
         }
-        await savePoolTakeovers(poolId, ids[0], [ids[25]], true);
-        await savePoolTakeovers(poolId, ids[3], [ids[5], ids[11]], true);
-        const expected = roundUpShares
-            ? {base: 1005.19, net: 20.19, difference: 0.19, aBase: 113.98, a: -896.02, b: 113.99, j: 46.45, additional: 40.73, ordinary: 41.45}
-            : {base: 1004.92, net: 19.92, difference: -0.08, aBase: 113.96, a: -896.04, b: 113.96, j: 46.44, additional: 40.72, ordinary: 41.44};
-        // 97 weighted nights; A's 8+3 and B's 4+3+4 are rounded per participant before combining.
+        await savePoolTakeovers(poolId, ids[0], [ids[7]], true);
+        await savePoolTakeovers(poolId, ids[3], [ids[5], ids[6]], true);
+        const expected = {base: 1005.03, net: 20.03, difference: 0.03, aBase: 345.47, a: -664.53,
+            b: 345.48, j: 130.63, additional: 82.82, ordinary: 125.63};
+
+        // Independently: 33 saved nights, four exempt, plus four for factor 2
+        // and minus one for factor .75 give 32 weighted nights. 1005/32=31.40625;
+        // round each participant up before A's 8+3 and B's 4+3+4 are combined.
         const preview = await eventPoolController.previewPool(event, poolId);
         expect(preview.totals).toMatchObject({
             distributableAmount: 1005, allocatedBaseAmount: expected.base,
@@ -762,26 +1010,31 @@ describe('invoice pool factors, rebates, and recalculation', () => {
             roundingDifference: expected.difference, calculatedAmount: expected.net,
         });
         expect(preview.explanation).toMatchObject({
-            assignedParticipants: 28, exemptParticipants: 1, attendanceUnits: 98,
-            eligibleAttendanceUnits: 94, effectiveWeight: 97,
+            assignedParticipants: 9, exemptParticipants: 1, attendanceUnits: 33,
+            eligibleAttendanceUnits: 29, effectiveWeight: 32,
         });
-        expect(preview.explanation.contributions.find(row => row.registrationId === ids[12]))
+        expect(preview.explanation.contributions.find(row => row.registrationId === ids[2]))
             .toMatchObject({isExempt: true, attendanceWeight: 4, effectiveWeight: 0, baseShareAmount: 0});
         await eventPoolController.closePool(event, poolId, {sendEmails: false, expectedRevision: preview.revision});
         const pool = (await invoiceService.getPoolWithInvoices(poolId))!;
+        expect(pool.calculationSnapshot!.explanation).toEqual(preview.explanation);
+        expect(pool.shares).toHaveLength(6);
+        expect(new Set(pool.shares.map(share => share.registrationId))).toEqual(new Set([ids[0], ids[1], ids[2], ids[3], ids[4], ids[8]]));
         expect(pool.shares.find(share => share.registrationId === ids[0])).toMatchObject({
             baseShareAmount: expected.aBase, extraAmount: -10, invoiceCreditAmount: 1000, shareAmount: expected.a,
         });
         expect(pool.shares.find(share => share.registrationId === ids[3])!.shareAmount).toBe(expected.b);
         expect(pool.shares.find(share => share.registrationId === ids[1])!.shareAmount).toBe(expected.j);
-        expect(pool.shares.find(share => share.registrationId === ids[16])!.shareAmount).toBe(expected.additional);
-        expect(pool.shares.find(share => share.registrationId === ids[12])).toMatchObject({baseShareAmount: 0, shareAmount: 0});
-        const ordinaryIds = ids.filter((_, index) => nights[index] === 4 && ![0, 1, 3, 5, 11, 12].includes(index));
+        expect(pool.shares.find(share => share.registrationId === ids[4])!.shareAmount).toBe(expected.additional);
+        expect(pool.shares.find(share => share.registrationId === ids[2])).toMatchObject({baseShareAmount: 0, shareAmount: 0});
+        const ordinaryIds = [ids[8]];
         expect(pool.shares.filter(share => ordinaryIds.includes(share.registrationId)).every(share => share.baseShareAmount === expected.ordinary)).toBe(true);
         expect(pool.shares.reduce((sum, share) => sum + Math.round(share.shareAmount * 100), 0)).toBe(Math.round(expected.net * 100));
-    }, 30_000);
+    }), 30_000);
 
-    it('validates factors and signed rebates and keeps participant changes closed after calculation', async () => {
+    /** Reject invalid factor precision/range, calculate actual shares and distinguish blocked participant edits from organizer rebates.
+     * Invoice reimbursement leaves calculation inputs unchanged, while a real adjustment/deletion invalidates later allocation. */
+    it('validates factors and signed rebates and keeps participant changes closed after calculation', withIntegrationDatabaseFixture(async () => {
         const {poolId, event, firstId, secondId} = await createCalculationContext('Validated adjustments');
         for (const factor of [-1, NaN, Infinity, 1001, 1.00001]) {
             await expect(eventPoolController.updatePoolAssignments(event, poolId, {
@@ -798,6 +1051,7 @@ describe('invoice pool factors, rebates, and recalculation', () => {
         const stale = (await invoiceService.getPoolWithInvoices(poolId))!;
         expect(stale.needsRecalculation).toBeTruthy();
         expect(stale.surcharges[0].amount).toBe('-10.00');
+
         // Reimbursing an approved invoice does not alter the saved calculation inputs.
         const revision = stale.calculationRevision;
         await invoiceOperations.closeSavedInvoice(poolId, stale.invoices[0].id);
@@ -807,12 +1061,16 @@ describe('invoice pool factors, rebates, and recalculation', () => {
         expect(pool.shares.find((share) => share.registrationId === firstId)!.shareAmount).toBe(40);
         await poolOperations.deletePoolSurcharge(poolId, stale.surcharges[0].id);
         expect((await invoiceService.getPoolWithInvoices(poolId))!.needsRecalculation).toBeTruthy();
-    });
+    }));
 
-    it('gives default factors to new participants without resetting existing factors on attendance updates', async () => {
+    /** Change attendance and add a real registrant after saving a nondefault participant factor and calculated pool.
+     * Existing factor identity/value survives, new/default members receive factor one and the calculation becomes pending. */
+    it('gives default factors to new participants without resetting existing factors on attendance updates', withIntegrationDatabaseFixture(async () => {
         const {poolId, event, firstId, secondId} = await createCalculationContext('Default factors');
         await poolOperations.saveInvoicePoolAssignments(poolId, true, true, false, [], [], {[firstId]: 1.5});
         await eventPoolController.closePool(event, poolId);
+
+        // New registration and an existing member's attendance edit must not rebuild saved nondefault factors.
         const extra = await persistIntegrationProfile({name: 'Late factor participant'});
         await registerEventAttendance(event.id, extra, {arrivalDate: '2027-06-01', departureDate: '2027-06-03'});
         await eventService.register(event.id, '2027-06-01', '2027-06-02', participant.id);
@@ -822,9 +1080,11 @@ describe('invoice pool factors, rebates, and recalculation', () => {
         expect(pool.assignments.find((assignment) => assignment.registrationId === firstId)!.factor).toBe(1.5);
         expect(pool.assignments.find((assignment) => assignment.registrationId === secondId)!.factor).toBe(1);
         expect(pool.assignments.find((assignment) => ![firstId, secondId].includes(assignment.registrationId))!.factor).toBe(1);
-    });
+    }));
 
-    it('combines weighted base costs, redistributed adjustments, additional rebates, credits, and takeovers', async () => {
+    /** Apply independent weighted costs, redistributed/additional adjustments and personal credit, then combine payer responsibility.
+     * Literal saved amounts check each accounting class; toggling credit afterward changes only its actual credit contribution. */
+    it('combines weighted base costs, redistributed adjustments, additional rebates, credits, and takeovers', withIntegrationDatabaseFixture(async () => {
         const context = await createCalculationContext('Weighted adjustments');
         const {firstId, secondId, poolId, event} = context;
         await poolOperations.saveInvoicePoolAssignments(poolId, false, true, true, [], [], {[firstId]: 1.5, [secondId]: 0.5});
@@ -833,6 +1093,7 @@ describe('invoice pool factors, rebates, and recalculation', () => {
         await poolOperations.savePoolSurcharge(poolId, firstId, 10, 'Extra service', false);
         await poolOperations.savePoolSurcharge(poolId, secondId, -5, 'Organizer rebate', false);
 
+        // The first applied ledger keeps weighted base, redistributed amounts, extra charges and personal credit distinct.
         await eventPoolController.closePool(event, poolId);
         let pool = (await invoiceService.getPoolWithInvoices(poolId))!;
         expect(pool).toMatchObject({invoiceAmount: 100, payableAmount: 90, additionalAmount: 5, totalAmount: 105});
@@ -844,6 +1105,8 @@ describe('invoice pool factors, rebates, and recalculation', () => {
         });
         expect(pool.shares.find((share) => share.registrationId === secondId)!.note).toContain('Rebate');
 
+
+        // Staged coverage leaves those saved rows until a new calculation combines responsibility under one payer.
         await savePoolTakeovers(poolId, firstId, [secondId], true);
         pool = (await invoiceService.getPoolWithInvoices(poolId))!;
         expect(pool.needsRecalculation).toBeTruthy();
@@ -853,12 +1116,22 @@ describe('invoice pool factors, rebates, and recalculation', () => {
         expect(pool.shares).toHaveLength(1);
         expect(pool.shares[0]).toMatchObject({registrationId: firstId, baseShareAmount: 90, extraAmount: 15, invoiceCreditAmount: 100, shareAmount: 5});
         expect(pool.needsRecalculation).toBeFalsy();
-    });
 
+        // A saved credit toggle must change only the credit, including a combined payer share.
+        await poolOperations.saveInvoicePoolAssignments(poolId, false, true, false, [], [], {[firstId]: 1.5, [secondId]: 0.5});
+        await eventPoolController.recalculatePool(event, poolId, {sendEmails: false});
+        pool = (await invoiceService.getPoolWithInvoices(poolId))!;
+        expect(pool.shares).toHaveLength(1);
+        expect(pool.shares[0]).toMatchObject({registrationId: firstId, baseShareAmount: 90, extraAmount: 15,
+            invoiceCreditAmount: 0, shareAmount: 105});
+    }));
+
+    /** Calculate actual TIME_BASED/NIGHTS factor variants against independent rounded-cent expectations.
+     * Reloaded share amounts and their summed cents protect persisted weighting/rounding rather than a copied calculator result. */
     it.each([
         ['TIME_BASED', 64.29, 35.72],
         ['NIGHTS', 60, 40],
-    ] as const)('applies participant factors to %s weights with consistently rounded cents', async (distribution, firstAmount, secondAmount) => {
+    ] as const)('applies participant factors to %s weights with consistently rounded cents', withIntegrationDatabaseFixture(async (distribution, firstAmount, secondAmount) => {
         const {poolId, event, firstId, secondId} = await createCalculationContext(`${distribution} factors`);
         await poolOperations.saveInvoicePoolSettings(poolId, distribution);
         await poolOperations.saveInvoicePoolAssignments(poolId, false, true, false, [], [], {[firstId]: 1.5, [secondId]: 0.5});
@@ -867,9 +1140,11 @@ describe('invoice pool factors, rebates, and recalculation', () => {
         expect(pool.shares.find((share) => share.registrationId === firstId)!.shareAmount).toBe(firstAmount);
         expect(pool.shares.find((share) => share.registrationId === secondId)!.shareAmount).toBe(secondAmount);
         expect(pool.shares.reduce((sum, share) => sum + Math.round(share.shareAmount * 100), 0)).toBe(Math.round((firstAmount + secondAmount) * 100));
-    });
+    }));
 
-    it('preserves saved shares after edits, allows payments, and keeps the closed calculation on failure', async () => {
+    /** Stage invalid zero-weight inputs after closure while retaining payable saved shares and current settlement edits.
+     * Failed recalculation preserves that ledger; corrected factors deliberately replace it with carried credit and current unpaid remainders. */
+    it('preserves saved shares after edits, allows payments, and keeps the closed calculation on failure', withIntegrationDatabaseFixture(async () => {
         const {poolId, event, firstId, secondId} = await createCalculationContext('Closed editing');
         await poolOperations.saveInvoicePoolAssignments(poolId, false, true, false, [], []);
         await eventPoolController.closePool(event, poolId);
@@ -878,6 +1153,7 @@ describe('invoice pool factors, rebates, and recalculation', () => {
         const firstShareId = pool.shares.find((share) => share.registrationId === firstId)!.id;
         await poolOperations.recordShareSettlement(poolId, firstShareId, true);
 
+        // Invalid current weights cannot erase the last calculated payable rows or prevent settlement marker changes.
         await eventPoolController.updatePoolAssignments(event, poolId, {
             assignAll: true, subtractPersonalInvoices: false, participantFactors: {[firstId]: 0, [secondId]: 0},
         });
@@ -891,6 +1167,7 @@ describe('invoice pool factors, rebates, and recalculation', () => {
         await expect(eventPoolController.recalculatePool(event, poolId)).rejects.toThrow('positive factor');
         expect((await invoiceService.getPoolWithInvoices(poolId))!.shares.some((share) => share.isPaid)).toBeTruthy();
 
+        // Once current weights are valid, replacement carries the actual prior payment into a new unpaid remainder.
         await poolOperations.saveInvoicePoolAssignments(poolId, false, true, false, [], [], {[firstId]: 1.5, [secondId]: 0.5});
         await eventPoolController.recalculatePool(event, poolId);
         pool = (await invoiceService.getPoolWithInvoices(poolId))!;
@@ -902,15 +1179,19 @@ describe('invoice pool factors, rebates, and recalculation', () => {
         });
         await eventService.updateRegistrationDates(event.id, firstId, '2027-06-01', '2027-06-02');
         expect((await invoiceService.getPoolWithInvoices(poolId))!.needsRecalculation).toBeTruthy();
-    });
+    }));
 
-    it('persists a rounding change, invalidates an earlier preview, and preserves its value when omitted from later settings', async () => {
+    /** Save rounding=false and a later settings patch omitting that field, then reject the old reviewed revision.
+     * Fresh preview/application must preserve the chosen setting and independent downward cent/rounding-difference literals. */
+    it('persists a rounding change, invalidates an earlier preview, and preserves its value when omitted from later settings', withIntegrationDatabaseFixture(async () => {
         const {poolId, event, firstId, secondId} = await createCalculationContext('Pool rounding setting');
         await poolOperations.saveInvoicePoolSettings(poolId, 'TIME_BASED');
         await poolOperations.saveInvoicePoolAssignments(poolId, false, true, false, [], [], {[firstId]: 1.5, [secondId]: 0.5});
         await eventPoolController.closePool(event, poolId, {sendEmails: false});
         const before = (await invoiceService.getPoolWithInvoices(poolId))!;
         expect(before.roundUpShares).toBeTruthy();
+
+        // Persist an explicit rounding choice, then omit it from an unrelated patch before challenging the old preview.
         const oldPreview = await eventPoolController.previewPool(event, poolId);
         await eventPoolController.updatePoolSettings(event, poolId, {distribution: 'TIME_BASED', roundUpShares: false});
         await eventPoolController.updatePoolSettings(event, poolId, {distribution: 'TIME_BASED', description: 'Rounding retained'});
@@ -919,6 +1200,8 @@ describe('invoice pool factors, rebates, and recalculation', () => {
         expect(stale.needsRecalculation).toBeTruthy();
         expect(stale.shares).toEqual(before.shares);
         await expect(eventPoolController.recalculatePool(event, poolId, {expectedRevision: oldPreview.revision, sendEmails: false})).rejects.toThrow(/changed|revision|out of date/i);
+
+        // Independent rounded-cent literals check the newly reviewed projection before it becomes the saved snapshot.
         const preview = await eventPoolController.previewPool(event, poolId);
         expect(preview.roundUpShares).toBe(false);
         expect(preview.shares.find(share => share.registrationId === firstId)!.baseShareAmount).toBe(64.28);
@@ -929,37 +1212,50 @@ describe('invoice pool factors, rebates, and recalculation', () => {
         expect(recalculated.roundUpShares).toBeFalsy();
         expect(recalculated.needsRecalculation).toBeFalsy();
         expect(recalculated.calculationSnapshot!.settings.roundUpShares).toBe(false);
-    });
+    }));
 
-    it('carries settled payments once across repeated recalculations and only undoes the current payment', async () => {
-        const {poolId, event, firstId, secondId} = await createCalculationContext('Cumulative payments');
-        const firstShare = async () => (await invoiceService.getPoolWithInvoices(poolId))!.shares.find((share) => share.registrationId === firstId)!;
-        await poolOperations.saveInvoicePoolAssignments(poolId, false, true, false, [], []);
+    /** Record successive real payments across factor/adjustment changes and repeat calculations without adding credit twice.
+     * Undo uses only the current saved share's settlement marker, retaining earlier carried transfers and the correct remaining total. */
+    it('carries settled payments once across repeated recalculations and only undoes the current payment', withIntegrationDatabaseFixture(async () => {
+        const {poolId, event, firstId, secondId} = await createCalculationContext('Cumulative payments', false);
         await eventPoolController.closePool(event, poolId);
-        await poolOperations.recordShareSettlement(poolId, (await firstShare()).id, true);
+        const initial = (await invoiceService.getPoolWithInvoices(poolId))!.shares.find((share) => share.registrationId === firstId)!;
+        await poolOperations.recordShareSettlement(poolId, initial.id, true);
         await poolOperations.saveInvoicePoolAssignments(poolId, false, true, false, [], [], {[firstId]: 1.5, [secondId]: 0.5});
 
+        // Read each committed calculation once; no mutation separates its amount
+        // and paid-state assertions, so they share the same persisted snapshot.
         await eventPoolController.recalculatePool(event, poolId);
-        expect(await firstShare()).toMatchObject({baseShareAmount: 75, paymentCreditAmount: 50, shareAmount: 25});
-        expect((await firstShare()).isPaid).toBeFalsy();
+        const afterFirst = (await invoiceService.getPoolWithInvoices(poolId))!.shares.find((share) => share.registrationId === firstId)!;
+        expect(afterFirst).toMatchObject({baseShareAmount: 75, paymentCreditAmount: 50, shareAmount: 25});
+        expect(afterFirst.isPaid).toBeFalsy();
         await eventPoolController.recalculatePool(event, poolId);
-        expect(await firstShare()).toMatchObject({paymentCreditAmount: 50, shareAmount: 25});
+        const afterRepeated = (await invoiceService.getPoolWithInvoices(poolId))!.shares.find((share) => share.registrationId === firstId)!;
+        expect(afterRepeated).toMatchObject({paymentCreditAmount: 50, shareAmount: 25});
 
-        await poolOperations.recordShareSettlement(poolId, (await firstShare()).id, true);
+        await poolOperations.recordShareSettlement(poolId, afterRepeated.id, true);
         await poolOperations.savePoolSurcharge(poolId, firstId, 25, 'Extra travel', false);
         await eventPoolController.recalculatePool(event, poolId);
-        expect(await firstShare()).toMatchObject({baseShareAmount: 75, extraAmount: 25, paymentCreditAmount: 75, shareAmount: 25});
-        await poolOperations.recordShareSettlement(poolId, (await firstShare()).id, true);
-        await poolOperations.recordShareSettlement(poolId, (await firstShare()).id, false);
-        await eventPoolController.recalculatePool(event, poolId);
-        expect(await firstShare()).toMatchObject({paymentCreditAmount: 75, shareAmount: 25});
-        expect((await firstShare()).isPaid).toBeFalsy();
-        expect((await invoiceService.getPoolWithInvoices(poolId))!.outstandingAmount).toBe(50);
-    });
+        const afterSurcharge = (await invoiceService.getPoolWithInvoices(poolId))!.shares.find((share) => share.registrationId === firstId)!;
+        expect(afterSurcharge).toMatchObject({baseShareAmount: 75, extraAmount: 25, paymentCreditAmount: 75, shareAmount: 25});
+        await poolOperations.recordShareSettlement(poolId, afterSurcharge.id, true);
 
-    it.each([false, true])('persists a nonzero recalculated remainder as unpaid after signed settlement (invoice credit=%s)', async (subtractPersonalInvoices) => {
-        const {poolId, event, firstId, secondId} = await createCalculationContext('Persisted remainder state');
-        await poolOperations.saveInvoicePoolAssignments(poolId, false, true, subtractPersonalInvoices, [], []);
+        // The undo still loads the newly paid row, rather than reusing a
+        // pre-payment object or an ID from an earlier calculation.
+        const beforeUndo = (await invoiceService.getPoolWithInvoices(poolId))!.shares.find((share) => share.registrationId === firstId)!;
+        await poolOperations.recordShareSettlement(poolId, beforeUndo.id, false);
+        await eventPoolController.recalculatePool(event, poolId);
+        const finalPool = (await invoiceService.getPoolWithInvoices(poolId))!;
+        const afterUndo = finalPool.shares.find((share) => share.registrationId === firstId)!;
+        expect(afterUndo).toMatchObject({paymentCreditAmount: 75, shareAmount: 25});
+        expect(afterUndo.isPaid).toBeFalsy();
+        expect(finalPool.outstandingAmount).toBe(50);
+    }));
+
+    /** Recalculate paid positive/refund cases with changed factors twice and require the new nonzero remainder to be unpaid.
+     * Individual/list ORM projections and actual physical paid columns must agree on marker/timestamp clearing. */
+    it.each([false, true])('persists a nonzero recalculated remainder as unpaid after signed settlement (invoice credit=%s)', withIntegrationDatabaseFixture(async (subtractPersonalInvoices) => {
+        const {poolId, event, firstId, secondId} = await createCalculationContext('Persisted remainder state', subtractPersonalInvoices);
         await eventPoolController.closePool(event, poolId, {sendEmails: false});
         const initial = (await invoiceService.getPoolWithInvoices(poolId))!.shares.find((share) => share.registrationId === firstId)!;
         await poolOperations.recordShareSettlement(poolId, initial.id, true);
@@ -969,6 +1265,7 @@ describe('invoice pool factors, rebates, and recalculation', () => {
             [secondId]: subtractPersonalInvoices ? 1.5 : 0.5,
         });
 
+        // Repeat the same projection and inspect both ORM reads and physical marker bytes after each commit.
         for (let calculation = 0; calculation < 2; calculation++) {
             await eventPoolController.recalculatePool(event, poolId, {sendEmails: false});
             const share = (await invoiceService.getPoolWithInvoices(poolId))!.shares.find((row) => row.registrationId === firstId)!;
@@ -984,9 +1281,11 @@ describe('invoice pool factors, rebates, and recalculation', () => {
             const listed = (await invoiceService.listPools(event.id)).find((pool) => pool.id === poolId)!;
             expect(Boolean(listed.shares.find((row) => row.id === share.id)!.isPaid)).toBe(false);
         }
-    });
+    }));
 
-    it('loads complete calculation and payment relations consistently for individual pools and event lists', async () => {
+    /** Compare individual and Event-list DBAL graph loading with an explicit real joined ORM read after calculation/payment/pending edits.
+     * Normalize only row encounter order; calculation evidence, dependent identities and hydrated registration relationships must match. */
+    it('loads complete calculation and payment relations consistently for individual pools and event lists', withIntegrationDatabaseFixture(async () => {
         const {poolId, event, firstId, secondId} = await createCalculationContext('Pool relation loading');
         await poolOperations.saveInvoicePoolAssignments(poolId, false, true, false, [], [], {[firstId]: 1.5, [secondId]: 0.5});
         await poolOperations.savePoolSurcharge(poolId, firstId, 10, 'Supplement', false);
@@ -997,6 +1296,7 @@ describe('invoice pool factors, rebates, and recalculation', () => {
         await poolOperations.recordShareSettlement(poolId, beforePayment.shares[0].id, true);
         await poolOperations.savePoolSurcharge(poolId, secondId, 1, 'Pending input', false);
 
+        // Independent load strategies must hydrate the same complete current inputs and frozen paid ledger.
         const loaded = (await invoiceService.getPoolWithInvoices(poolId))!;
         const listed = (await invoiceService.listPools(event.id)).find((pool) => pool.id === poolId)!;
         const joined = (await AppDataSource.getRepository(EventInvoicePool).findOne({
@@ -1006,6 +1306,8 @@ describe('invoice pool factors, rebates, and recalculation', () => {
                 surcharges: {registration: true}, takeovers: {payerRegistration: true, beneficiaryRegistration: true},
             },
         }))!;
+
+        /** Project the same financial fields and stable dependent-row order from each independently loaded graph. */
         const normalize = (pool: EventInvoicePool) => ({
             eventId: pool.eventId, calculationRevision: pool.calculationRevision,
             needsRecalculation: pool.needsRecalculation, calculationSnapshot: pool.calculationSnapshot,
@@ -1024,12 +1326,18 @@ describe('invoice pool factors, rebates, and recalculation', () => {
         expect(loaded.assignments.map((row) => row.registration.id).sort()).toEqual([firstId, secondId].sort());
         expect(loaded.takeovers[0].payerRegistration.id).toBe(firstId);
         expect(loaded.takeovers[0].beneficiaryRegistration.id).toBe(secondId);
-    });
+    }));
 
-    it('carries signed payouts and distinguishes a further refund from an amount to pay back', async () => {
+    /** Keep creation's personal-credit default, record real negative payouts and change factors across repeated calculations.
+     * Independent signed literals distinguish another refund from money the participant must repay. */
+    it('carries signed payouts and distinguishes a further refund from an amount to pay back', withIntegrationDatabaseFixture(async () => {
         const {poolId, event, firstId, secondId} = await createCalculationContext('Signed payout history');
+
+        /** Reload this participant's current share after each actual calculation or settlement, avoiding an obsolete row identity. */
         const firstShare = async () => (await invoiceService.getPoolWithInvoices(poolId))!.shares.find((share) => share.registrationId === firstId)!;
-        await poolOperations.saveInvoicePoolAssignments(poolId, false, true, true, [], []);
+
+        // This case intentionally keeps creation's omitted credit=true default.
+        // Its later factor changes are the financial transitions under test.
         await eventPoolController.closePool(event, poolId);
         expect(await firstShare()).toMatchObject({invoiceCreditAmount: 100, shareAmount: -50});
         await poolOperations.recordShareSettlement(poolId, (await firstShare()).id, true);
@@ -1043,19 +1351,19 @@ describe('invoice pool factors, rebates, and recalculation', () => {
         await poolOperations.saveInvoicePoolAssignments(poolId, false, true, true, [], [], {[firstId]: 1.5, [secondId]: 0.5});
         await eventPoolController.recalculatePool(event, poolId);
         expect(await firstShare()).toMatchObject({baseShareAmount: 75, invoiceCreditAmount: 100, paymentCreditAmount: -75, shareAmount: 50});
-    });
+    }));
 
-    it.each(['removed from allocation', 'covered by another payer'])('retains the actual payer\'s payment when %s', async (change) => {
-        const {poolId, event, firstId, secondId} = await createCalculationContext(change === 'removed from allocation' ? 'Paid allocation removal' : 'Paid takeover change');
+    /** Remove a genuinely paid participant from current explicit allocation and calculate the remaining member's responsibility.
+     * The removed payer retains only its own correcting credit/refund, unchanged by another identical calculation. */
+    it('retains the actual payer\'s payment when removed from allocation', withIntegrationDatabaseFixture(async () => {
+        const {poolId, event, firstId, secondId} = await createCalculationContext('Paid allocation removal');
         await poolOperations.saveInvoicePoolAssignments(poolId, false, true, false, [], []);
         await eventPoolController.closePool(event, poolId);
         let pool = (await invoiceService.getPoolWithInvoices(poolId))!;
         await poolOperations.recordShareSettlement(poolId, pool.shares.find((share) => share.registrationId === firstId)!.id, true);
-        if (change === 'removed from allocation') {
-            await poolOperations.saveInvoicePoolAssignments(poolId, false, false, false, [secondId], []);
-        } else {
-            await savePoolTakeovers(poolId, secondId, [firstId], true);
-        }
+
+        // Clearing the payer's current allocation cannot transfer its recorded payment to the remaining member.
+        await poolOperations.saveInvoicePoolAssignments(poolId, false, false, false, [secondId], []);
         await eventPoolController.recalculatePool(event, poolId);
         pool = (await invoiceService.getPoolWithInvoices(poolId))!;
         expect(pool.shares.find((share) => share.registrationId === firstId)).toMatchObject({
@@ -1067,9 +1375,11 @@ describe('invoice pool factors, rebates, and recalculation', () => {
         await eventPoolController.recalculatePool(event, poolId);
         expect((await invoiceService.getPoolWithInvoices(poolId))!.shares.find((share) => share.registrationId === firstId))
             .toMatchObject({paymentCreditAmount: 50, shareAmount: -50});
-    });
+    }));
 
-    it('keeps a credit-only refund when every participant is removed from a fully settled allocation', async () => {
+    /** Settle the only allocated participant, then deliberately clear every current assignment.
+     * Preview/application must retain a credit-only refund and aggregate credit even though no ordinary allocation remains. */
+    it('keeps a credit-only refund when every participant is removed from a fully settled allocation', withIntegrationDatabaseFixture(async () => {
         const {poolId, event} = await createInvoiceContext('Empty settled allocation');
         const registrationId = (await eventService.getRegistrationFor(participant.id, event.id))!.id;
         await poolOperations.savePoolSurcharge(poolId, registrationId, 10, 'Additional travel', false);
@@ -1079,6 +1389,7 @@ describe('invoice pool factors, rebates, and recalculation', () => {
         await poolOperations.recordShareSettlement(poolId, calculated.shares[0].id, true);
         await poolOperations.saveInvoicePoolAssignments(poolId, false, false, false, [], []);
 
+        // An empty allocation still needs the actual recorded transfer's correcting refund row.
         const preview = await eventPoolController.previewPool(event, poolId);
         expect(preview.shares).toHaveLength(1);
         expect(preview.shares[0]).toMatchObject({registrationId, baseShareAmount: 0, paymentCreditAmount: 10, shareAmount: -10});
@@ -1088,12 +1399,16 @@ describe('invoice pool factors, rebates, and recalculation', () => {
         expect(refunded.shares).toHaveLength(1);
         expect(refunded.shares[0]).toMatchObject({registrationId, paymentCreditAmount: 10, shareAmount: -10});
         expect(refunded.creditAmount).toBe(10);
-    });
+    }));
 
-    it('retains factors during assignment updates and recalculates signed shared totals without clamping', async () => {
+    /** Omit factors from a later assignment save and add a redistributed adjustment exceeding counted invoices.
+     * Saved factors remain authoritative and independently expected negative distributable/share values must not be clamped away. */
+    it('retains factors during assignment updates and recalculates signed shared totals without clamping', withIntegrationDatabaseFixture(async () => {
         const {poolId, event, firstId, secondId} = await createCalculationContext('Signed shared total');
         await poolOperations.saveInvoicePoolAssignments(poolId, false, true, false, [], [], {[firstId]: 1.5, [secondId]: 0.5});
         await poolOperations.saveInvoicePoolAssignments(poolId, false, true, false, [], []);
+
+        // Redistributing more than counted cost deliberately makes the shared distributable amount negative.
         await eventPoolController.addPoolSurcharge(event, poolId, {registrationId: firstId, amount: 120, note: 'Expense assigned directly', subtractFromPool: true});
         await eventPoolController.closePool(event, poolId);
         const pool = (await invoiceService.getPoolWithInvoices(poolId))!;
@@ -1101,34 +1416,44 @@ describe('invoice pool factors, rebates, and recalculation', () => {
         expect(pool.shares.find((share) => share.registrationId === firstId)!.shareAmount).toBe(105);
         expect(pool.shares.find((share) => share.registrationId === secondId)!.shareAmount).toBe(-5);
         expect(pool.assignments.find((assignment) => assignment.registrationId === firstId)!.factor).toBe(1.5);
-    });
+    }));
 
-    it('requires recalculation when an invoice is approved after the pool has closed', async () => {
+    /** Approve a previously pending real invoice after a pool calculation and inspect its pending marker plus unchanged applied share.
+     * Only deliberate recalculation may include that newly counted cost in saved remaining amounts. */
+    it('requires recalculation when an invoice is approved after the pool has closed', withIntegrationDatabaseFixture(async () => {
         const context = await createCalculationContext('Late invoice review');
         const {poolId, event, firstId} = context;
         const pendingId = await submitInvoice(context, createInvoiceSubmissionCase({amount: 20}));
         await poolOperations.saveInvoicePoolAssignments(poolId, false, true, false, [], []);
         await eventPoolController.closePool(event, poolId);
+
+        // Count a real pending invoice only after the first ledger has frozen its earlier cost inputs.
         await invoiceOperations.acceptSavedInvoice(poolId, pendingId);
         const stale = (await invoiceService.getPoolWithInvoices(poolId))!;
         expect(stale.needsRecalculation).toBeTruthy();
         expect(stale.shares.find((share) => share.registrationId === firstId)!.shareAmount).toBe(50);
         await eventPoolController.recalculatePool(event, poolId);
         expect((await invoiceService.getPoolWithInvoices(poolId))!.shares.find((share) => share.registrationId === firstId)!.shareAmount).toBe(60);
-    });
+    }));
 
-    it('rejects stale calculation revisions without replacing shares or losing invalidation', async () => {
+    /** Change actual settings after calculation and call the commit operation with its earlier revision.
+     * Reject before replacing saved share identities, retaining the true pending-input invalidation. */
+    it('rejects stale calculation revisions without replacing shares or losing invalidation', withIntegrationDatabaseFixture(async () => {
         const {poolId, event} = await createCalculationContext('Concurrent edit');
         await eventPoolController.closePool(event, poolId);
         const snapshot = (await invoiceService.getPoolWithInvoices(poolId))!;
         await poolOperations.saveInvoicePoolSettings(poolId, 'NIGHTS');
+
+        // An old revision may not publish even an empty replacement after actual current inputs have changed.
         await expect(poolOperations.commitPoolCalculation(poolId, [], [], true, snapshot.calculationRevision)).rejects.toThrow('inputs changed');
         const pool = (await invoiceService.getPoolWithInvoices(poolId))!;
         expect(pool.needsRecalculation).toBeTruthy();
         expect(pool.shares.map((share) => share.id)).toEqual(snapshot.shares.map((share) => share.id));
-    });
+    }));
 
-    it('previews without changing shares or payments and commits the same projected remaining amounts', async () => {
+    /** Preview changed factors/rebate after a recorded payment and compare the entire saved financial boundary before/after the read.
+     * Applying that reviewed revision must persist the exact projected accounting components without optional mail. */
+    it('previews without changing shares or payments and commits the same projected remaining amounts', withIntegrationDatabaseFixture(async () => {
         const {poolId, event, firstId, secondId} = await createCalculationContext('Read-only preview');
         await poolOperations.saveInvoicePoolAssignments(poolId, false, true, false, [], []);
         await eventPoolController.closePool(event, poolId);
@@ -1139,6 +1464,7 @@ describe('invoice pool factors, rebates, and recalculation', () => {
         const before = (await invoiceService.getPoolWithInvoices(poolId))!;
         sendEmail.mockClear();
 
+        // Preview is read-only even when settlement credit and pending current inputs differ from saved shares.
         const preview = await eventPoolController.previewPool(event, poolId);
         const afterPreview = (await invoiceService.getPoolWithInvoices(poolId))!;
         expect(preview.revision).toBe(before.calculationRevision);
@@ -1152,6 +1478,7 @@ describe('invoice pool factors, rebates, and recalculation', () => {
         expect(afterPreview.needsRecalculation).toBe(before.needsRecalculation);
         expect(sendEmail).not.toHaveBeenCalled();
 
+        // Deliberate application uses that exact reviewed revision and persists each projected financial component.
         await eventPoolController.recalculatePool(event, poolId, {expectedRevision: preview.revision, sendEmails: false});
         const committed = (await invoiceService.getPoolWithInvoices(poolId))!;
         for (const projected of preview.shares) {
@@ -1164,15 +1491,19 @@ describe('invoice pool factors, rebates, and recalculation', () => {
             });
         }
         expect(sendEmail).not.toHaveBeenCalled();
-    });
+    }));
 
-    it('rejects a preview revision after a payment changes, preserving the newly recorded settlement', async () => {
+    /** Record settlement after preview and reject calculation/notification attempts carrying its old revision.
+     * Current saved IDs, paid marker and calculation validity remain intact, with no obsolete mail request. */
+    it('rejects a preview revision after a payment changes, preserving the newly recorded settlement', withIntegrationDatabaseFixture(async () => {
         const {poolId, event, firstId} = await createCalculationContext('Payment after preview');
         await poolOperations.saveInvoicePoolAssignments(poolId, false, true, false, [], []);
         await eventPoolController.closePool(event, poolId);
         const preview = await eventPoolController.previewPool(event, poolId);
         const pool = (await invoiceService.getPoolWithInvoices(poolId))!;
         const first = pool.shares.find((share) => share.registrationId === firstId)!;
+
+        // Settlement advances current-value comparison even though it does not invalidate the saved allocation.
         await poolOperations.recordShareSettlement(poolId, first.id, true);
         await expect(eventPoolController.recalculatePool(event, poolId, {expectedRevision: preview.revision}))
             .rejects.toThrow(/changed|preview|revision/i);
@@ -1184,15 +1515,19 @@ describe('invoice pool factors, rebates, and recalculation', () => {
         await expect(eventPoolController.notifyPoolShares(event, poolId, {expectedRevision: preview.revision}))
             .rejects.toThrow(/changed|revision/i);
         expect(sendEmail).not.toHaveBeenCalled();
-    });
+    }));
 
-    it('restores the last calculated pool settings and allocations without replacing shares or current payments', async () => {
+    /** Change every pool-local settings/allocation/adjustment family after calculation and record a current payment.
+     * Reviewed rollback restores the applied inputs while retaining saved shares, current settlement and numeric explanation silently. */
+    it('restores the last calculated pool settings and allocations without replacing shares or current payments', withIntegrationDatabaseFixture(async () => {
         const {poolId, event, firstId, secondId} = await createCalculationContext('Rollback local changes');
         await poolOperations.saveInvoicePoolAssignments(poolId, false, true, false, [], [], {[firstId]: 1.5, [secondId]: 0.5});
         await poolOperations.savePoolSurcharge(poolId, firstId, 10, 'Original surcharge', true);
         await savePoolTakeovers(poolId, firstId, [secondId], true);
         await eventPoolController.closePool(event, poolId);
         const calculated = (await invoiceService.getPoolWithInvoices(poolId))!;
+
+        // Change only pool-owned input families before recording a current payment on the still-applied ledger.
         await poolOperations.saveInvoicePoolSettings(poolId, 'NIGHTS', 'Changed description', false, false);
         await poolOperations.saveInvoicePoolAssignments(poolId, true, false, true, [firstId], [firstId], {[firstId]: 2});
         await poolOperations.deletePoolSurcharge(poolId, calculated.surcharges[0].id);
@@ -1201,6 +1536,7 @@ describe('invoice pool factors, rebates, and recalculation', () => {
         const before = (await invoiceService.getPoolWithInvoices(poolId))!;
         sendEmail.mockClear();
 
+        // Restore reviewed pool-local values without replacing paid rows or sending calculation notices.
         await eventPoolController.rollbackPoolChanges(event, poolId, {expectedRevision: before.calculationRevision});
         const restored = (await invoiceService.getPoolWithInvoices(poolId))!;
         expect(restored).toMatchObject({
@@ -1224,9 +1560,11 @@ describe('invoice pool factors, rebates, and recalculation', () => {
         expect(restored.shares).toEqual(before.shares);
         expect(restored.calculationSnapshot!.explanation).toEqual(calculated.calculationSnapshot!.explanation);
         expect(sendEmail).not.toHaveBeenCalled();
-    });
+    }));
 
-    it('keeps external attendance and approved invoices when rolling back pool edits and remains stale', async () => {
+    /** Change local inputs plus external attendance and counted invoices, then roll back only the pool-owned inputs.
+     * External truth and frozen shares/explanation survive, so the restored calculation correctly remains pending. */
+    it('keeps external attendance and approved invoices when rolling back pool edits and remains stale', withIntegrationDatabaseFixture(async () => {
         const context = await createCalculationContext('Rollback with external changes');
         const {poolId, event, firstId} = context;
         const pendingId = await submitInvoice(context, createInvoiceSubmissionCase({amount: 20}));
@@ -1248,9 +1586,11 @@ describe('invoice pool factors, rebates, and recalculation', () => {
         expect(restored.needsRecalculation).toBeTruthy();
         expect(restored.calculationSnapshot!.explanation).toEqual(before.calculationSnapshot!.explanation);
         expect(restored.shares).toEqual(before.shares);
-    });
+    }));
 
-    it('honors the saved calculation-email preference and an explicit override for one calculation', async () => {
+    /** Toggle saved calculation-mail preference and exercise opposite per-operation overrides.
+     * Delivery requests follow each deliberate override without rewriting the persisted preference for later calculations. */
+    it('honors the saved calculation-email preference and an explicit override for one calculation', withIntegrationDatabaseFixture(async () => {
         const {poolId, event} = await createCalculationContext('Optional calculation emails');
         expect((await invoiceService.getPoolWithInvoices(poolId))!.sendCalculationEmails).toBeTruthy();
         await eventPoolController.updatePoolSettings(event, poolId, {distribution: 'EQUAL', sendCalculationEmails: false});
@@ -1267,9 +1607,11 @@ describe('invoice pool factors, rebates, and recalculation', () => {
         await eventPoolController.recalculatePool(event, poolId, {sendEmails: false});
         expect(sendEmail).not.toHaveBeenCalled();
         expect((await invoiceService.getPoolWithInvoices(poolId))!.sendCalculationEmails).toBeTruthy();
-    });
+    }));
 
-    it('resends saved settled and remaining balances without recalculating or undoing payment records', async () => {
+    /** Notify a stale-but-applied paid ledger, then recalculate and notify its new remaining balance.
+     * Messages must describe their actual saved state; notification alone cannot replace shares, revisions or settlement. */
+    it('resends saved settled and remaining balances without recalculating or undoing payment records', withIntegrationDatabaseFixture(async () => {
         const {poolId, event, firstId, secondId} = await createCalculationContext('Manual settlement emails');
         await poolOperations.saveInvoicePoolAssignments(poolId, false, true, false, [], []);
         await eventPoolController.closePool(event, poolId, {sendEmails: false});
@@ -1301,15 +1643,36 @@ describe('invoice pool factors, rebates, and recalculation', () => {
             heading: 'Your calculated balance: 25.00 · Payment due',
             details: expect.arrayContaining([{label: 'Your base share', value: '75.00'}, {label: 'Your previous payments or refunds', value: '50.00'}]),
         });
-    });
+    }));
 
-    it('serializes attendance and participant-factor edits without losing either change', async () => {
-        const {poolId, event, firstId} = await createCalculationContext('Concurrent attendance');
-        await eventPoolController.closePool(event, poolId);
-        await Promise.all([
-            poolOperations.saveInvoicePoolAssignments(poolId, false, true, false, [], [], {[firstId]: 1.5}),
-            eventService.updateRegistrationDates(event.id, firstId, '2027-06-01', '2027-06-02'),
-        ]);
+    /** Hold a real factor writer after its pool lock and observe the attendance writer attempting that same lock before release.
+     * Both current values must survive serialization and deliberately recalculate together; cleanup drains actual transactions. */
+    it(concurrentAttendanceCase, withIntegrationDatabaseFixture(async () => {
+        if (!concurrentAttendanceContext) throw new Error('Concurrent attendance predecessor was not prepared');
+        const {poolId, event, firstId} = concurrentAttendanceContext;
+        const matchesPoolLock: TestSqlQueryMatcher = (query, parameters) => query.includes('FROM `event_invoice_pools`')
+            && query.includes('FOR UPDATE') && parameters?.includes(poolId) === true;
+        const held = pauseAfterQuery(matchesPoolLock);
+        const factorEdit = poolOperations.saveInvoicePoolAssignments(poolId, false, true, false, [], [], {[firstId]: 1.5});
+        let attendanceEdit: ReturnType<typeof eventService.updateRegistrationDates> | undefined;
+        let attempted: ReturnType<typeof observeQuery> | undefined;
+        try {
+
+            // Retain the factor writer's real pool lock, then witness the attendance writer attempting that same lock.
+            await requireQueryAttempt(held.reached, factorEdit);
+            attempted = observeQuery(matchesPoolLock);
+            attendanceEdit = eventService.updateRegistrationDates(event.id, firstId, '2027-06-01', '2027-06-02');
+            await requireQueryAttempt(attempted.reached, attendanceEdit);
+            held.release();
+            await Promise.all([factorEdit, attendanceEdit]);
+        } finally {
+
+            // Release paused SQL and await both actual transactions before restoring observers or shared-schema teardown.
+            held.release();
+            await Promise.allSettled([factorEdit, ...(attendanceEdit ? [attendanceEdit] : [])]);
+            attempted?.stop();
+            held.stop();
+        }
         const pool = (await invoiceService.getPoolWithInvoices(poolId))!;
         expect(pool.needsRecalculation).toBeTruthy();
         const assignment = pool.assignments.find((row) => row.registrationId === firstId)!;
@@ -1317,108 +1680,6 @@ describe('invoice pool factors, rebates, and recalculation', () => {
         expect(assignment.registration.departureDate).toBe('2027-06-02');
         await eventPoolController.recalculatePool(event, poolId);
         expect((await invoiceService.getPoolWithInvoices(poolId))!.needsRecalculation).toBeFalsy();
-    });
+    }));
 
-    it('migrates existing assignments to factor one while preserving closed shares and payments', async () => {
-        const {poolId, event} = await createCalculationContext('Migration preservation');
-        await poolOperations.saveInvoicePoolAssignments(poolId, false, true, false, [], []);
-        await eventPoolController.closePool(event, poolId);
-        const before = (await invoiceService.getPoolWithInvoices(poolId))!;
-        await poolOperations.recordShareSettlement(poolId, before.shares[0].id, true);
-        const runner = AppDataSource.createQueryRunner();
-        const migration = new AddInvoicePoolFactors1789344000000();
-        await runner.connect();
-        try {
-            await migration.down(runner);
-            await migration.up(runner);
-            await migration.up(runner);
-            const after = (await invoiceService.getPoolWithInvoices(poolId))!;
-            expect(after.status).toBe('CLOSED');
-            expect(after.needsRecalculation).toBeTruthy();
-            expect(after.assignments.every((assignment) => assignment.factor === 1)).toBeTruthy();
-            expect(after.shares.map((share) => share.id)).toEqual(before.shares.map((share) => share.id));
-            expect(after.shares.find((share) => share.id === before.shares[0].id)!.isPaid).toBeTruthy();
-            expect(await AppDataSource.getRepository(EventInvoicePool).count()).toBeGreaterThan(0);
-        } finally {
-            await migration.up(runner);
-            await runner.release();
-        }
-    });
-
-    it('upgrades existing paid shares without inventing historical credits or rollback snapshots', async () => {
-        const {poolId, event, firstId} = await createCalculationContext('Settlement migration');
-        await poolOperations.saveInvoicePoolAssignments(poolId, false, true, false, [], []);
-        await eventPoolController.closePool(event, poolId, {sendEmails: false});
-        const before = (await invoiceService.getPoolWithInvoices(poolId))!;
-        const firstShareId = before.shares.find((share) => share.registrationId === firstId)!.id;
-        await poolOperations.recordShareSettlement(poolId, firstShareId, true);
-        const runner = AppDataSource.createQueryRunner();
-        const migration = new AddInvoiceSettlementSnapshots1789430400000();
-        await runner.connect();
-        try {
-            await migration.down(runner);
-            await migration.up(runner);
-            await migration.up(runner);
-            const upgraded = (await invoiceService.getPoolWithInvoices(poolId))!;
-            expect(upgraded.shares.map((share) => share.id)).toEqual(before.shares.map((share) => share.id));
-            expect(upgraded.shares.find((share) => share.id === firstShareId)!.isPaid).toBeTruthy();
-            expect(upgraded.shares.every((share) => share.paymentCreditAmount === 0)).toBeTruthy();
-            expect(upgraded.calculationSnapshot).toBeNull();
-            expect(upgraded.sendCalculationEmails).toBeTruthy();
-            await expect(eventPoolController.rollbackPoolChanges(event, poolId)).rejects.toThrow(/snapshot|previous/i);
-
-            await eventPoolController.recalculatePool(event, poolId, {sendEmails: false});
-            await migration.up(runner);
-            const recalculated = (await invoiceService.getPoolWithInvoices(poolId))!;
-            expect(recalculated.shares.find((share) => share.registrationId === firstId)).toMatchObject({
-                paymentCreditAmount: 50, shareAmount: 0,
-            });
-            expect(recalculated.calculationSnapshot).toBeTruthy();
-        } finally {
-            await migration.up(runner);
-            await runner.release();
-        }
-    });
-
-    it('migrates rounding once without rewriting settlements or declaring a legacy snapshot current', async () => {
-        const {poolId, event, firstId} = await createCalculationContext('Rounding migration');
-        await poolOperations.saveInvoicePoolAssignments(poolId, false, true, false, [], []);
-        await eventPoolController.closePool(event, poolId, {sendEmails: false});
-        const initial = (await invoiceService.getPoolWithInvoices(poolId))!;
-        await poolOperations.recordShareSettlement(poolId, initial.shares.find(share => share.registrationId === firstId)!.id, true);
-        const legacySnapshot = initial.calculationSnapshot!;
-        delete legacySnapshot.settings.roundUpShares;
-        await AppDataSource.getRepository(EventInvoicePool).update(poolId, {calculationSnapshot: legacySnapshot});
-        const before = (await invoiceService.getPoolWithInvoices(poolId))!;
-        const runner = AppDataSource.createQueryRunner();
-        const migration = new AddInvoiceShareRounding1789516800000();
-        await runner.connect();
-        try {
-            await migration.down(runner);
-            await migration.up(runner);
-            const firstUpgrade = (await invoiceService.getPoolWithInvoices(poolId))!;
-            await migration.up(runner);
-            const upgraded = (await invoiceService.getPoolWithInvoices(poolId))!;
-            expect(upgraded.roundUpShares).toBeTruthy();
-            expect(upgraded.needsRecalculation).toBeTruthy();
-            expect(upgraded.calculationRevision).toBe(before.calculationRevision + 1);
-            expect(upgraded.calculationRevision).toBe(firstUpgrade.calculationRevision);
-            expect(upgraded.shares).toEqual(before.shares);
-            expect(upgraded.calculationSnapshot).toEqual(legacySnapshot);
-
-            const result = await eventPoolController.rollbackPoolChanges(event, poolId);
-            expect(result.needsRecalculation).toBeTruthy();
-            const rolledBack = (await invoiceService.getPoolWithInvoices(poolId))!;
-            expect(rolledBack.roundUpShares).toBeTruthy();
-            expect(rolledBack.shares).toEqual(before.shares);
-            await eventPoolController.recalculatePool(event, poolId, {sendEmails: false});
-            const recalculated = (await invoiceService.getPoolWithInvoices(poolId))!;
-            expect(recalculated.needsRecalculation).toBeFalsy();
-            expect(recalculated.calculationSnapshot!.settings.roundUpShares).toBe(true);
-            expect(recalculated.shares.find(share => share.registrationId === firstId)).toMatchObject({paymentCreditAmount: 50, shareAmount: 0});
-        } finally {
-            await migration.up(runner);
-            await runner.release();
-        }
-    });
 });

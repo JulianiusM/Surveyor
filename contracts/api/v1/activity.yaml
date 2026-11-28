@@ -1,0 +1,3437 @@
+# Owns the Activity plan API: schedule content, slots/roles, assignments, requirements and recommendation jobs.
+# Backend transport and browser adapters generate their wire types and validators from these same definitions.
+# Shared metadata/admission shapes reference common.yaml; finite Activity choices also generate persisted vocabularies.
+# Server feature operations retain authorization, containment, calculation, stale-input and transaction decisions.
+schemas:
+  ActivityBlockedActions:
+    type: object
+    additionalProperties: false
+    minProperties: 1
+    properties:
+      selfAssign: {$ref: './common.yaml#/schemas/PermissionOperationBlockedReason'}
+      addSlot: {$ref: './common.yaml#/schemas/PermissionOperationBlockedReason'}
+  ActivitySlotBlockedActions:
+    type: object
+    additionalProperties: false
+    minProperties: 1
+    properties:
+      remove: {$ref: './common.yaml#/schemas/PermissionOperationBlockedReason'}
+      editTitle: {$ref: './common.yaml#/schemas/PermissionOperationBlockedReason'}
+      editDescription: {$ref: './common.yaml#/schemas/PermissionOperationBlockedReason'}
+      editCapacity: {$ref: './common.yaml#/schemas/PermissionOperationBlockedReason'}
+      editMeta: {$ref: './common.yaml#/schemas/PermissionOperationBlockedReason'}
+  ActivityCreateContext:
+    "$ref": "./common.yaml#/schemas/EntityCreationContext"
+  ActivityCreateEntry:
+    $ref: ./common.yaml#/schemas/NormalizedPermissionCreationEntry
+  ActivityResourceEntry:
+    "$ref": "./common.yaml#/schemas/EntityResourceEntry"
+  ActivityCreated:
+    "$ref": "./common.yaml#/schemas/EntityCreationResult"
+  ActivitySlotInput:
+    type: "object"
+    additionalProperties: false
+    required:
+      - "id"
+      - "day"
+      - "position"
+      - "title"
+      - "description"
+      - "startTime"
+      - "endTime"
+      - "maxAssignees"
+    properties:
+      id:
+        "$ref": "./common.yaml#/schemas/Uuid"
+      day:
+        type: "string"
+        format: "date"
+      position:
+        type: "integer"
+      title:
+        type: "string"
+        minLength: 1
+        maxLength: 255
+      description:
+        type: "string"
+        maxLength: 16000
+      startTime:
+        type:
+          - "string"
+          - "null"
+        pattern: "^\\d{2}:\\d{2}(?::\\d{2})?$"
+      endTime:
+        type:
+          - "string"
+          - "null"
+        pattern: "^\\d{2}:\\d{2}(?::\\d{2})?$"
+      maxAssignees:
+        type: "integer"
+        minimum: 1
+  ActivityCreateInput:
+    type: "object"
+    additionalProperties: false
+    required:
+      - "title"
+      - "description"
+      - "startDate"
+      - "endDate"
+      - "eventId"
+      - "slots"
+      - "defaultPermissions"
+    properties:
+      title:
+        $ref: '#/schemas/ActivityCreationTitle'
+      description:
+        $ref: '#/schemas/ActivityCreationDescription'
+      startDate:
+        $ref: '#/schemas/ActivityCreationDate'
+      endDate:
+        $ref: '#/schemas/ActivityCreationDate'
+      eventId:
+        "$ref": "./common.yaml#/schemas/NullableUuid"
+      slots:
+        $ref: '#/schemas/ActivityCreationSlots'
+      defaultPermissions:
+        "$ref": "./common.yaml#/schemas/PermissionDefaults"
+  ActivityCreationTitle:
+    type: string
+    minLength: 1
+    maxLength: 255
+  ActivityCreationDescription:
+    type: string
+    maxLength: 16000
+  ActivityCreationDate:
+    type: string
+    format: date
+  ActivityCreationSlots:
+    type: array
+    items:
+      $ref: '#/schemas/ActivitySlotInput'
+  ActivityCreateForm:
+    type: "object"
+    additionalProperties: false
+    required:
+      - "data"
+    properties:
+      data:
+        "$ref": "./common.yaml#/schemas/NormalizedActivityCreateInput"
+      image:
+        type: "string"
+        format: "binary"
+  ActivityDuplicateSlot:
+    type: "object"
+    additionalProperties: false
+    required:
+      - "id"
+      - "day"
+      - "position"
+      - "title"
+      - "description"
+      - "startTime"
+      - "endTime"
+      - "maxAssignees"
+    properties:
+      id:
+        "$ref": "./common.yaml#/schemas/Uuid"
+      day:
+        type: "string"
+        format: "date"
+      position:
+        type: "integer"
+      title:
+        type: "string"
+      description:
+        type: "string"
+      startTime:
+        type:
+          - "string"
+          - "null"
+      endTime:
+        type:
+          - "string"
+          - "null"
+      maxAssignees:
+        type: "integer"
+  ActivityDuplicate:
+    type: "object"
+    additionalProperties: false
+    required:
+      - "title"
+      - "description"
+      - "startDate"
+      - "endDate"
+      - "eventId"
+      - "slots"
+      - "defaultPermissions"
+      - "formContext"
+    properties:
+      title:
+        type: "string"
+      description:
+        type:
+          - "string"
+          - "null"
+      startDate:
+        type: "string"
+        format: "date"
+      endDate:
+        type: "string"
+        format: "date"
+      eventId:
+        "$ref": "./common.yaml#/schemas/NullableUuid"
+      slots:
+        type: "array"
+        items:
+          "$ref": "#/schemas/ActivityDuplicateSlot"
+      defaultPermissions:
+        "$ref": "./common.yaml#/schemas/PermissionDefaults"
+      formContext:
+        "$ref": "#/schemas/ActivityCreateContext"
+      selectedEvent:
+        anyOf:
+          -
+            "$ref": "./events.yaml#/schemas/EventPickerOption"
+          -
+            type: "null"
+  ActivityRole:
+    type: "object"
+    additionalProperties: false
+    required:
+      - "id"
+      - "title"
+      - "description"
+    properties:
+      id:
+        $ref: ./common.yaml#/schemas/DecimalId
+      title:
+        type: "string"
+      description:
+        type:
+          - "string"
+          - "null"
+  ActivitySlotRole:
+    type: "object"
+    additionalProperties: false
+    required:
+      - "id"
+      - "name"
+      - "maxQty"
+      - "assignedQty"
+      - "self"
+    properties:
+      id:
+        $ref: ./common.yaml#/schemas/DecimalId
+      name:
+        type: "string"
+      maxQty:
+        type: "integer"
+        minimum: 0
+      assignedQty:
+        type: "integer"
+        minimum: 0
+      assignmentId:
+        type:
+          - "string"
+          - "null"
+      assigneeName:
+        type:
+          - "string"
+          - "null"
+      self:
+        type: "boolean"
+  ActivityAssignee:
+    description: An admitted participant name and roles; a removable assignment handle requires separate action context.
+    type: "object"
+    additionalProperties: false
+    required:
+      - "name"
+      - "roles"
+    properties:
+      assignmentId:
+        "$ref": "./common.yaml#/schemas/DecimalId"
+      name:
+        type: "string"
+      roles:
+        type: "array"
+        items:
+          type: "string"
+  ActivitySlotView:
+    description: Ordinary saved slot content, with optional independently admitted editing and assignment-action context.
+    type: "object"
+    additionalProperties: false
+    required:
+      - "id"
+      - "day"
+      - "position"
+      - "title"
+      - "description"
+      - "startTime"
+      - "endTime"
+      - "maxAssignees"
+      - "assignedCount"
+      - "selfAssigned"
+      - "selfRoles"
+      - "roles"
+      - "assignees"
+    properties:
+      id:
+        "$ref": "./common.yaml#/schemas/Uuid"
+      day:
+        type: "string"
+        format: "date"
+      position:
+        type: "integer"
+      title:
+        type: "string"
+      description:
+        type:
+          - "string"
+          - "null"
+      startTime:
+        type:
+          - "string"
+          - "null"
+        pattern: "^\\d{2}:\\d{2}(?::\\d{2})?$"
+      endTime:
+        type:
+          - "string"
+          - "null"
+        pattern: "^\\d{2}:\\d{2}(?::\\d{2})?$"
+      maxAssignees:
+        type:
+          - "number"
+          - "null"
+      assignedCount:
+        type: "integer"
+        minimum: 0
+      selfAssigned:
+        type: "boolean"
+      selfRoles:
+        type: "array"
+        items:
+          type: "string"
+      roles:
+        type: "array"
+        items:
+          "$ref": "#/schemas/ActivitySlotRole"
+      assignees:
+        type: "array"
+        items:
+          "$ref": "#/schemas/ActivityAssignee"
+      hiddenParticipantCount:
+        type: integer
+        minimum: 0
+        description: Distinct omitted Profiles in this actual slot roster after permitted own and slot-owner rows.
+      editToken:
+        type: "string"
+      blockedActions:
+        $ref: '#/schemas/ActivitySlotBlockedActions'
+      capabilities:
+        type: "object"
+        additionalProperties: false
+        required:
+          - "editTitle"
+          - "editDescription"
+          - "editMeta"
+          - "inlineMetadataAdmission"
+          - "editCapacity"
+          - "editRoles"
+          - "remove"
+        properties:
+          editTitle:
+            type: "boolean"
+          editDescription:
+            type: "boolean"
+          editMeta:
+            type: "boolean"
+          inlineMetadataAdmission:
+            type: boolean
+          editCapacity:
+            type: "boolean"
+          editRoles:
+            type: "boolean"
+          manageAssignments:
+            type: "boolean"
+          remove:
+            type: "boolean"
+  ActivityProgress:
+    type: "object"
+    additionalProperties: false
+    required:
+      - "assignedShifts"
+      - "requiredShifts"
+      - "remainingShifts"
+      - "complete"
+    properties:
+      assignedShifts:
+        type: "integer"
+        minimum: 0
+      requiredShifts:
+        type: "integer"
+        minimum: 0
+      remainingShifts:
+        type: "integer"
+        minimum: 0
+      complete:
+        type: "boolean"
+  ActivityParticipant:
+    type: "object"
+    additionalProperties: false
+    required:
+      - "participantKey"
+      - "name"
+      - "count"
+      - "assignedShifts"
+      - "roles"
+      - "roleIds"
+      - "requiredShifts"
+      - "remainingShifts"
+      - "source"
+      - "assignmentMode"
+    properties:
+      participantKey:
+        type: "string"
+      name:
+        type: "string"
+      nameIsFallback:
+        type: boolean
+        description: True only when the shared owner supplied its generic participant label instead of a raw name.
+      count:
+        type: "integer"
+        minimum: 0
+      assignedShifts:
+        type: "integer"
+        minimum: 0
+      roles:
+        type: "array"
+        items:
+          type: "string"
+      roleIds:
+        type: "array"
+        items:
+          $ref: ./common.yaml#/schemas/DecimalId
+      requiredShifts:
+        type: "integer"
+        minimum: 0
+      remainingShifts:
+        type: "integer"
+        minimum: 0
+      source:
+        type: "string"
+      attendanceDays:
+        type: "integer"
+        minimum: 0
+      attendance:
+        anyOf:
+          -
+            type: "object"
+            additionalProperties: false
+            required:
+              - "arrivalDate"
+              - "departureDate"
+            properties:
+              arrivalDate:
+                type:
+                  - "string"
+                  - "null"
+              departureDate:
+                type:
+                  - "string"
+                  - "null"
+          -
+            type: "null"
+      assignmentMode:
+        $ref: "#/schemas/ActivityAssignmentMode"
+  ActivityTextField:
+    description: Admitted shared text. Reading the field does not supply an editing capability or comparison token.
+    type: "object"
+    additionalProperties: false
+    required:
+      - "id"
+      - "title"
+      - "text"
+    properties:
+      id:
+        "$ref": "./common.yaml#/schemas/Uuid"
+      title:
+        type: "string"
+      text:
+        type: "string"
+      editToken:
+        type: "string"
+      capabilities:
+        type: "object"
+        additionalProperties: false
+        required:
+          - "edit"
+          - "editTitle"
+          - "delete"
+        properties:
+          edit:
+            type: "boolean"
+          editTitle:
+            type: "boolean"
+          editText:
+            type: "boolean"
+          delete:
+            type: "boolean"
+  ActivityView:
+    description: Ordinary schedule content. The full role selector, action capabilities and comparison tokens are optional independent projections.
+    type: "object"
+    additionalProperties: false
+    required:
+      - "entityType"
+      - "id"
+      - "title"
+      - "startDate"
+      - "endDate"
+      - "headerUrl"
+      - "headerVersion"
+      - "archived"
+      - "assignmentMode"
+      - "allowOverfillAfterFull"
+      - "bindingDeadline"
+      - "slots"
+      - "weeks"
+      - "counters"
+    properties:
+      entityType:
+        type: "string"
+        const: "activity"
+      id:
+        "$ref": "./common.yaml#/schemas/Uuid"
+      preparedAccess:
+        type: boolean
+        const: true
+        description: The current controlled Profile qualifies for the prepared Access Settings drawer.
+      title:
+        type: "string"
+      description:
+        type:
+          - "string"
+          - "null"
+      startDate:
+        type: "string"
+        format: "date"
+      endDate:
+        type: "string"
+        format: "date"
+      headerUrl:
+        type:
+          - "string"
+          - "null"
+      headerVersion:
+        type:
+          - "string"
+          - "null"
+      currentEventId:
+        "$ref": "./common.yaml#/schemas/NullableUuid"
+      currentEventUrl:
+        type:
+          - "string"
+          - "null"
+      archived:
+        type: "boolean"
+      inheritedArchived:
+        type: "boolean"
+      assignmentMode:
+        $ref: "#/schemas/ActivityAssignmentMode"
+      canSelfAssign:
+        type: "boolean"
+      blockedActions:
+        $ref: '#/schemas/ActivityBlockedActions'
+      allowOverfillAfterFull:
+        type: "boolean"
+      bindingDeadline:
+        type:
+          - "string"
+          - "null"
+      requirementProgress:
+        anyOf:
+          -
+            "$ref": "#/schemas/ActivityProgress"
+          -
+            type: "null"
+      slots:
+        type: "array"
+        items:
+          "$ref": "#/schemas/ActivitySlotView"
+      weeks:
+        type: array
+        items:
+          "$ref": "#/schemas/ActivityWeek"
+      window:
+        $ref: '#/schemas/ActivityCalendarWindow'
+      allRoles:
+        type: "array"
+        items:
+          "$ref": "#/schemas/ActivityRole"
+      textFields:
+        type: "array"
+        items:
+          "$ref": "#/schemas/ActivityTextField"
+      participants:
+        type: "array"
+        items:
+          "$ref": "#/schemas/ActivityParticipant"
+      counters:
+        type: "object"
+        additionalProperties: false
+        required:
+          - "open"
+          - "empty"
+        properties:
+          participants:
+            type:
+              - "integer"
+              - "null"
+            minimum: 0
+          open:
+            type: "integer"
+            minimum: 0
+          empty:
+            type: "integer"
+            minimum: 0
+      orderToken:
+        type: "string"
+      capabilities:
+        type: "object"
+        additionalProperties: false
+        required:
+          - "editTitle"
+          - "editDescription"
+          - "editDates"
+          - "addSlot"
+          - "reorderSlots"
+          - "manageSettings"
+          - "manageRequirements"
+          - "manageRecommendations"
+          - "roleCreationAdmission"
+          - "rulesWorkspace"
+          - "exportSchedule"
+          - "duplicate"
+          - "remove"
+        properties:
+          editTitle:
+            type: "boolean"
+          editDescription:
+            type: "boolean"
+          editDates:
+            type: "boolean"
+          addSlot:
+            type: "boolean"
+          reorderSlots:
+            type: "boolean"
+          manageSettings:
+            type: "boolean"
+          manageRequirements:
+            type: "boolean"
+          manageText:
+            type: "boolean"
+          manageRecommendations:
+            type: "boolean"
+          roleCreationAdmission:
+            type: boolean
+          rulesWorkspace:
+            type: boolean
+          exportSchedule:
+            type: "boolean"
+          duplicate:
+            type: "boolean"
+          remove:
+            type: "boolean"
+  ActivityCalendarWindow:
+    type: object
+    additionalProperties: false
+    required: [startDate, endDate, previous, next, oversized, maxDurationDays]
+    properties:
+      startDate: {type: string, format: date}
+      endDate: {type: string, format: date}
+      previous: {type: [string, 'null'], format: date}
+      next: {type: [string, 'null'], format: date}
+      oversized: {type: boolean}
+      maxDurationDays: {type: integer, minimum: 1}
+  ActivityWeek:
+    description: Monday-based civil weeks with visible stored day keys clipped to the plan date range, independent of timezone and daylight saving time.
+    type: object
+    additionalProperties: false
+    required: [start, days]
+    properties:
+      start:
+        type: string
+        description: ISO civil date of the week's Monday; the preceding Monday can fall before the plan's start date or year.
+        pattern: '^[0-9]{3,4}-[0-9]{2}-[0-9]{2}$'
+      days:
+        type: array
+        items:
+          type: string
+          format: date
+  ActivityMetadata:
+    type: "object"
+    additionalProperties: false
+    required:
+      - "entityType"
+      - "id"
+      - "values"
+      - "editableFields"
+    properties:
+      entityType:
+        type: "string"
+        const: "activity"
+      id:
+        "$ref": "./common.yaml#/schemas/Uuid"
+      values:
+        type: "object"
+        additionalProperties: false
+        required: []
+        properties:
+          title:
+            type: "string"
+          description:
+            type:
+              - "string"
+              - "null"
+          startDate:
+            type: "string"
+            format: "date"
+          endDate:
+            type: "string"
+            format: "date"
+      editableFields:
+        type: "array"
+        items:
+          type: "string"
+          enum:
+            - "title"
+            - "description"
+            - "startDate"
+            - "endDate"
+      currentEventId:
+        "$ref": "./common.yaml#/schemas/NullableUuid"
+      archived:
+        type: "boolean"
+      inheritedArchived:
+        type: "boolean"
+  ActivityMetadataPatch:
+    type: "object"
+    additionalProperties: false
+    required: []
+    properties:
+      title:
+        type: "string"
+        minLength: 1
+      description:
+        type:
+          - "string"
+          - "null"
+      startDate:
+        type: "string"
+        format: "date"
+      endDate:
+        type: "string"
+        format: "date"
+  ActivitySettings:
+    type: object
+    additionalProperties: false
+    required: [id, title, headerUrl, headerVersion, editableFields, settingsToken, capabilities, currentEvent, archive, access]
+    properties:
+      id:
+        "$ref": "./common.yaml#/schemas/Uuid"
+      title: {type: string}
+      headerUrl: {type: [string, "null"]}
+      headerVersion: {type: [string, "null"]}
+      editableFields:
+        type: array
+        uniqueItems: true
+        items:
+          type: string
+          enum: [title, description, startDate, endDate]
+      settingsToken:
+        "$ref": "./common.yaml#/schemas/FieldComparisonToken"
+      capabilities:
+        type: object
+        additionalProperties: false
+        required: [editHeader, linkEvent, managePermissions, duplicate, remove, archive, restore, manageArchive, manageAutomation, export]
+        properties:
+          editHeader: {type: boolean}
+          linkEvent: {type: boolean}
+          managePermissions: {type: boolean}
+          duplicate: {type: boolean}
+          duplicateRequiresAccount: {type: boolean, const: true}
+          remove: {type: boolean}
+          archive: {type: boolean}
+          restore: {type: boolean}
+          manageArchive: {type: boolean}
+          manageAutomation: {type: boolean}
+          export: {type: boolean}
+      currentEvent:
+        "$ref": "./common.yaml#/schemas/NullableEntityCurrentEvent"
+      archive:
+        type: object
+        additionalProperties: false
+        required: [direct, inherited, archivedAt, autoArchivePaused, eventUrl, hasAutomaticSchedule]
+        properties:
+          direct: {type: boolean}
+          inherited: {type: boolean}
+          archivedAt: {type: [string, "null"]}
+          autoArchivePaused: {type: boolean}
+          eventUrl: {type: [string, "null"]}
+          hasAutomaticSchedule: {type: boolean}
+      access:
+        "$ref": "./common.yaml#/schemas/NullableEntityAccess"
+  ActivitySlotPatch:
+    type: "object"
+    additionalProperties: false
+    required: []
+    properties:
+      title:
+        type: "string"
+      description:
+        type:
+          - "string"
+          - "null"
+      startTime:
+        type:
+          - "string"
+          - "null"
+        pattern: "^\\d{2}:\\d{2}(?::\\d{2})?$"
+      endTime:
+        type:
+          - "string"
+          - "null"
+        pattern: "^\\d{2}:\\d{2}(?::\\d{2})?$"
+      maxAssignees:
+        anyOf:
+          - type: number
+          - type: string
+          - type: "null"
+      roles:
+        type: "array"
+        items:
+          $ref: ./common.yaml#/schemas/DecimalId
+  ActivitySlotBaseline:
+    type: "object"
+    additionalProperties: false
+    required:
+      - "values"
+      - "editableFields"
+      - "editToken"
+    properties:
+      values:
+        "$ref": "#/schemas/ActivitySlotPatch"
+      editableFields:
+        type: "array"
+        items:
+          type: "string"
+          enum:
+            - "title"
+            - "description"
+            - "startTime"
+            - "endTime"
+            - "maxAssignees"
+            - "roles"
+      editToken:
+        type: "string"
+  ActivityNewSlot:
+    type: "object"
+    additionalProperties: false
+    required:
+      - "day"
+      - "title"
+      - "description"
+      - "startTime"
+      - "endTime"
+      - "maxAssignees"
+      - "roles"
+    properties:
+      day:
+        type: "string"
+        format: "date"
+      title:
+        type: "string"
+        minLength: 1
+      description:
+        type: "string"
+      startTime:
+        type:
+          - "string"
+          - "null"
+        pattern: "^\\d{2}:\\d{2}(?::\\d{2})?$"
+      endTime:
+        type:
+          - "string"
+          - "null"
+        pattern: "^\\d{2}:\\d{2}(?::\\d{2})?$"
+      maxAssignees:
+        type: "integer"
+        minimum: 1
+      roles:
+        type: "array"
+        items:
+          $ref: ./common.yaml#/schemas/DecimalId
+  ActivityOrderInput:
+    type: "object"
+    additionalProperties: false
+    required:
+      - "order"
+    properties:
+      windowStart: {type: string, format: date}
+      order:
+        type: "array"
+        items:
+          type: "object"
+          additionalProperties: false
+          required:
+            - "slotId"
+            - "position"
+          properties:
+            slotId:
+              "$ref": "./common.yaml#/schemas/Uuid"
+            position:
+              type: "integer"
+  ActivityOrderBaseline:
+    type: "object"
+    additionalProperties: false
+    required:
+      - "order"
+      - "editToken"
+    properties:
+      order:
+        type: "array"
+        items:
+          type: "object"
+          additionalProperties: false
+          required:
+            - "slotId"
+            - "position"
+          properties:
+            slotId:
+              "$ref": "./common.yaml#/schemas/Uuid"
+            position:
+              type: "integer"
+      editToken:
+        type: "string"
+  ActivityAssignmentInput:
+    type: "object"
+    additionalProperties: false
+    required:
+      - "assigned"
+    properties:
+      assigned:
+        type: "boolean"
+      role:
+        type: "string"
+      overlapConfirmation:
+        type: "string"
+  ActivityWarningTarget:
+    type: "object"
+    additionalProperties: false
+    required: []
+    properties:
+      profileId:
+        "$ref": "./common.yaml#/schemas/Uuid"
+  ActivityWarningDetail:
+    type: "object"
+    additionalProperties: false
+    required:
+      - "id"
+      - "day"
+    properties:
+      id:
+        type: "string"
+      day:
+        type: "string"
+      startTime:
+        type:
+          - "string"
+          - "null"
+      endTime:
+        type:
+          - "string"
+          - "null"
+      pos:
+        type:
+          - "integer"
+          - "null"
+      isArrivalEvening:
+        type:
+          - "boolean"
+          - "null"
+      isDepartureMorning:
+        type:
+          - "boolean"
+          - "null"
+      hasNamedRole:
+        type: "boolean"
+      planId:
+        type: "string"
+      planTitle:
+        type: "string"
+      title:
+        type: "string"
+      assignmentMode:
+        $ref: "#/schemas/ActivityAssignmentMode"
+      recommendationId:
+        type: "string"
+      recommendationStatus:
+        $ref: "#/schemas/ActivityRecommendationStatus"
+      operation:
+        $ref: "#/schemas/ActivityRecommendationOperation"
+      sourceItemId:
+        type:
+          - "string"
+          - "null"
+  ActivityWarning:
+    type: "object"
+    additionalProperties: false
+    required:
+      - "type"
+    properties:
+      type:
+        type: "string"
+        enum:
+          - "ineligible_participant"
+          - "outside_attendance"
+          - "arrival_day"
+          - "departure_day"
+          - "arrival_time_restricted"
+          - "departure_time_restricted"
+          - "overlap"
+          - "over_capacity"
+      conflicts:
+        type: "array"
+        items:
+          type: "string"
+      overlapDetails:
+        type: "array"
+        items:
+          "$ref": "#/schemas/ActivityWarningDetail"
+      overlapTarget:
+        "$ref": "#/schemas/ActivityWarningDetail"
+      confirmable:
+        type: "boolean"
+      requiredPriority:
+        type: "boolean"
+  ActivityWarningPreview:
+    type: "object"
+    additionalProperties: false
+    required:
+      - "warnings"
+    properties:
+      warnings:
+        type: "array"
+        items:
+          "$ref": "#/schemas/ActivityWarning"
+      overlapConfirmation:
+        type: "string"
+  ActivityTextFieldInput:
+    type: "object"
+    additionalProperties: false
+    required:
+      - "title"
+      - "text"
+    properties:
+      title:
+        type: "string"
+        minLength: 1
+        maxLength: 255
+        pattern: "\\S"
+      text:
+        $ref: "#/schemas/ActivityTextContents"
+  ActivityTextTitle:
+    type: string
+    maxLength: 255
+  ActivityTextContents:
+    type: string
+    maxLength: 16000
+  ActivityTextFieldPatch:
+    $ref: "#/schemas/NormalizedActivityTextPatch"
+  NormalizedActivityTextPatch:
+    description: Staged sparse shared-text editing; title management and existing-content editing are independently admitted.
+    type: object
+    additionalProperties: false
+    minProperties: 1
+    properties:
+      title:
+        $ref: "#/schemas/ActivityTextTitle"
+      text:
+        $ref: "#/schemas/ActivityTextContents"
+  ActivityRoleInput:
+    type: "object"
+    additionalProperties: false
+    required:
+      - "name"
+    properties:
+      name:
+        type: "string"
+        minLength: 1
+        maxLength: 255
+      description:
+        type: "string"
+      isDefault:
+        type: "boolean"
+  ActivityRoleAssignmentsInput:
+    type: "object"
+    additionalProperties: false
+    required:
+      - "assignments"
+    properties:
+      assignments:
+        type: "array"
+        items:
+          type: "object"
+          additionalProperties: false
+          required:
+            - "role"
+            - "assignmentId"
+          properties:
+            role:
+              type: "string"
+            assignmentId:
+              type:
+                - "string"
+                - "null"
+  ActivityEventOptions:
+    "$ref": "./events.yaml#/schemas/EventPickerOptions"
+  ActivityDefaultsBaseline:
+    "$ref": "./common.yaml#/schemas/EntityPermissionDefaultsBaseline"
+  ActivityAdminBaseline:
+    "$ref": "./common.yaml#/schemas/EntityAdministratorBaseline"
+  ActivityHeaderBaseline:
+    "$ref": "./common.yaml#/schemas/EntityHeaderBaseline"
+  ActivityRequirementsInput:
+    type: object
+    additionalProperties: false
+    required:
+      - assignmentMode
+      - generalRequiredShifts
+      - roundingMode
+      - bindingDeadline
+      - allowOverfillAfterFull
+      - allowExternalAssignees
+      - allowArrivalDayEvening
+      - allowDepartureDayMorning
+      - roleRequirements
+      - stayRequirements
+      - overrides
+    properties:
+      removedOverrideIds:
+        description: Saved overrides deliberately removed from this draft. Omitted former-event overrides are otherwise retained.
+        type: array
+        uniqueItems: true
+        items:
+          $ref: ./common.yaml#/schemas/DecimalId
+      assignmentMode:
+        $ref: "#/schemas/ActivityAssignmentMode"
+      generalRequiredShifts:
+        type:
+          - integer
+          - "null"
+        minimum: 0
+      roundingMode:
+        anyOf:
+          - $ref: "#/schemas/ActivityRoundingMode"
+          - type: "null"
+      bindingDeadline:
+        type:
+          - string
+          - "null"
+      allowOverfillAfterFull:
+        type: boolean
+      allowExternalAssignees:
+        type: boolean
+      allowArrivalDayEvening:
+        type: boolean
+      allowDepartureDayMorning:
+        type: boolean
+      roleRequirements:
+        type: array
+        items:
+          $ref: "#/schemas/ActivityRequirementRole"
+      stayRequirements:
+        type: array
+        items:
+          $ref: "#/schemas/ActivityRequirementStay"
+      overrides:
+        type: array
+        items:
+          type: object
+          additionalProperties: false
+          required:
+            - profileId
+            - requiredShifts
+          properties:
+            id:
+              $ref: ./common.yaml#/schemas/DecimalId
+            profileId:
+              $ref: ./common.yaml#/schemas/Uuid
+            roleId:
+              anyOf:
+                - $ref: ./common.yaml#/schemas/DecimalId
+                - type: "null"
+            requiredShifts:
+              type: integer
+              minimum: 0
+  ActivityRequirementAttendance:
+    type: object
+    additionalProperties: false
+    required:
+      - profileId
+      - name
+      - arrivalDate
+      - departureDate
+      - roleIds
+    properties:
+      profileId:
+        type:
+          - string
+          - "null"
+      name:
+        type:
+          - string
+          - "null"
+      arrivalDate:
+        type:
+          - string
+          - "null"
+      departureDate:
+        type:
+          - string
+          - "null"
+      roleIds:
+        type: "array"
+        items:
+          $ref: ./common.yaml#/schemas/DecimalId
+  ActivityRequirementSlot:
+    type: object
+    additionalProperties: false
+    required:
+      - id
+      - day
+      - startTime
+      - endTime
+      - maxAssignees
+      - roles
+    properties:
+      id:
+        $ref: ./common.yaml#/schemas/Uuid
+      day:
+        type: string
+        format: date
+      startTime:
+        type:
+          - string
+          - "null"
+      endTime:
+        type:
+          - string
+          - "null"
+      maxAssignees:
+        type:
+          - number
+          - "null"
+      roles:
+        type: array
+        items:
+          type: object
+          additionalProperties: false
+          required:
+            - roleId
+            - maxQty
+            - assignedQty
+          properties:
+            roleId:
+              $ref: ./common.yaml#/schemas/DecimalId
+            maxQty:
+              type: integer
+              minimum: 0
+            assignedQty:
+              type: integer
+              minimum: 0
+  ActivityRequirementCapacity:
+    type: object
+    additionalProperties: false
+    required:
+      - availableSlots
+      - requiredSlots
+      - difference
+      - configurationComplete
+    properties:
+      availableSlots:
+        type: number
+      requiredSlots:
+        type: number
+      difference:
+        type: number
+      configurationComplete:
+        type: boolean
+  ActivityRequirementParticipant:
+    type: object
+    additionalProperties: false
+    required:
+      - participantKey
+      - name
+      - roleIds
+      - requiredShifts
+      - assignedShifts
+      - remainingShifts
+      - source
+      - attendanceDays
+      - attendance
+      - roles
+      - assignmentMode
+    properties:
+      participantKey:
+        type: string
+      name:
+        type:
+          - string
+          - "null"
+      roleIds:
+        type: "array"
+        items:
+          $ref: ./common.yaml#/schemas/DecimalId
+      requiredShifts:
+        type: integer
+        minimum: 0
+      assignedShifts:
+        type: integer
+        minimum: 0
+      remainingShifts:
+        type: integer
+        minimum: 0
+      source:
+        type: string
+        enum:
+          - none
+          - general
+          - role
+          - override
+          - unconfigured
+      attendanceDays:
+        type: integer
+        minimum: 0
+      attendance:
+        type: object
+        additionalProperties: false
+        required:
+          - arrivalDate
+          - departureDate
+        properties:
+          arrivalDate:
+            type:
+              - string
+              - "null"
+          departureDate:
+            type:
+              - string
+              - "null"
+      roles:
+        type: array
+        items:
+          type: string
+      assignmentMode:
+        $ref: "#/schemas/ActivityAssignmentMode"
+  ActivityRequirements:
+    type: object
+    additionalProperties: false
+    required:
+      - plan
+      - roleRequirements
+      - stayRequirements
+      - overrides
+      - participants
+      - capacitySummary
+      - calculationContext
+      - overrideTargets
+      - allRoles
+    properties:
+      paging:
+        $ref: '#/schemas/ActivityRequirementPaging'
+      plan:
+        type: object
+        additionalProperties: false
+        required:
+          - id
+          - assignmentMode
+          - generalRequiredShifts
+          - roundingMode
+          - bindingDeadline
+          - allowOverfillAfterFull
+          - allowExternalAssignees
+          - allowArrivalDayEvening
+          - allowDepartureDayMorning
+          - startDate
+          - endDate
+        properties:
+          id:
+            $ref: ./common.yaml#/schemas/Uuid
+          assignmentMode:
+            $ref: "#/schemas/ActivityAssignmentMode"
+          generalRequiredShifts:
+            type:
+              - integer
+              - "null"
+            minimum: 0
+          roundingMode:
+            anyOf:
+              - $ref: "#/schemas/ActivityRoundingMode"
+              - type: "null"
+          bindingDeadline:
+            type:
+              - string
+              - "null"
+          allowOverfillAfterFull:
+            type: boolean
+          allowExternalAssignees:
+            type: boolean
+          allowArrivalDayEvening:
+            type: boolean
+          allowDepartureDayMorning:
+            type: boolean
+          startDate:
+            type: string
+            format: date
+          endDate:
+            type: string
+            format: date
+      roleRequirements:
+        type: array
+        items:
+          $ref: "#/schemas/ActivityRequirementRole"
+      stayRequirements:
+        type: array
+        items:
+          $ref: "#/schemas/ActivityRequirementStay"
+      overrides:
+        type: array
+        items:
+          type: object
+          additionalProperties: false
+          required:
+            - profileId
+            - requiredShifts
+            - profileName
+          properties:
+            id:
+              $ref: ./common.yaml#/schemas/DecimalId
+            profileId:
+              $ref: ./common.yaml#/schemas/Uuid
+            roleId:
+              anyOf:
+                - $ref: ./common.yaml#/schemas/DecimalId
+                - type: "null"
+            requiredShifts:
+              type: integer
+              minimum: 0
+            profileName:
+              type:
+                - string
+                - "null"
+      participants:
+        type: array
+        items:
+          $ref: "#/schemas/ActivityRequirementParticipant"
+      capacitySummary:
+        $ref: "#/schemas/ActivityRequirementCapacity"
+      calculationContext:
+        type: object
+        additionalProperties: false
+        required:
+          - participants
+          - assignedShiftCounts
+          - slots
+        properties:
+          participants:
+            type: array
+            items:
+              $ref: "#/schemas/ActivityRequirementAttendance"
+          assignedShiftCounts:
+            type: object
+            additionalProperties:
+              type: integer
+              minimum: 0
+          slots:
+            type: array
+            items:
+              $ref: "#/schemas/ActivityRequirementSlot"
+      overrideTargets:
+        type: array
+        items:
+          $ref: "#/schemas/ActivityParticipantOption"
+      allRoles:
+        type: array
+        items:
+          $ref: "#/schemas/ActivityRole"
+  ActivityRequirementPaging:
+    type: object
+    additionalProperties: false
+    required: [readOnly, section, page, pages, total, pageSize, maxDurationDays]
+    properties:
+      readOnly: {type: boolean}
+      section: {type: string, enum: [stays, roles, overrides]}
+      page: {type: integer, minimum: 1}
+      pages: {type: integer, minimum: 1}
+      total: {type: integer, minimum: 0}
+      pageSize: {type: integer, const: 100}
+      maxDurationDays: {type: integer, minimum: 1}
+  ActivityRecommendationInput:
+    type: object
+    additionalProperties: false
+    required:
+      - itemId
+      - profileId
+    properties:
+      swapGroup:
+        type: [string, 'null']
+        minLength: 1
+        maxLength: 128
+      id:
+        $ref: ./common.yaml#/schemas/Uuid
+      itemId:
+        $ref: ./common.yaml#/schemas/Uuid
+      profileId:
+        $ref: ./common.yaml#/schemas/Uuid
+      status:
+        $ref: "#/schemas/ActivityRecommendationStatus"
+      operation:
+        $ref: "#/schemas/ActivityRecommendationOperation"
+      sourceItemId:
+        type:
+          - string
+          - "null"
+      manual:
+        type: boolean
+  ActivityRecommendationReview:
+    type: object
+    additionalProperties: false
+    required:
+      - recommendations
+    properties:
+      recommendations:
+        type: array
+        items:
+          $ref: "#/schemas/ActivityRecommendationInput"
+  ActivityRecommendationApplication:
+    type: object
+    additionalProperties: false
+    required:
+      - recommendations
+    properties:
+      recommendations:
+        type: array
+        items:
+          $ref: "#/schemas/ActivityRecommendationInput"
+      overlapConfirmation:
+        type: string
+  ActivityRecommendationSlot:
+    type: object
+    additionalProperties: false
+    required:
+      - id
+      - title
+      - day
+      - startTime
+      - endTime
+    properties:
+      id:
+        $ref: ./common.yaml#/schemas/Uuid
+      title:
+        type: string
+      day:
+        type: string
+        format: date
+      startTime:
+        type:
+          - string
+          - "null"
+      endTime:
+        type:
+          - string
+          - "null"
+  ActivityRecommendationJob:
+    type: object
+    additionalProperties: false
+    required:
+      - id
+      - planId
+      - status
+      - createdAt
+      - updatedAt
+    properties:
+      id:
+        $ref: ./common.yaml#/schemas/Uuid
+      planId:
+        $ref: ./common.yaml#/schemas/Uuid
+      status:
+        type: string
+        enum:
+          - QUEUED
+          - RUNNING
+          - COMPLETE
+          - FAILED
+          - STALE
+      createdAt:
+        type: string
+      updatedAt:
+        type: string
+      recommendationCount:
+        type: integer
+        minimum: 0
+  ActivityRecommendationJobResult:
+    type: object
+    additionalProperties: false
+    required:
+      - job
+    properties:
+      job:
+        $ref: "#/schemas/ActivityRecommendationJob"
+  ActivityRecommendationQueued:
+    type: object
+    additionalProperties: false
+    required:
+      - job
+      - coalesced
+    properties:
+      job:
+        $ref: "#/schemas/ActivityRecommendationJob"
+      coalesced:
+        type: boolean
+  ActivityRecommendationPreview:
+    type: object
+    additionalProperties: false
+    required:
+      - warnings
+    properties:
+      warnings:
+        type: array
+        items:
+          $ref: "#/schemas/ActivityRecommendationWarning"
+      overlapConfirmation:
+        type: string
+  ActivityRecommendationApplyResult:
+    type: object
+    additionalProperties: false
+    required:
+      - applied
+      - skipped
+      - warnings
+    properties:
+      generationOutcome:
+        description: Application has committed; this independently reports the existing follow-up suggestion refresh.
+        $ref: '#/schemas/ActivityRecommendationGenerationOutcome'
+      applied:
+        type: integer
+        minimum: 0
+      skipped:
+        type: integer
+        minimum: 0
+      warnings:
+        type: array
+        items:
+          $ref: "#/schemas/ActivityRecommendationWarning"
+  ActivityRecommendations:
+    type: object
+    additionalProperties: false
+    required:
+      - recommendations
+      - participantOptions
+      - slots
+      - existingAssignments
+      - warnings
+      - autoGenerationJob
+    properties:
+      recommendations:
+        type: array
+        items:
+          type: object
+          additionalProperties: false
+          required:
+            - id
+            - item
+            - profile
+            - sourceItem
+            - status
+            - operation
+            - manual
+          properties:
+            swapGroup:
+              type: [string, 'null']
+              minLength: 1
+              maxLength: 128
+            id:
+              $ref: ./common.yaml#/schemas/Uuid
+            item:
+              $ref: "#/schemas/ActivityRecommendationSlot"
+            profile:
+              $ref: "#/schemas/ActivityRecommendationProfile"
+            sourceItem:
+              anyOf:
+                - $ref: "#/schemas/ActivityRecommendationSlot"
+                - type: "null"
+            status:
+              $ref: "#/schemas/ActivityRecommendationStatus"
+            operation:
+              $ref: "#/schemas/ActivityRecommendationOperation"
+            manual:
+              type: boolean
+      participantOptions:
+        type: array
+        items:
+          $ref: "#/schemas/ActivityParticipantOption"
+      slots:
+        type: array
+        items:
+          $ref: "#/schemas/ActivityRecommendationSlot"
+      existingAssignments:
+        type: array
+        items:
+          type: object
+          additionalProperties: false
+          required:
+            - item
+            - profile
+            - roles
+          properties:
+            item:
+              $ref: "#/schemas/ActivityRecommendationSlot"
+            profile:
+              $ref: "#/schemas/ActivityRecommendationProfile"
+            roles:
+              type: array
+              items:
+                type: string
+      warnings:
+        type: array
+        items:
+          $ref: "#/schemas/ActivityRecommendationWarning"
+      autoGenerationJob:
+        anyOf:
+          - $ref: "#/schemas/ActivityRecommendationJob"
+          - type: "null"
+  ActivityRecommendationGenerationOutcome:
+    type: string
+    enum: [not-required, complete, failed]
+  NormalizedActivityRecommendations:
+    description: Prepared information-qualified workspace; incomplete row coverage cannot supply a whole-review replacement form.
+    type: object
+    additionalProperties: false
+    required: [view, completeReview, disclosure]
+    properties:
+      view:
+        $ref: '#/schemas/ActivityRecommendations'
+      completeReview:
+        type: boolean
+      disclosure:
+        type: string
+        enum: [complete, limited]
+  NormalizedActivityRecommendationApplyResult:
+    description: Committed application result with independently qualified operation totals and warnings.
+    type: object
+    additionalProperties: false
+    required: [changed, generationOutcome]
+    properties:
+      changed:
+        type: boolean
+      generationOutcome:
+        $ref: '#/schemas/ActivityRecommendationGenerationOutcome'
+      applied:
+        type: integer
+        minimum: 0
+      skipped:
+        type: integer
+        minimum: 0
+      warnings:
+        type: array
+        items:
+          $ref: '#/schemas/ActivityRecommendationWarning'
+  ActivityRequirementRole:
+    type: object
+    additionalProperties: false
+    required:
+      - roleId
+      - requiredShifts
+    properties:
+      roleId:
+        $ref: ./common.yaml#/schemas/DecimalId
+      requiredShifts:
+        type: integer
+        minimum: 0
+  ActivityRequirementStay:
+    type: object
+    additionalProperties: false
+    required:
+      - stayDays
+      - requiredShifts
+    properties:
+      stayDays:
+        type: integer
+        minimum: 1
+      requiredShifts:
+        type: integer
+        minimum: 0
+  ActivityParticipantOption:
+    type: object
+    additionalProperties: false
+    required:
+      - key
+      - profileId
+      - label
+    properties:
+      key:
+        type: string
+      profileId:
+        type:
+          - string
+          - "null"
+      label:
+        type: string
+      nameIsFallback:
+        type: boolean
+        description: True only when the shared owner supplied its profile or participant fallback instead of a raw name.
+      arrivalDate:
+        type:
+          - string
+          - "null"
+      departureDate:
+        type:
+          - string
+          - "null"
+  ActivityRecommendationProfile:
+    $ref: ./common.yaml#/schemas/PublicProfileReference
+  ActivityRecommendationWarning:
+    type: object
+    additionalProperties: false
+    required:
+      - recommendation
+      - warnings
+    properties:
+      recommendation:
+        $ref: "#/schemas/ActivityRecommendationWarningInput"
+      warnings:
+        type: array
+        items:
+          $ref: "#/schemas/ActivityWarning"
+  ActivityRecommendationWarningInput:
+    type: object
+    additionalProperties: false
+    required:
+      - itemId
+    properties:
+      swapGroup:
+        type: [string, 'null']
+        minLength: 1
+        maxLength: 128
+      id:
+        $ref: ./common.yaml#/schemas/Uuid
+      itemId:
+        $ref: ./common.yaml#/schemas/Uuid
+      profileId:
+        $ref: ./common.yaml#/schemas/Uuid
+      status:
+        $ref: "#/schemas/ActivityRecommendationStatus"
+      operation:
+        $ref: "#/schemas/ActivityRecommendationOperation"
+      sourceItemId:
+        type:
+          - string
+          - "null"
+      manual:
+        type: boolean
+      hidden:
+        type: boolean
+  ActivityAssignmentMode:
+    description: Shared activity assignment mode vocabulary for API admission and persisted Activity values.
+    type: string
+    enum:
+      - FREE
+      - REQUIRED
+    x-surveyor-runtime-choices:
+      exportName: activityAssignmentModes
+  ActivityRoundingMode:
+    description: Shared activity rounding mode vocabulary for API admission and persisted Activity values.
+    type: string
+    enum:
+      - CEIL
+      - ROUND
+      - FLOOR
+    x-surveyor-runtime-choices:
+      exportName: activityRoundingModes
+  ActivityRecommendationStatus:
+    description: Shared activity recommendation status vocabulary for API admission and persisted Activity values.
+    type: string
+    enum:
+      - PENDING
+      - APPROVED
+      - APPLIED
+      - REJECTED
+    x-surveyor-runtime-choices:
+      exportName: activityRecommendationStatuses
+  ActivityRecommendationOperation:
+    description: Shared activity recommendation operation vocabulary for API admission and persisted Activity values.
+    type: string
+    enum:
+      - ASSIGN
+      - REASSIGN
+      - UNASSIGN
+    x-surveyor-runtime-choices:
+      exportName: activityRecommendationOperations
+paths:
+  "/activity-plans/{planId}/automatic-archive":
+    put:
+      operationId: setActivityAutomaticArchival
+      x-surveyor-command: {retryPolicy: reconcile-only, precondition: none}
+      summary: Pause or resume an activity plan's existing automatic archival schedule
+      parameters:
+        - "$ref": "./common.yaml#/parameters/Context"
+        - "$ref": "./common.yaml#/parameters/Locale"
+        - "$ref": "./common.yaml#/parameters/Csrf"
+        - name: planId
+          in: path
+          required: true
+          schema:
+            "$ref": "./common.yaml#/schemas/Uuid"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              "$ref": "./common.yaml#/schemas/AutomaticArchivalInput"
+      responses:
+        "200":
+          description: Authorized schedule command acknowledgement
+          content:
+            application/json:
+              schema:
+                "$ref": "./common.yaml#/schemas/MutationResult"
+        default:
+          "$ref": "./common.yaml#/responses/Problem"
+  "/activity-plans/create-entry":
+    get:
+      operationId: "getActivityCreateEntry"
+      x-surveyor-command:
+        retryPolicy: "read"
+        precondition: "none"
+      summary: "get Activity Create Entry"
+      parameters:
+        -
+          "$ref": "./common.yaml#/parameters/Context"
+        -
+          "$ref": "./common.yaml#/parameters/Locale"
+        -
+          name: "returnTo"
+          in: "query"
+          schema:
+            type: "string"
+            maxLength: 2048
+        -
+          name: "eventId"
+          in: "query"
+          schema:
+            type: "string"
+        -
+          "$ref": "./common.yaml#/parameters/IfNoneMatch"
+      responses:
+        "200":
+          description: "Authorized operation result"
+          headers:
+            X-Surveyor-Context:
+              schema:
+                type: "string"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/schemas/ActivityCreateEntry"
+        default:
+          "$ref": "./common.yaml#/responses/Problem"
+      security: []
+  "/activity-plans/create-context":
+    get:
+      operationId: "getActivityCreateContext"
+      x-surveyor-command:
+        retryPolicy: "read"
+        precondition: "none"
+      summary: "get Activity Create Context"
+      parameters:
+        -
+          "$ref": "./common.yaml#/parameters/Context"
+        -
+          "$ref": "./common.yaml#/parameters/Locale"
+        -
+          "$ref": "./common.yaml#/parameters/IfNoneMatch"
+      responses:
+        "200":
+          description: "Authorized operation result"
+          headers:
+            X-Surveyor-Context:
+              schema:
+                type: "string"
+          content:
+            "application/json":
+              schema:
+                "$ref": "./common.yaml#/schemas/NormalizedPermissionCreationContext"
+        default:
+          "$ref": "./common.yaml#/responses/Problem"
+  "/activity-plans/events":
+    get:
+      operationId: "searchActivityEvents"
+      x-surveyor-command:
+        retryPolicy: "read"
+        precondition: "none"
+      summary: "search Activity Events"
+      parameters:
+        -
+          "$ref": "./common.yaml#/parameters/Context"
+        -
+          "$ref": "./common.yaml#/parameters/Locale"
+        -
+          name: "q"
+          in: "query"
+          schema:
+            "$ref": "./events.yaml#/schemas/EventPickerQuery/properties/q"
+        - name: from
+          in: query
+          schema:
+            "$ref": "./events.yaml#/schemas/EventPickerQuery/properties/from"
+        - name: to
+          in: query
+          schema:
+            "$ref": "./events.yaml#/schemas/EventPickerQuery/properties/to"
+        - name: period
+          in: query
+          schema:
+            "$ref": "./events.yaml#/schemas/EventPickerQuery/properties/period"
+        - name: archive
+          in: query
+          schema:
+            "$ref": "./events.yaml#/schemas/EventPickerQuery/properties/archive"
+        - name: deadline
+          in: query
+          schema:
+            "$ref": "./events.yaml#/schemas/EventPickerQuery/properties/deadline"
+        -
+          name: "selectedId"
+          in: "query"
+          schema:
+            "$ref": "./events.yaml#/schemas/EventPickerQuery/properties/selectedId"
+        -
+          name: "cursor"
+          in: "query"
+          schema:
+            "$ref": "./events.yaml#/schemas/EventPickerQuery/properties/cursor"
+        -
+          "$ref": "./common.yaml#/parameters/IfNoneMatch"
+      responses:
+        "200":
+          description: "Authorized operation result"
+          headers:
+            X-Surveyor-Context:
+              schema:
+                type: "string"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/schemas/ActivityEventOptions"
+        default:
+          "$ref": "./common.yaml#/responses/Problem"
+  "/activity-plans/{planId}/entry":
+    get:
+      operationId: "getActivityResourceEntry"
+      x-surveyor-command:
+        retryPolicy: "read"
+        precondition: "none"
+      summary: "get Activity Resource Entry"
+      parameters:
+        -
+          "$ref": "./common.yaml#/parameters/Context"
+        -
+          "$ref": "./common.yaml#/parameters/Locale"
+        -
+          name: "planId"
+          in: "path"
+          required: true
+          schema:
+            "$ref": "./common.yaml#/schemas/Uuid"
+        -
+          name: "view"
+          in: "query"
+          schema:
+            type: "string"
+            enum:
+              - "detail"
+              - "guest"
+          required: true
+        -
+          "$ref": "./common.yaml#/parameters/IfNoneMatch"
+      responses:
+        "200":
+          description: "Authorized operation result"
+          headers:
+            X-Surveyor-Context:
+              schema:
+                type: "string"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/schemas/ActivityResourceEntry"
+        default:
+          "$ref": "./common.yaml#/responses/Problem"
+      security: []
+  "/activity-plans/{planId}/guest":
+    get:
+      operationId: "getActivityGuestEntry"
+      x-surveyor-command:
+        retryPolicy: "read"
+        precondition: "none"
+      summary: "get Activity Guest Entry"
+      parameters:
+        -
+          "$ref": "./common.yaml#/parameters/Context"
+        -
+          "$ref": "./common.yaml#/parameters/Locale"
+        -
+          name: "planId"
+          in: "path"
+          required: true
+          schema:
+            "$ref": "./common.yaml#/schemas/Uuid"
+        -
+          "$ref": "./common.yaml#/parameters/IfNoneMatch"
+      responses:
+        "200":
+          description: "Authorized operation result"
+          headers:
+            X-Surveyor-Context:
+              schema:
+                type: "string"
+          content:
+            "application/json":
+              schema:
+                "$ref": "./auth.yaml#/schemas/GuestEntry"
+        default:
+          "$ref": "./common.yaml#/responses/Problem"
+      security: []
+    post:
+      operationId: "registerActivityGuest"
+      x-surveyor-command:
+        retryPolicy: "reconcile-only"
+        precondition: "none"
+      summary: "register Activity Guest"
+      parameters:
+        -
+          "$ref": "./common.yaml#/parameters/Context"
+        -
+          "$ref": "./common.yaml#/parameters/Locale"
+        -
+          name: "planId"
+          in: "path"
+          required: true
+          schema:
+            "$ref": "./common.yaml#/schemas/Uuid"
+        -
+          "$ref": "./common.yaml#/parameters/Csrf"
+      responses:
+        "200":
+          description: "Authorized operation result"
+          headers:
+            X-Surveyor-Context:
+              schema:
+                type: "string"
+          content:
+            "application/json":
+              schema:
+                "$ref": "./auth.yaml#/schemas/IdentityResult"
+        default:
+          "$ref": "./common.yaml#/responses/Problem"
+      security: []
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              "$ref": "./auth.yaml#/schemas/GuestRegistrationInput"
+  "/activity-plans":
+    post:
+      operationId: "createActivityPlan"
+      x-surveyor-command:
+        retryPolicy: "reconcile-only"
+        precondition: "none"
+      summary: "create Activity Plan"
+      parameters:
+        -
+          "$ref": "./common.yaml#/parameters/Context"
+        -
+          "$ref": "./common.yaml#/parameters/Locale"
+        -
+          "$ref": "./common.yaml#/parameters/Csrf"
+      responses:
+        "201":
+          description: "Authorized operation result"
+          headers:
+            X-Surveyor-Context:
+              schema:
+                type: "string"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/schemas/ActivityCreated"
+        default:
+          "$ref": "./common.yaml#/responses/Problem"
+      requestBody:
+        required: true
+        content:
+          "multipart/form-data":
+            schema:
+              "$ref": "#/schemas/ActivityCreateForm"
+  "/activity-plans/{planId}":
+    get:
+      operationId: "getActivityPlan"
+      x-surveyor-command:
+        retryPolicy: "read"
+        precondition: "none"
+      summary: "get Activity Plan"
+      parameters:
+        - name: windowStart
+          in: query
+          schema: {type: string, format: date}
+        -
+          "$ref": "./common.yaml#/parameters/Context"
+        -
+          "$ref": "./common.yaml#/parameters/Locale"
+        -
+          name: "planId"
+          in: "path"
+          required: true
+          schema:
+            "$ref": "./common.yaml#/schemas/Uuid"
+        -
+          "$ref": "./common.yaml#/parameters/IfNoneMatch"
+      responses:
+        "200":
+          description: "Authorized operation result"
+          headers:
+            X-Surveyor-Context:
+              schema:
+                type: "string"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/schemas/ActivityView"
+        default:
+          "$ref": "./common.yaml#/responses/Problem"
+    delete:
+      operationId: "deleteActivityPlan"
+      x-surveyor-command:
+        retryPolicy: "reconcile-only"
+        precondition: "none"
+      summary: "delete Activity Plan"
+      description: "Requires Read and Delete on the plan. An applicable Everyone grant can admit a visitor without an active Profile."
+      security: []
+      parameters:
+        -
+          "$ref": "./common.yaml#/parameters/Context"
+        -
+          "$ref": "./common.yaml#/parameters/Locale"
+        -
+          name: "planId"
+          in: "path"
+          required: true
+          schema:
+            "$ref": "./common.yaml#/schemas/Uuid"
+        -
+          "$ref": "./common.yaml#/parameters/Csrf"
+      responses:
+        "200":
+          description: "Authorized operation result"
+          headers:
+            X-Surveyor-Context:
+              schema:
+                type: "string"
+          content:
+            "application/json":
+              schema:
+                "$ref": "./common.yaml#/schemas/MutationResult"
+        default:
+          "$ref": "./common.yaml#/responses/Problem"
+  "/activity-plans/{planId}/duplicate":
+    get:
+      operationId: "getActivityDuplicate"
+      x-surveyor-command:
+        retryPolicy: "read"
+        precondition: "none"
+      summary: "get Activity Duplicate"
+      parameters:
+        -
+          "$ref": "./common.yaml#/parameters/Context"
+        -
+          "$ref": "./common.yaml#/parameters/Locale"
+        -
+          name: "planId"
+          in: "path"
+          required: true
+          schema:
+            "$ref": "./common.yaml#/schemas/Uuid"
+        -
+          name: "eventId"
+          in: "query"
+          schema:
+            type: "string"
+        -
+          "$ref": "./common.yaml#/parameters/IfNoneMatch"
+      responses:
+        "200":
+          description: "Authorized operation result"
+          headers:
+            X-Surveyor-Context:
+              schema:
+                type: "string"
+          content:
+            "application/json":
+              schema:
+                "$ref": "./common.yaml#/schemas/NormalizedActivityDuplicate"
+        default:
+          "$ref": "./common.yaml#/responses/Problem"
+  "/activity-plans/{planId}/metadata":
+    get:
+      operationId: "getActivityMetadata"
+      x-surveyor-command:
+        retryPolicy: "read"
+        precondition: "none"
+      summary: "get Activity Metadata"
+      parameters:
+        -
+          "$ref": "./common.yaml#/parameters/Context"
+        -
+          "$ref": "./common.yaml#/parameters/Locale"
+        -
+          name: "planId"
+          in: "path"
+          required: true
+          schema:
+            "$ref": "./common.yaml#/schemas/Uuid"
+        -
+          "$ref": "./common.yaml#/parameters/IfNoneMatch"
+      responses:
+        "200":
+          description: "Authorized operation result"
+          headers:
+            X-Surveyor-Context:
+              schema:
+                type: "string"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/schemas/ActivityMetadata"
+        default:
+          "$ref": "./common.yaml#/responses/Problem"
+    patch:
+      operationId: "updateActivityMetadata"
+      x-surveyor-command:
+        retryPolicy: "reconcile-only"
+        precondition: "metadata"
+      summary: "update Activity Metadata"
+      parameters:
+        -
+          "$ref": "./common.yaml#/parameters/Context"
+        -
+          "$ref": "./common.yaml#/parameters/Locale"
+        -
+          name: "planId"
+          in: "path"
+          required: true
+          schema:
+            "$ref": "./common.yaml#/schemas/Uuid"
+        -
+          "$ref": "./common.yaml#/parameters/Csrf"
+        -
+          "$ref": "./common.yaml#/parameters/IfMatch"
+      responses:
+        "200":
+          description: "Authorized operation result"
+          headers:
+            X-Surveyor-Context:
+              schema:
+                type: "string"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/schemas/ActivityMetadata"
+        default:
+          "$ref": "./common.yaml#/responses/Problem"
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              "$ref": "#/schemas/ActivityMetadataPatch"
+  "/activity-plans/{planId}/settings":
+    get:
+      operationId: "getActivitySettings"
+      x-surveyor-command:
+        retryPolicy: "read"
+        precondition: "none"
+      summary: "get Activity Settings"
+      parameters:
+        -
+          "$ref": "./common.yaml#/parameters/Context"
+        -
+          "$ref": "./common.yaml#/parameters/Locale"
+        -
+          name: "planId"
+          in: "path"
+          required: true
+          schema:
+            "$ref": "./common.yaml#/schemas/Uuid"
+        -
+          "$ref": "./common.yaml#/parameters/IfNoneMatch"
+      responses:
+        "200":
+          description: "Authorized operation result"
+          headers:
+            X-Surveyor-Context:
+              schema:
+                type: "string"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/schemas/ActivitySettings"
+        default:
+          "$ref": "./common.yaml#/responses/Problem"
+  "/activity-plans/{planId}/header/edit-baseline":
+    get:
+      operationId: "getActivityHeaderBaseline"
+      x-surveyor-command:
+        retryPolicy: "read"
+        precondition: "none"
+      summary: "get Activity Header Baseline"
+      parameters:
+        -
+          "$ref": "./common.yaml#/parameters/Context"
+        -
+          "$ref": "./common.yaml#/parameters/Locale"
+        -
+          name: "planId"
+          in: "path"
+          required: true
+          schema:
+            "$ref": "./common.yaml#/schemas/Uuid"
+        -
+          "$ref": "./common.yaml#/parameters/IfNoneMatch"
+      responses:
+        "200":
+          description: "Authorized operation result"
+          headers:
+            X-Surveyor-Context:
+              schema:
+                type: "string"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/schemas/ActivityHeaderBaseline"
+        default:
+          "$ref": "./common.yaml#/responses/Problem"
+  "/activity-plans/{planId}/header":
+    get:
+      operationId: "getActivityHeader"
+      x-surveyor-command:
+        retryPolicy: "read"
+        precondition: "none"
+      summary: "get Activity Header"
+      parameters:
+        -
+          "$ref": "./common.yaml#/parameters/Context"
+        -
+          "$ref": "./common.yaml#/parameters/Locale"
+        -
+          name: "planId"
+          in: "path"
+          required: true
+          schema:
+            "$ref": "./common.yaml#/schemas/Uuid"
+      responses:
+        "200":
+          description: "Authorized operation result"
+          headers:
+            X-Surveyor-Context:
+              schema:
+                type: "string"
+          content:
+            "application/octet-stream":
+              schema:
+                "$ref": "./common.yaml#/schemas/EntityHeaderBinary"
+        default:
+          "$ref": "./common.yaml#/responses/Problem"
+    put:
+      operationId: "uploadActivityHeader"
+      x-surveyor-command:
+        retryPolicy: "reconcile-only"
+        precondition: "settings"
+      summary: "upload Activity Header"
+      parameters:
+        -
+          "$ref": "./common.yaml#/parameters/Context"
+        -
+          "$ref": "./common.yaml#/parameters/Locale"
+        -
+          name: "planId"
+          in: "path"
+          required: true
+          schema:
+            "$ref": "./common.yaml#/schemas/Uuid"
+        -
+          "$ref": "./common.yaml#/parameters/Csrf"
+        -
+          "$ref": "./common.yaml#/parameters/IfMatch"
+      responses:
+        "200":
+          description: "Authorized operation result"
+          headers:
+            X-Surveyor-Context:
+              schema:
+                type: "string"
+          content:
+            "application/json":
+              schema:
+                "$ref": "./common.yaml#/schemas/MutationResult"
+        default:
+          "$ref": "./common.yaml#/responses/Problem"
+      requestBody:
+        required: true
+        content:
+          "multipart/form-data":
+            schema:
+              "$ref": "./common.yaml#/schemas/EntityHeaderUpload"
+    delete:
+      operationId: "deleteActivityHeader"
+      x-surveyor-command:
+        retryPolicy: "reconcile-only"
+        precondition: "settings"
+      summary: "delete Activity Header"
+      parameters:
+        -
+          "$ref": "./common.yaml#/parameters/Context"
+        -
+          "$ref": "./common.yaml#/parameters/Locale"
+        -
+          name: "planId"
+          in: "path"
+          required: true
+          schema:
+            "$ref": "./common.yaml#/schemas/Uuid"
+        -
+          "$ref": "./common.yaml#/parameters/Csrf"
+        -
+          "$ref": "./common.yaml#/parameters/IfMatch"
+      responses:
+        "200":
+          description: "Authorized operation result"
+          headers:
+            X-Surveyor-Context:
+              schema:
+                type: "string"
+          content:
+            "application/json":
+              schema:
+                "$ref": "./common.yaml#/schemas/MutationResult"
+        default:
+          "$ref": "./common.yaml#/responses/Problem"
+  "/activity-plans/{planId}/archive":
+    post:
+      operationId: "archiveActivityPlan"
+      x-surveyor-command:
+        retryPolicy: "reconcile-only"
+        precondition: "none"
+      summary: "archive Activity Plan"
+      parameters:
+        -
+          "$ref": "./common.yaml#/parameters/Context"
+        -
+          "$ref": "./common.yaml#/parameters/Locale"
+        -
+          name: "planId"
+          in: "path"
+          required: true
+          schema:
+            "$ref": "./common.yaml#/schemas/Uuid"
+        -
+          "$ref": "./common.yaml#/parameters/Csrf"
+      responses:
+        "200":
+          description: "Authorized operation result"
+          headers:
+            X-Surveyor-Context:
+              schema:
+                type: "string"
+          content:
+            "application/json":
+              schema:
+                "$ref": "./common.yaml#/schemas/MutationResult"
+        default:
+          "$ref": "./common.yaml#/responses/Problem"
+  "/activity-plans/{planId}/restore":
+    post:
+      operationId: "restoreActivityPlan"
+      x-surveyor-command:
+        retryPolicy: "reconcile-only"
+        precondition: "none"
+      summary: "restore Activity Plan"
+      parameters:
+        -
+          "$ref": "./common.yaml#/parameters/Context"
+        -
+          "$ref": "./common.yaml#/parameters/Locale"
+        -
+          name: "planId"
+          in: "path"
+          required: true
+          schema:
+            "$ref": "./common.yaml#/schemas/Uuid"
+        -
+          "$ref": "./common.yaml#/parameters/Csrf"
+      responses:
+        "200":
+          description: "Authorized operation result"
+          headers:
+            X-Surveyor-Context:
+              schema:
+                type: "string"
+          content:
+            "application/json":
+              schema:
+                "$ref": "./common.yaml#/schemas/MutationResult"
+        default:
+          "$ref": "./common.yaml#/responses/Problem"
+  "/activity-plans/{planId}/slots":
+    post:
+      operationId: "addActivitySlot"
+      x-surveyor-command:
+        retryPolicy: "reconcile-only"
+        precondition: "none"
+      summary: "add Activity Slot"
+      parameters:
+        -
+          "$ref": "./common.yaml#/parameters/Context"
+        -
+          "$ref": "./common.yaml#/parameters/Locale"
+        -
+          name: "planId"
+          in: "path"
+          required: true
+          schema:
+            "$ref": "./common.yaml#/schemas/Uuid"
+        -
+          "$ref": "./common.yaml#/parameters/Csrf"
+      responses:
+        "200":
+          description: "Authorized operation result"
+          headers:
+            X-Surveyor-Context:
+              schema:
+                type: "string"
+          content:
+            "application/json":
+              schema:
+                "$ref": "./common.yaml#/schemas/MutationResult"
+        default:
+          "$ref": "./common.yaml#/responses/Problem"
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              "$ref": "#/schemas/ActivityNewSlot"
+  "/activity-plans/{planId}/slots/{slotId}/edit-baseline":
+    get:
+      operationId: "getActivitySlotBaseline"
+      x-surveyor-command:
+        retryPolicy: "read"
+        precondition: "none"
+      summary: "get Activity Slot Baseline"
+      parameters:
+        -
+          "$ref": "./common.yaml#/parameters/Context"
+        -
+          "$ref": "./common.yaml#/parameters/Locale"
+        -
+          name: "planId"
+          in: "path"
+          required: true
+          schema:
+            "$ref": "./common.yaml#/schemas/Uuid"
+        -
+          name: "slotId"
+          in: "path"
+          required: true
+          schema:
+            "$ref": "./common.yaml#/schemas/Uuid"
+        -
+          "$ref": "./common.yaml#/parameters/IfNoneMatch"
+      responses:
+        "200":
+          description: "Authorized operation result"
+          headers:
+            X-Surveyor-Context:
+              schema:
+                type: "string"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/schemas/ActivitySlotBaseline"
+        default:
+          "$ref": "./common.yaml#/responses/Problem"
+  "/activity-plans/{planId}/slots/{slotId}":
+    patch:
+      operationId: "updateActivitySlot"
+      x-surveyor-command:
+        retryPolicy: "reconcile-only"
+        precondition: "item"
+      summary: "update Activity Slot"
+      parameters:
+        -
+          "$ref": "./common.yaml#/parameters/Context"
+        -
+          "$ref": "./common.yaml#/parameters/Locale"
+        -
+          name: "planId"
+          in: "path"
+          required: true
+          schema:
+            "$ref": "./common.yaml#/schemas/Uuid"
+        -
+          name: "slotId"
+          in: "path"
+          required: true
+          schema:
+            "$ref": "./common.yaml#/schemas/Uuid"
+        -
+          "$ref": "./common.yaml#/parameters/Csrf"
+        -
+          "$ref": "./common.yaml#/parameters/IfMatch"
+      responses:
+        "200":
+          description: "Authorized operation result"
+          headers:
+            X-Surveyor-Context:
+              schema:
+                type: "string"
+          content:
+            "application/json":
+              schema:
+                "$ref": "./common.yaml#/schemas/MutationResult"
+        default:
+          "$ref": "./common.yaml#/responses/Problem"
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              "$ref": "#/schemas/ActivitySlotPatch"
+    delete:
+      operationId: "deleteActivitySlot"
+      x-surveyor-command:
+        retryPolicy: "reconcile-only"
+        precondition: "none"
+      summary: "delete Activity Slot"
+      parameters:
+        -
+          "$ref": "./common.yaml#/parameters/Context"
+        -
+          "$ref": "./common.yaml#/parameters/Locale"
+        -
+          name: "planId"
+          in: "path"
+          required: true
+          schema:
+            "$ref": "./common.yaml#/schemas/Uuid"
+        -
+          name: "slotId"
+          in: "path"
+          required: true
+          schema:
+            "$ref": "./common.yaml#/schemas/Uuid"
+        -
+          "$ref": "./common.yaml#/parameters/Csrf"
+      responses:
+        "200":
+          description: "Authorized operation result"
+          headers:
+            X-Surveyor-Context:
+              schema:
+                type: "string"
+          content:
+            "application/json":
+              schema:
+                "$ref": "./common.yaml#/schemas/MutationResult"
+        default:
+          "$ref": "./common.yaml#/responses/Problem"
+  "/activity-plans/{planId}/slot-order":
+    get:
+      operationId: "getActivityOrderBaseline"
+      x-surveyor-command:
+        retryPolicy: "read"
+        precondition: "none"
+      summary: "get Activity Order Baseline"
+      parameters:
+        - name: windowStart
+          in: query
+          schema: {type: string, format: date}
+        -
+          "$ref": "./common.yaml#/parameters/Context"
+        -
+          "$ref": "./common.yaml#/parameters/Locale"
+        -
+          name: "planId"
+          in: "path"
+          required: true
+          schema:
+            "$ref": "./common.yaml#/schemas/Uuid"
+        -
+          "$ref": "./common.yaml#/parameters/IfNoneMatch"
+      responses:
+        "200":
+          description: "Authorized operation result"
+          headers:
+            X-Surveyor-Context:
+              schema:
+                type: "string"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/schemas/ActivityOrderBaseline"
+        default:
+          "$ref": "./common.yaml#/responses/Problem"
+    put:
+      operationId: "updateActivityOrder"
+      x-surveyor-command:
+        retryPolicy: "reconcile-only"
+        precondition: "order"
+      summary: "update Activity Order"
+      parameters:
+        -
+          "$ref": "./common.yaml#/parameters/Context"
+        -
+          "$ref": "./common.yaml#/parameters/Locale"
+        -
+          name: "planId"
+          in: "path"
+          required: true
+          schema:
+            "$ref": "./common.yaml#/schemas/Uuid"
+        -
+          "$ref": "./common.yaml#/parameters/Csrf"
+        -
+          "$ref": "./common.yaml#/parameters/IfMatch"
+      responses:
+        "200":
+          description: "Authorized operation result"
+          headers:
+            X-Surveyor-Context:
+              schema:
+                type: "string"
+          content:
+            "application/json":
+              schema:
+                "$ref": "./common.yaml#/schemas/MutationResult"
+        default:
+          "$ref": "./common.yaml#/responses/Problem"
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              "$ref": "#/schemas/ActivityOrderInput"
+  "/activity-plans/{planId}/slots/{slotId}/warnings":
+    post:
+      operationId: "previewActivityAssignment"
+      x-surveyor-command:
+        retryPolicy: "reconcile-only"
+        precondition: "none"
+      summary: "preview Activity Assignment"
+      parameters:
+        -
+          "$ref": "./common.yaml#/parameters/Context"
+        -
+          "$ref": "./common.yaml#/parameters/Locale"
+        -
+          name: "planId"
+          in: "path"
+          required: true
+          schema:
+            "$ref": "./common.yaml#/schemas/Uuid"
+        -
+          name: "slotId"
+          in: "path"
+          required: true
+          schema:
+            "$ref": "./common.yaml#/schemas/Uuid"
+        -
+          "$ref": "./common.yaml#/parameters/Csrf"
+      responses:
+        "200":
+          description: "Authorized operation result"
+          headers:
+            X-Surveyor-Context:
+              schema:
+                type: "string"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/schemas/ActivityWarningPreview"
+        default:
+          "$ref": "./common.yaml#/responses/Problem"
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              "$ref": "#/schemas/ActivityWarningTarget"
+  "/activity-plans/{planId}/slots/{slotId}/self-assignment":
+    put:
+      operationId: "setActivityAssignment"
+      x-surveyor-command:
+        retryPolicy: "reconcile-only"
+        precondition: "none"
+      summary: "set Activity Assignment"
+      parameters:
+        -
+          "$ref": "./common.yaml#/parameters/Context"
+        -
+          "$ref": "./common.yaml#/parameters/Locale"
+        -
+          name: "planId"
+          in: "path"
+          required: true
+          schema:
+            "$ref": "./common.yaml#/schemas/Uuid"
+        -
+          name: "slotId"
+          in: "path"
+          required: true
+          schema:
+            "$ref": "./common.yaml#/schemas/Uuid"
+        -
+          "$ref": "./common.yaml#/parameters/Csrf"
+      responses:
+        "200":
+          description: "Authorized operation result"
+          headers:
+            X-Surveyor-Context:
+              schema:
+                type: "string"
+          content:
+            "application/json":
+              schema:
+                "$ref": "./common.yaml#/schemas/MutationResult"
+        default:
+          "$ref": "./common.yaml#/responses/Problem"
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              "$ref": "#/schemas/ActivityAssignmentInput"
+  "/activity-plans/{planId}/assignments/{assignmentId}":
+    delete:
+      operationId: "removeActivityAssignment"
+      x-surveyor-command:
+        retryPolicy: "reconcile-only"
+        precondition: "none"
+      summary: "remove Activity Assignment"
+      parameters:
+        -
+          "$ref": "./common.yaml#/parameters/Context"
+        -
+          "$ref": "./common.yaml#/parameters/Locale"
+        -
+          name: "planId"
+          in: "path"
+          required: true
+          schema:
+            "$ref": "./common.yaml#/schemas/Uuid"
+        -
+          name: "assignmentId"
+          in: "path"
+          required: true
+          schema:
+            "$ref": "./common.yaml#/schemas/DecimalId"
+        -
+          "$ref": "./common.yaml#/parameters/Csrf"
+      responses:
+        "200":
+          description: "Authorized operation result"
+          headers:
+            X-Surveyor-Context:
+              schema:
+                type: "string"
+          content:
+            "application/json":
+              schema:
+                "$ref": "./common.yaml#/schemas/MutationResult"
+        default:
+          "$ref": "./common.yaml#/responses/Problem"
+  "/activity-plans/{planId}/roles":
+    post:
+      operationId: "addActivityRole"
+      x-surveyor-command:
+        retryPolicy: "reconcile-only"
+        precondition: "none"
+      summary: "add Activity Role"
+      parameters:
+        -
+          "$ref": "./common.yaml#/parameters/Context"
+        -
+          "$ref": "./common.yaml#/parameters/Locale"
+        -
+          name: "planId"
+          in: "path"
+          required: true
+          schema:
+            "$ref": "./common.yaml#/schemas/Uuid"
+        -
+          "$ref": "./common.yaml#/parameters/Csrf"
+      responses:
+        "200":
+          description: "Authorized operation result"
+          headers:
+            X-Surveyor-Context:
+              schema:
+                type: "string"
+          content:
+            "application/json":
+              schema:
+                "$ref": "./common.yaml#/schemas/MutationResult"
+        default:
+          "$ref": "./common.yaml#/responses/Problem"
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              "$ref": "#/schemas/ActivityRoleInput"
+  "/activity-plans/{planId}/slots/{slotId}/role-assignments":
+    put:
+      operationId: "updateActivityRoleAssignments"
+      x-surveyor-command:
+        retryPolicy: "reconcile-only"
+        precondition: "none"
+      summary: "update Activity Role Assignments"
+      parameters:
+        -
+          "$ref": "./common.yaml#/parameters/Context"
+        -
+          "$ref": "./common.yaml#/parameters/Locale"
+        -
+          name: "planId"
+          in: "path"
+          required: true
+          schema:
+            "$ref": "./common.yaml#/schemas/Uuid"
+        -
+          name: "slotId"
+          in: "path"
+          required: true
+          schema:
+            "$ref": "./common.yaml#/schemas/Uuid"
+        -
+          "$ref": "./common.yaml#/parameters/Csrf"
+      responses:
+        "200":
+          description: "Authorized operation result"
+          headers:
+            X-Surveyor-Context:
+              schema:
+                type: "string"
+          content:
+            "application/json":
+              schema:
+                "$ref": "./common.yaml#/schemas/MutationResult"
+        default:
+          "$ref": "./common.yaml#/responses/Problem"
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              "$ref": "#/schemas/ActivityRoleAssignmentsInput"
+  "/activity-plans/{planId}/text-fields":
+    post:
+      operationId: "addActivityTextField"
+      x-surveyor-command:
+        retryPolicy: "reconcile-only"
+        precondition: "none"
+      summary: "add Activity Text Field"
+      parameters:
+        -
+          "$ref": "./common.yaml#/parameters/Context"
+        -
+          "$ref": "./common.yaml#/parameters/Locale"
+        -
+          name: "planId"
+          in: "path"
+          required: true
+          schema:
+            "$ref": "./common.yaml#/schemas/Uuid"
+        -
+          "$ref": "./common.yaml#/parameters/Csrf"
+      responses:
+        "200":
+          description: "Authorized operation result"
+          headers:
+            X-Surveyor-Context:
+              schema:
+                type: "string"
+          content:
+            "application/json":
+              schema:
+                "$ref": "./common.yaml#/schemas/MutationResult"
+        default:
+          "$ref": "./common.yaml#/responses/Problem"
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              "$ref": "#/schemas/ActivityTextFieldInput"
+  "/activity-plans/{planId}/text-fields/{textFieldId}":
+    put:
+      operationId: "updateActivityTextField"
+      x-surveyor-command:
+        retryPolicy: "reconcile-only"
+        precondition: "item"
+      summary: "update Activity Text Field"
+      parameters:
+        -
+          "$ref": "./common.yaml#/parameters/Context"
+        -
+          "$ref": "./common.yaml#/parameters/Locale"
+        -
+          name: "planId"
+          in: "path"
+          required: true
+          schema:
+            "$ref": "./common.yaml#/schemas/Uuid"
+        -
+          name: "textFieldId"
+          in: "path"
+          required: true
+          schema:
+            "$ref": "./common.yaml#/schemas/Uuid"
+        -
+          "$ref": "./common.yaml#/parameters/Csrf"
+        -
+          "$ref": "./common.yaml#/parameters/IfMatch"
+      responses:
+        "200":
+          description: "Authorized operation result"
+          headers:
+            X-Surveyor-Context:
+              schema:
+                type: "string"
+          content:
+            "application/json":
+              schema:
+                "$ref": "./common.yaml#/schemas/MutationResult"
+        default:
+          "$ref": "./common.yaml#/responses/Problem"
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              "$ref": "#/schemas/ActivityTextFieldPatch"
+    delete:
+      operationId: "deleteActivityTextField"
+      x-surveyor-command:
+        retryPolicy: "reconcile-only"
+        precondition: "none"
+      summary: "delete Activity Text Field"
+      parameters:
+        -
+          "$ref": "./common.yaml#/parameters/Context"
+        -
+          "$ref": "./common.yaml#/parameters/Locale"
+        -
+          name: "planId"
+          in: "path"
+          required: true
+          schema:
+            "$ref": "./common.yaml#/schemas/Uuid"
+        -
+          name: "textFieldId"
+          in: "path"
+          required: true
+          schema:
+            "$ref": "./common.yaml#/schemas/Uuid"
+        -
+          "$ref": "./common.yaml#/parameters/Csrf"
+      responses:
+        "200":
+          description: "Authorized operation result"
+          headers:
+            X-Surveyor-Context:
+              schema:
+                type: "string"
+          content:
+            "application/json":
+              schema:
+                "$ref": "./common.yaml#/schemas/MutationResult"
+        default:
+          "$ref": "./common.yaml#/responses/Problem"
+  /activity-plans/{planId}/requirements:
+    get:
+      operationId: getActivityRequirements
+      x-surveyor-command:
+        retryPolicy: read
+        precondition: none
+      summary: getActivityRequirements
+      parameters:
+        - name: page
+          in: query
+          schema: {type: integer, minimum: 1}
+        - name: section
+          in: query
+          schema: {type: string, enum: [stays, roles, overrides]}
+        - $ref: "./common.yaml#/parameters/Context"
+        - $ref: "./common.yaml#/parameters/Locale"
+        - name: planId
+          in: path
+          required: true
+          schema:
+            $ref: ./common.yaml#/schemas/Uuid
+      responses:
+        "200":
+          description: Authorized operation result
+          headers:
+            X-Surveyor-Context:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/schemas/ActivityRequirements"
+        default:
+          $ref: "./common.yaml#/responses/Problem"
+    put:
+      operationId: updateActivityRequirements
+      summary: updateActivityRequirements
+      parameters:
+        - $ref: "./common.yaml#/parameters/Context"
+        - $ref: "./common.yaml#/parameters/Locale"
+        - name: planId
+          in: path
+          required: true
+          schema:
+            $ref: ./common.yaml#/schemas/Uuid
+        - $ref: "./common.yaml#/parameters/Csrf"
+      responses:
+        "200":
+          description: Authorized operation result
+          headers:
+            X-Surveyor-Context:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "./common.yaml#/schemas/MutationResult"
+        default:
+          $ref: "./common.yaml#/responses/Problem"
+      x-surveyor-command:
+        retryPolicy: reconcile-only
+        precondition: none
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/schemas/ActivityRequirementsInput"
+  /activity-plans/{planId}/recommendations:
+    get:
+      operationId: getActivityRecommendations
+      x-surveyor-command:
+        retryPolicy: read
+        precondition: none
+      summary: getActivityRecommendations
+      parameters:
+        - $ref: "./common.yaml#/parameters/Context"
+        - $ref: "./common.yaml#/parameters/Locale"
+        - name: planId
+          in: path
+          required: true
+          schema:
+            $ref: ./common.yaml#/schemas/Uuid
+      responses:
+        "200":
+          description: Authorized operation result
+          headers:
+            X-Surveyor-Context:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/schemas/NormalizedActivityRecommendations"
+        default:
+          $ref: "./common.yaml#/responses/Problem"
+  /activity-plans/{planId}/recommendations/entry:
+    post:
+      operationId: enterActivityRecommendations
+      summary: enterActivityRecommendations
+      parameters:
+        - $ref: "./common.yaml#/parameters/Context"
+        - $ref: "./common.yaml#/parameters/Locale"
+        - name: planId
+          in: path
+          required: true
+          schema:
+            $ref: ./common.yaml#/schemas/Uuid
+        - $ref: "./common.yaml#/parameters/Csrf"
+      responses:
+        "200":
+          description: Authorized operation result
+          headers:
+            X-Surveyor-Context:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/schemas/NormalizedActivityRecommendations"
+        default:
+          $ref: "./common.yaml#/responses/Problem"
+      x-surveyor-command:
+        retryPolicy: reconcile-only
+        precondition: none
+  /activity-plans/{planId}/recommendations/warnings:
+    post:
+      operationId: previewActivityRecommendations
+      summary: previewActivityRecommendations
+      parameters:
+        - $ref: "./common.yaml#/parameters/Context"
+        - $ref: "./common.yaml#/parameters/Locale"
+        - name: planId
+          in: path
+          required: true
+          schema:
+            $ref: ./common.yaml#/schemas/Uuid
+        - $ref: "./common.yaml#/parameters/Csrf"
+      responses:
+        "200":
+          description: Authorized operation result
+          headers:
+            X-Surveyor-Context:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/schemas/ActivityRecommendationPreview"
+        default:
+          $ref: "./common.yaml#/responses/Problem"
+      x-surveyor-command:
+        retryPolicy: reconcile-only
+        precondition: none
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/schemas/ActivityRecommendationReview"
+  /activity-plans/{planId}/recommendations/apply:
+    post:
+      operationId: applyActivityRecommendations
+      summary: applyActivityRecommendations
+      parameters:
+        - $ref: "./common.yaml#/parameters/Context"
+        - $ref: "./common.yaml#/parameters/Locale"
+        - name: planId
+          in: path
+          required: true
+          schema:
+            $ref: ./common.yaml#/schemas/Uuid
+        - $ref: "./common.yaml#/parameters/Csrf"
+      responses:
+        "200":
+          description: Authorized operation result
+          headers:
+            X-Surveyor-Context:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/schemas/NormalizedActivityRecommendationApplyResult"
+        default:
+          $ref: "./common.yaml#/responses/Problem"
+      x-surveyor-command:
+        retryPolicy: reconcile-only
+        precondition: none
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/schemas/ActivityRecommendationApplication"
+  /activity-plans/{planId}/recommendations/auto:
+    post:
+      operationId: generateActivityRecommendations
+      summary: generateActivityRecommendations
+      parameters:
+        - $ref: "./common.yaml#/parameters/Context"
+        - $ref: "./common.yaml#/parameters/Locale"
+        - name: planId
+          in: path
+          required: true
+          schema:
+            $ref: ./common.yaml#/schemas/Uuid
+        - $ref: "./common.yaml#/parameters/Csrf"
+      responses:
+        "202":
+          description: Authorized operation result
+          headers:
+            X-Surveyor-Context:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/schemas/ActivityRecommendationQueued"
+        default:
+          $ref: "./common.yaml#/responses/Problem"
+      x-surveyor-command:
+        retryPolicy: reconcile-only
+        precondition: none
+  /activity-plans/{planId}/recommendations/auto/{jobId}:
+    get:
+      operationId: getActivityRecommendationJob
+      x-surveyor-command:
+        retryPolicy: read
+        precondition: none
+      summary: getActivityRecommendationJob
+      parameters:
+        - $ref: "./common.yaml#/parameters/Context"
+        - $ref: "./common.yaml#/parameters/Locale"
+        - name: planId
+          in: path
+          required: true
+          schema:
+            $ref: ./common.yaml#/schemas/Uuid
+        - name: jobId
+          in: path
+          required: true
+          schema:
+            $ref: ./common.yaml#/schemas/Uuid
+      responses:
+        "200":
+          description: Authorized operation result
+          headers:
+            X-Surveyor-Context:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/schemas/ActivityRecommendationJobResult"
+        default:
+          $ref: "./common.yaml#/responses/Problem"

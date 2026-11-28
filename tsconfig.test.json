@@ -1,3 +1,6 @@
+// Check authored test, fixture and runner contracts through the Vue-aware
+// typechecker, including private test declarations and Playwright/Node globals.
+// Inherited noEmit keeps this verification from creating source-tree siblings.
 {
   "extends": "./tsconfig.json",
   "compilerOptions": {
@@ -7,12 +10,16 @@
     "types": [
       "@playwright/test",
       "node",
-      "jquery"
+      "vite/client"
     ]
   },
   "include": [
-    "src/**/*.ts",
+    "src/types/**/*.d.ts",
+    "playwright.frontend.config.ts",
+    "playwright.integration.config.ts",
+    "playwright.authentication-disabled.config.ts",
     "tests/**/*.ts",
+    "tests/fixtures/**/*.mts",
     "tests/**/*.d.ts"
   ]
 }

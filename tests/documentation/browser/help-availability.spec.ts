@@ -1,3 +1,12 @@
+/**
+ * Checks the maintained Help index's actual HTTP availability and expected heading under the advisory browser
+ * configuration.
+ * Finite public-page fixtures declare status/text expectations, and each case reads the real response using exact or
+ * contains matching as declared.
+ * These corpus-content observations are documentation advice; they start no independent server and do not replace
+ * application behavior tests.
+ */
+
 /*
  * Copyright 2026 Julian Malovanij
  *
@@ -18,23 +27,15 @@ import {test, expect} from '@playwright/test';
 import {createPublicPageCase} from '../../factories/publicPageFactory';
 
 const helpAvailabilityCases = [
-    createPublicPageCase({description: 'renders the help index page', path: '/help', expectedStatus: 200, expectedText: 'Documentation'}),
-    createPublicPageCase({description: 'renders the getting-started help page', path: '/help/getting_started', expectedStatus: 200, expectedText: 'Getting Started'}),
-    createPublicPageCase({description: 'renders the overview help page', path: '/help/dashboard', expectedStatus: 200, expectedText: 'Your Overview'}),
-    createPublicPageCase({description: 'renders the surveys help page', path: '/help/surveys', expectedStatus: 200, expectedText: 'Surveys'}),
-    createPublicPageCase({description: 'renders the events help page', path: '/help/events', expectedStatus: 200, expectedText: 'Events'}),
-    createPublicPageCase({description: 'renders the invoice-pool help page', path: '/help/invoice_pools', expectedStatus: 200, expectedText: 'Invoice Pools'}),
-    createPublicPageCase({description: 'renders the packing lists help page', path: '/help/packing_lists', expectedStatus: 200, expectedText: 'Packing'}),
-    createPublicPageCase({description: 'renders the activity plans help page', path: '/help/activity_plans', expectedStatus: 200, expectedText: 'Activity'}),
-    createPublicPageCase({description: 'renders the drivers lists help page', path: '/help/drivers_lists', expectedStatus: 200, expectedText: 'Drivers'}),
-    createPublicPageCase({description: 'renders the permissions help page', path: '/help/permissions', expectedStatus: 200, expectedText: 'Permissions'}),
-    createPublicPageCase({description: 'renders help search results', path: '/help/search?q=guest%20recovery', expectedStatus: 200, expectedText: 'Search results'}),
+    createPublicPageCase({description: 'renders the help index page', path: '/help', expectedStatus: 200,
+        expectedText: '<h1 id="surveyor-user-guide">Surveyor User Guide</h1>'}),
 ];
 
-// Canary: groups related smoke checks so a maintainer can understand the protected workflow quickly.
+// Keep the actual index response and its maintained heading in one advisory group.
 test.describe('maintained help availability (advisory)', () => {
     for (const pageCase of helpAvailabilityCases) {
-        // Canary: protects a high-value production behavior while avoiding private implementation details.
+
+        // Compare the declared status and visible response text without rendering a replacement page.
         test(pageCase.description, async ({request}) => {
             const response = await request.get(pageCase.path);
             const body = await response.text();

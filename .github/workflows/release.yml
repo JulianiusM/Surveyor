@@ -1,3 +1,8 @@
+# Owns explicit release publication of the source revision verified by the reusable CI workflow.
+# The caller retains CI's ordinary default tier, then prepares one version-only commit/tag locally, builds a production
+# archive and verifies its source receipt before atomic leased Git publication. Documentation inclusion stays advisory;
+# GitHub release creation/upload follows publication, and prereleases remain draft until their asset step completes.
+# This workflow publishes release artifacts and references without deploying an application or migrating installed data.
 name: Manual Release
 
 on:
@@ -12,27 +17,28 @@ permissions:
   contents: write
 
 jobs:
-  # 1) Full CI verification on the selected branch/commit
+
+  # Reuse CI's ordinary default tier for the selected source; no full-tier override is supplied by this caller.
   ci:
-    name: Run full CI on selected branch
+    name: Run CI on selected source
     uses: ./.github/workflows/ci.yml
     secrets: inherit
 
-  # 2) If CI passes, bump version, tag, build, and create release
+  # After CI succeeds, keep the version commit/tag local until the complete source-bound archive is ready to publish.
   release:
     name: Bump version, tag, build & create release
     needs: ci
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout selected branch
-        uses: actions/checkout@v4
+      - name: Checkout immutable CI-tested revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.ref }}
+          ref: ${{ github.sha }}
           fetch-depth: 0
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24.15.0
           cache: npm
@@ -40,6 +46,9 @@ jobs:
 
       - name: Install dependencies
         run: npm ci
+
+      - name: Verify tested source and unchanged publication branch
+        run: node scripts/release-publication.mjs verify-source
 
       - name: Validate requested version and check tag availability
         env:
@@ -116,8 +125,7 @@ jobs:
           git commit -m "chore: release v${RELEASE_VERSION}"
           git tag -a "v${RELEASE_VERSION}" -m "Release v${RELEASE_VERSION}"
 
-          git push origin "HEAD:${GITHUB_REF_NAME}"
-          git push origin "v${RELEASE_VERSION}"
+          # Keep both references local until the complete archive is built.
 
       - name: Build application for release
         run: npm run build
@@ -181,9 +189,9 @@ jobs:
         continue-on-error: true
         run: |
           if [ -d docs ]; then
-            if ! cp -R docs release/docs; then
-              echo "::warning::Could not copy documentation; release continues."
-            fi
+            # The shared profile resolver excludes optional temporary working
+            # material while retaining canonical runtime Help and active rules.
+            node scripts/package-documentation.mjs --destination release/docs
             if ! diff -qr docs/user-guide release/docs/user-guide; then
               echo "::warning::Documentation packaging differs; review the release contents. Release continues."
             fi
@@ -196,13 +204,19 @@ jobs:
           RELEASE_VERSION: ${{ inputs.version }}
         run: |
           set -e
+          node scripts/release-publication.mjs record-build
           mkdir -p artifacts
           tar -czf "artifacts/surveyor-v${RELEASE_VERSION}.tar.gz" -C release .
           ls -R artifacts
 
+      - name: Publish tested version commit and tag atomically
+        env:
+          RELEASE_VERSION: ${{ inputs.version }}
+        run: node scripts/release-publication.mjs publish
+
       - name: Create GitHub Release
         id: create_release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:

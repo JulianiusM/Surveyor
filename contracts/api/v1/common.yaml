@@ -1,0 +1,2691 @@
+# Owns neutral API contracts reused across feature modules: identities, admission, errors, metadata and list creation.
+# Backend and browser generation consume these exact schemas and shared comparison/context header definitions.
+# Feature contracts reference these owners rather than copying common wire shapes or borrowing another feature's name.
+# Declared structure and safe projections complement the server's independent authorization and business operations.
+schemas:
+  PermissionOperationBlockedReason:
+    type: string
+    enum: [profile, fullAccount, relationship]
+  ListBlockedActions:
+    type: object
+    additionalProperties: false
+    minProperties: 1
+    properties:
+      selfAssign: {$ref: '#/schemas/PermissionOperationBlockedReason'}
+      addItem: {$ref: '#/schemas/PermissionOperationBlockedReason'}
+  ListItemBlockedActions:
+    type: object
+    additionalProperties: false
+    minProperties: 1
+    properties:
+      removeItem: {$ref: '#/schemas/PermissionOperationBlockedReason'}
+      editTitle: {$ref: '#/schemas/PermissionOperationBlockedReason'}
+      editDescription: {$ref: '#/schemas/PermissionOperationBlockedReason'}
+      editCapacity: {$ref: '#/schemas/PermissionOperationBlockedReason'}
+      removeAssignments: {$ref: '#/schemas/PermissionOperationBlockedReason'}
+  NormalizedPermissionGroupName:
+    type: string
+    minLength: 1
+    maxLength: 255
+  NormalizedPermissionInitialPolicy:
+    type: object
+    additionalProperties: false
+    required: [target, cells]
+    properties:
+      target: {$ref: '#/schemas/NormalizedPermissionPolicyTarget'}
+      cells:
+        type: array
+        items: {$ref: '#/schemas/NormalizedPermissionCell'}
+  NormalizedPermissionInitialGroup:
+    type: object
+    additionalProperties: false
+    required: [name, members, cells]
+    properties:
+      name: {$ref: '#/schemas/NormalizedPermissionGroupName'}
+      members:
+        type: array
+        uniqueItems: true
+        items: {$ref: '#/schemas/Uuid'}
+      cells:
+        type: array
+        items: {$ref: '#/schemas/NormalizedPermissionCell'}
+  NormalizedPermissionCreationSettings:
+    type: object
+    additionalProperties: false
+    required: [policies, groups]
+    properties:
+      policies:
+        type: array
+        items: {$ref: '#/schemas/NormalizedPermissionInitialPolicy'}
+      groups:
+        type: array
+        items: {$ref: '#/schemas/NormalizedPermissionInitialGroup'}
+      optionalPairs:
+        type: array
+        items: {$ref: '#/schemas/NormalizedPermissionPair'}
+  NormalizedPermissionCreationContext:
+    type: object
+    additionalProperties: false
+    required: [resourceType, completeness, policies, unresolved, optionalPairs, mandatoryPairs, pairs]
+    properties:
+      resourceType: {type: string, enum: [packing, drivers, activity, event]}
+      maxDurationDays:
+        description: Server-selected inclusive date limit for the Activity creation and Duplicate forms.
+        type: integer
+        minimum: 1
+      completeness: {type: string, enum: [partial, complete]}
+      policies:
+        type: array
+        items: {$ref: '#/schemas/NormalizedPermissionInitialPolicy'}
+      unresolved:
+        type: array
+        items: {$ref: '#/schemas/NormalizedPermissionPair'}
+      optionalPairs:
+        type: array
+        items: {$ref: '#/schemas/NormalizedPermissionPair'}
+      mandatoryPairs:
+        type: array
+        items: {$ref: '#/schemas/NormalizedPermissionPair'}
+      pairs:
+        type: array
+        items: {$ref: '#/schemas/NormalizedPermissionEditorPair'}
+  NormalizedPermissionCreationEntry:
+    type: object
+    additionalProperties: false
+    required: [entry, context]
+    properties:
+      entry: {$ref: '#/schemas/PageEntryOutcome'}
+      context:
+        anyOf:
+          - {$ref: '#/schemas/NormalizedPermissionCreationContext'}
+          - {type: 'null'}
+      selectedEvent:
+        anyOf:
+          - {$ref: './events.yaml#/schemas/EventPickerOption'}
+          - {type: 'null'}
+  NormalizedPackingCreateInput:
+    type: object
+    additionalProperties: false
+    required: [title, description, eventId, items, permissions]
+    properties:
+      title: {$ref: '#/schemas/ListCreationTitle'}
+      description: {$ref: '#/schemas/ListDescriptionValue'}
+      eventId: {$ref: '#/schemas/NullableUuid'}
+      items: {$ref: './packing.yaml#/schemas/PackingCreationItems'}
+      permissions: {$ref: '#/schemas/NormalizedPermissionCreationSettings'}
+  NormalizedDriversCreateInput:
+    type: object
+    additionalProperties: false
+    required: [title, description, eventId, permissions]
+    properties:
+      title: {$ref: '#/schemas/ListCreationTitle'}
+      description: {$ref: '#/schemas/ListDescriptionValue'}
+      eventId: {$ref: '#/schemas/NullableUuid'}
+      permissions: {$ref: '#/schemas/NormalizedPermissionCreationSettings'}
+  NormalizedActivityCreateInput:
+    type: object
+    additionalProperties: false
+    required: [title, description, eventId, startDate, endDate, slots, permissions]
+    properties:
+      title: {$ref: './activity.yaml#/schemas/ActivityCreationTitle'}
+      description: {$ref: './activity.yaml#/schemas/ActivityCreationDescription'}
+      eventId: {$ref: '#/schemas/NullableUuid'}
+      startDate: {$ref: './activity.yaml#/schemas/ActivityCreationDate'}
+      endDate: {$ref: './activity.yaml#/schemas/ActivityCreationDate'}
+      slots: {$ref: './activity.yaml#/schemas/ActivityCreationSlots'}
+      permissions: {$ref: '#/schemas/NormalizedPermissionCreationSettings'}
+  NormalizedDuplicateFields:
+    type: object
+    required: [title, eventId, formContext]
+    properties:
+      title: {$ref: '#/schemas/ListCopiedTitle'}
+      description: {$ref: '#/schemas/ListDescriptionValue'}
+      eventId: {type: 'null'}
+      formContext: {$ref: '#/schemas/NormalizedPermissionCreationContext'}
+      selectedEvent:
+        anyOf:
+          - {$ref: './events.yaml#/schemas/EventPickerOption'}
+          - {type: 'null'}
+  NormalizedPackingDuplicate:
+    type: object
+    allOf:
+      - $ref: '#/schemas/NormalizedDuplicateFields'
+      - type: object
+        required: [items]
+        properties:
+          items:
+            type: array
+            items: {$ref: './packing.yaml#/schemas/PackingDuplicateItem'}
+    unevaluatedProperties: false
+  NormalizedDriversDuplicate:
+    type: object
+    allOf:
+      - $ref: '#/schemas/NormalizedDuplicateFields'
+    unevaluatedProperties: false
+  NormalizedActivityDuplicate:
+    type: object
+    allOf:
+      - $ref: '#/schemas/NormalizedDuplicateFields'
+      - type: object
+        required: [startDate, endDate, slots]
+        properties:
+          startDate: {$ref: './activity.yaml#/schemas/ActivityCreationDate'}
+          endDate: {$ref: './activity.yaml#/schemas/ActivityCreationDate'}
+          slots:
+            type: array
+            items: {$ref: './activity.yaml#/schemas/ActivityDuplicateSlot'}
+    unevaluatedProperties: false
+  NormalizedPermissionResponsibility:
+    description: Independent current responsibility identities; management relationships remain catalogue metadata.
+    type: string
+    enum: [use, share, appoint, pass]
+    x-surveyor-runtime-choices: {exportName: permissionResponsibilities}
+  NormalizedPermissionLocalValue:
+    description: Explicit local editor choice; Inherit removes only that selected cell when saved.
+    type: string
+    enum: [inherit, allow, deny]
+    x-surveyor-runtime-choices: {exportName: permissionLocalValues}
+  NormalizedPermissionAudience:
+    type: string
+    enum: [everyone, profile, guest, fullAccount, participant]
+    x-surveyor-runtime-choices: {exportName: permissionAudiences}
+  NormalizedPermissionPair:
+    description: Symbolic pair; the server catalogue validates exact identity and host applicability.
+    type: object
+    required: [capability, responsibility]
+    properties:
+      capability: {type: string, minLength: 1}
+      responsibility: {$ref: '#/schemas/NormalizedPermissionResponsibility'}
+  NormalizedPermissionCell:
+    type: object
+    allOf:
+      - $ref: '#/schemas/NormalizedPermissionPair'
+      - type: object
+        required: [value]
+        properties:
+          value: {$ref: '#/schemas/NormalizedPermissionLocalValue'}
+    unevaluatedProperties: false
+  NormalizedPermissionPolicyTarget:
+    oneOf:
+      - type: object
+        additionalProperties: false
+        required: [kind, audience]
+        properties:
+          kind: {type: string, const: audience}
+          audience: {$ref: '#/schemas/NormalizedPermissionAudience'}
+      - type: object
+        additionalProperties: false
+        required: [kind, profileId]
+        properties:
+          kind: {type: string, const: personal}
+          profileId: {$ref: '#/schemas/Uuid'}
+      - type: object
+        additionalProperties: false
+        required: [kind, groupId]
+        properties:
+          kind: {type: string, const: group}
+          groupId: {$ref: '#/schemas/Uuid'}
+  NormalizedPermissionResource:
+    type: object
+    additionalProperties: false
+    required: [resourceType, resourceId]
+    properties:
+      resourceType: {$ref: '#/schemas/EntityRootType'}
+      resourceId: {$ref: '#/schemas/Uuid'}
+  NormalizedPermissionAssociationBaseline:
+    description: Connection identifiers admitted independently of ordinary business Read; this is not a policy corpus.
+    type: object
+    additionalProperties: false
+    required: [connection, editToken]
+    properties:
+      connection:
+        type: object
+        additionalProperties: false
+        required: [resource, title, ownerName, event]
+        properties:
+          resource: {$ref: '#/schemas/NormalizedPermissionResource'}
+          title: {type: string}
+          ownerName: {type: string}
+          event:
+            oneOf:
+              - {type: 'null'}
+              - type: object
+                additionalProperties: false
+                required: [id, title]
+                properties:
+                  id: {$ref: '#/schemas/Uuid'}
+                  title: {type: string}
+      editToken: {$ref: '#/schemas/FieldComparisonToken'}
+  NormalizedPermissionEventConnectionInventoryQuery:
+    description: Seek the next bounded page of current connections for one admitted Event.
+    type: object
+    additionalProperties: false
+    properties:
+      cursor: {$ref: '#/schemas/NormalizedPermissionEventConnectionCursor'}
+  NormalizedPermissionEventConnectionCursor:
+    type: string
+    minLength: 1
+    maxLength: 1024
+    pattern: '^[A-Za-z0-9_-]+$'
+  NormalizedPermissionEventConnectionInventory:
+    description: Actual current Event connections and independent ordinary-open availability.
+    type: object
+    additionalProperties: false
+    required: [connections, mayUnlink, nextCursor]
+    properties:
+      connections:
+        type: array
+        items:
+          type: object
+          additionalProperties: false
+          required: [connection, mayOpen]
+          properties:
+            connection: {$ref: '#/schemas/NormalizedPermissionAssociationBaseline/properties/connection'}
+            mayOpen: {type: boolean}
+      mayUnlink: {type: boolean}
+      nextCursor:
+        anyOf:
+          - {$ref: '#/schemas/NormalizedPermissionEventConnectionCursor'}
+          - {type: 'null'}
+  NormalizedPermissionAssociationChange:
+    description: Normal attach, replace or unlink intent; omitted optional pairs differ from an explicit empty selection.
+    type: object
+    additionalProperties: false
+    required: [eventId, expectedEventId]
+    properties:
+      eventId:
+        oneOf: [{$ref: '#/schemas/Uuid'}, {type: 'null'}]
+      expectedEventId:
+        oneOf: [{$ref: '#/schemas/Uuid'}, {type: 'null'}]
+      side: {type: string, enum: [child, event]}
+      editToken: {$ref: '#/schemas/FieldComparisonToken'}
+      optionalPairs:
+        type: array
+        uniqueItems: true
+        items:
+          type: object
+          allOf: [{$ref: '#/schemas/NormalizedPermissionPair'}]
+          unevaluatedProperties: false
+  NormalizedPermissionAssociationResult:
+    type: object
+    additionalProperties: false
+    required: [changed, eventId]
+    properties:
+      changed: {type: boolean}
+      eventId: {$ref: '#/schemas/NormalizedPermissionAssociationChange/properties/eventId'}
+  NormalizedPermissionInheritanceBaseline:
+    description: Only optional selections and their comparison evidence; the Event identity remains protected separately.
+    type: object
+    additionalProperties: false
+    required: [optionalPairs, editToken]
+    properties:
+      optionalPairs: {$ref: '#/schemas/NormalizedPermissionAssociationChange/properties/optionalPairs'}
+      editToken: {$ref: '#/schemas/FieldComparisonToken'}
+  NormalizedPermissionInheritanceChange:
+    type: object
+    additionalProperties: false
+    required: [optionalPairs]
+    properties:
+      optionalPairs: {$ref: '#/schemas/NormalizedPermissionAssociationChange/properties/optionalPairs'}
+      editToken: {$ref: '#/schemas/FieldComparisonToken'}
+  NormalizedPermissionPolicyBaseline:
+    type: object
+    additionalProperties: false
+    required: [target, exists, cells, editToken]
+    properties:
+      target: {$ref: '#/schemas/NormalizedPermissionPolicyTarget'}
+      exists: {type: boolean}
+      cells:
+        type: array
+        items: {$ref: '#/schemas/NormalizedPermissionCell'}
+      editToken: {$ref: '#/schemas/ComparisonToken'}
+  NormalizedPermissionPolicyEntry:
+    description: AD-qualified local policy presentation; a Group total never includes direct roster identities.
+    type: object
+    additionalProperties: false
+    required: [baseline, name, memberCount]
+    properties:
+      baseline: {$ref: '#/schemas/NormalizedPermissionPolicyBaseline'}
+      name: {type: [string, 'null']}
+      memberCount: {type: [integer, 'null'], minimum: 0}
+  NormalizedPermissionEditorPair:
+    type: object
+    allOf:
+      - $ref: '#/schemas/NormalizedPermissionPair'
+      - type: object
+        required: [label, help, editable]
+        properties:
+          label: {type: string}
+          help: {type: string}
+          editable: {type: boolean}
+          optionalInheritance:
+            description: Whether this catalogue pair is selectable for both this child type and Event.
+            type: boolean
+    unevaluatedProperties: false
+  NormalizedPermissionEffectivePair:
+    type: object
+    description: Current recipient outcome with only independently admitted local winning-source labels.
+    allOf:
+      - $ref: '#/schemas/NormalizedPermissionPair'
+      - type: object
+        required: [value]
+        properties:
+          value: {type: string, enum: [allow, unavailable]}
+          attribution:
+            type: object
+            additionalProperties: false
+            required: [status]
+            properties:
+              status: {type: string, enum: [visible, limited]}
+              sources:
+                type: array
+                items:
+                  oneOf:
+                    - type: object
+                      additionalProperties: false
+                      required: [kind]
+                      properties:
+                        kind: {type: string, enum: [owner, personal]}
+                    - type: object
+                      additionalProperties: false
+                      required: [kind, audience]
+                      properties:
+                        kind: {const: audience}
+                        audience: {$ref: '#/schemas/NormalizedPermissionAudience'}
+                    - type: object
+                      additionalProperties: false
+                      required: [kind, name]
+                      properties:
+                        kind: {const: group}
+                        name: {type: string}
+    unevaluatedProperties: false
+  NormalizedPermissionAccessEditor:
+    description: Local Access snapshot for a session with ordinary resource Read and current permission management authority.
+    type: object
+    additionalProperties: false
+    required: [resource, pairs, policies, effective]
+    properties:
+      maintenance:
+        type: object
+        additionalProperties: false
+        required: [personalEntries, createGroup]
+        properties:
+          personalEntries: {type: boolean}
+          createGroup: {type: boolean}
+      resource: {$ref: '#/schemas/NormalizedPermissionResource'}
+      pairs:
+        type: array
+        items: {$ref: '#/schemas/NormalizedPermissionEditorPair'}
+      policies:
+        type: array
+        items: {$ref: '#/schemas/NormalizedPermissionPolicyEntry'}
+      effective:
+        type: array
+        items: {$ref: '#/schemas/NormalizedPermissionEffectivePair'}
+  NormalizedPermissionPolicyMutation:
+    description: Sparse existing-policy edits; personal Add/Remove and Group roster maintenance are separate operations.
+    type: object
+    additionalProperties: false
+    required: [target, changes, editToken]
+    properties:
+      target: {$ref: '#/schemas/NormalizedPermissionPolicyTarget'}
+      changes:
+        type: array
+        items: {$ref: '#/schemas/NormalizedPermissionCell'}
+      editToken: {$ref: '#/schemas/ComparisonToken'}
+  NormalizedPermissionCellSave:
+    description: One atomic cell-only Save through the existing normalized administration command owner.
+    type: object
+    additionalProperties: false
+    required: [policies]
+    properties:
+      policies:
+        type: array
+        items: {$ref: '#/schemas/NormalizedPermissionPolicyMutation'}
+  NormalizedPermissionRecipientEditor:
+    description: Actual selected existing personal header outcomes; protected winning attribution remains limited.
+    type: object
+    additionalProperties: false
+    required: [profile, effective]
+    properties:
+      profile: {$ref: '#/schemas/PublicProfileReference'}
+      controlled: {type: boolean, description: Whether the saved Profile has a current account or Guest controller.}
+      effective:
+        type: array
+        items: {$ref: '#/schemas/NormalizedPermissionEffectivePair'}
+  NormalizedPermissionPersonalEntryChange:
+    description: Deliberate personal header Add or Remove, independently qualified from cell editing.
+    type: object
+    additionalProperties: false
+    required: [profileId, entry, changes, editToken]
+    properties:
+      profileId: {$ref: '#/schemas/Uuid'}
+      entry: {type: string, enum: [add, remove]}
+      changes:
+        type: array
+        items: {$ref: '#/schemas/NormalizedPermissionCell'}
+      editToken: {$ref: '#/schemas/ComparisonToken'}
+  NormalizedPermissionGroupCreate:
+    type: object
+    additionalProperties: false
+    required: [operation, name, members, changes]
+    properties:
+      operation: {type: string, const: create}
+      name: {$ref: '#/schemas/NormalizedPermissionGroupName'}
+      members:
+        type: array
+        uniqueItems: true
+        items: {$ref: '#/schemas/Uuid'}
+      changes:
+        type: array
+        items: {$ref: '#/schemas/NormalizedPermissionCell'}
+  NormalizedPermissionGroupUpdate:
+    type: object
+    additionalProperties: false
+    required: [operation, groupId, editToken]
+    properties:
+      operation: {type: string, const: update}
+      groupId: {$ref: '#/schemas/Uuid'}
+      editToken: {$ref: '#/schemas/ComparisonToken'}
+      name: {$ref: '#/schemas/NormalizedPermissionGroupName'}
+      members:
+        type: array
+        uniqueItems: true
+        items: {$ref: '#/schemas/Uuid'}
+      changes:
+        type: array
+        items: {$ref: '#/schemas/NormalizedPermissionCell'}
+  NormalizedPermissionGroupDelete:
+    type: object
+    additionalProperties: false
+    required: [operation, groupId, editToken]
+    properties:
+      operation: {type: string, const: delete}
+      groupId: {$ref: '#/schemas/Uuid'}
+      editToken: {$ref: '#/schemas/ComparisonToken'}
+  NormalizedPermissionGroupMutation:
+    oneOf:
+      - {$ref: '#/schemas/NormalizedPermissionGroupCreate'}
+      - {$ref: '#/schemas/NormalizedPermissionGroupUpdate'}
+      - {$ref: '#/schemas/NormalizedPermissionGroupDelete'}
+  NormalizedPermissionAccessSave:
+    description: One ordinary atomic Save; proposed values never qualify their own submission.
+    type: object
+    additionalProperties: false
+    required: [policies, groups]
+    properties:
+      policies:
+        type: array
+        items:
+          oneOf:
+            - {$ref: '#/schemas/NormalizedPermissionPolicyMutation'}
+            - {$ref: '#/schemas/NormalizedPermissionPersonalEntryChange'}
+      groups:
+        type: array
+        items: {$ref: '#/schemas/NormalizedPermissionGroupMutation'}
+  NormalizedPermissionAccessSaveResult:
+    type: object
+    additionalProperties: false
+    required: [createdGroupIds]
+    properties:
+      createdGroupIds:
+        type: array
+        uniqueItems: true
+        items: {$ref: '#/schemas/Uuid'}
+  NormalizedPermissionGroupEditor:
+    description: Whole Group baseline available only through current carried-policy maintenance qualification.
+    type: object
+    additionalProperties: false
+    required: [groupId, name, members, cells, editToken, policyEditToken]
+    properties:
+      groupId: {$ref: '#/schemas/Uuid'}
+      name: {type: string}
+      members:
+        type: array
+        items: {$ref: '#/schemas/PublicProfileReference'}
+      cells:
+        type: array
+        items: {$ref: '#/schemas/NormalizedPermissionCell'}
+      editToken: {$ref: '#/schemas/ComparisonToken'}
+      policyEditToken: {$ref: '#/schemas/ComparisonToken'}
+  NormalizedPermissionCandidatePurpose:
+    oneOf:
+      - type: object
+        additionalProperties: false
+        required: [kind]
+        properties:
+          kind: {type: string, const: personalAdd}
+      - type: object
+        additionalProperties: false
+        required: [kind, changes]
+        properties:
+          kind: {type: string, const: group}
+          groupId: {$ref: '#/schemas/Uuid'}
+          changes:
+            type: array
+            items: {$ref: '#/schemas/NormalizedPermissionCell'}
+  ApiRetryPolicy:
+    description: Authored operation retry classification. Transport callers retain deliberate manual resubmission and never infer retry safety from HTTP spelling alone.
+    type: string
+    enum: [read, natural-idempotent, reconcile-only]
+  ApiPrecondition:
+    description: Authored comparison-evidence family for an operation. Selecting a family does not replace current server authorization or business admission.
+    type: string
+    enum: [none, metadata, item, order, settings]
+  ApiCommandPolicy:
+    description: Shared required fields of x-surveyor-command operation metadata. Generator admission retains its existing field checks and permits unrelated extension keys.
+    type: object
+    additionalProperties: true
+    required: [retryPolicy, precondition]
+    properties:
+      retryPolicy: {$ref: '#/schemas/ApiRetryPolicy'}
+      precondition: {$ref: '#/schemas/ApiPrecondition'}
+  PublicProfileReference:
+    type: object
+    additionalProperties: false
+    required: [id, name]
+    properties:
+      id: {$ref: '#/schemas/Uuid'}
+      name: {type: string}
+  ComparisonToken:
+    description: Bounded opaque current-value precondition. Its owning controller checks strong-tag syntax and current authorization before comparison.
+    type: string
+    minLength: 1
+    maxLength: 4096
+  FieldComparisonToken:
+    description: A field-comparison response uses the same wire bound as If-Match, with its stricter emitted token syntax.
+    allOf:
+      - $ref: '#/schemas/ComparisonToken'
+      - type: string
+        pattern: '^"edit-[A-Za-z0-9_-]+"$'
+  EntryNotice:
+    description: One plain localized page notice. Message keys require no interpolation parameters.
+    type: object
+    additionalProperties: false
+    required: [kind, messageKey]
+    properties:
+      kind:
+        type: string
+        enum: [info, error, success]
+      messageKey:
+        type: string
+        minLength: 1
+        maxLength: 128
+  PageEntryOutcome:
+    description: Server-owned page admission, shared by initial HTML and browser navigation. It never authorizes a later command.
+    oneOf:
+      - type: object
+        additionalProperties: false
+        required: [kind]
+        properties:
+          kind: {const: render, type: string}
+      - type: object
+        additionalProperties: false
+        required: [kind, url, notice]
+        properties:
+          kind: {const: redirect, type: string}
+          url: {type: string, minLength: 1, maxLength: 4096}
+          notice:
+            anyOf:
+              - $ref: '#/schemas/EntryNotice'
+              - type: 'null'
+      - type: object
+        additionalProperties: false
+        required: [kind, status, messageKey]
+        properties:
+          kind: {const: denied, type: string}
+          status: {type: integer, minimum: 400, maximum: 599}
+          messageKey: {type: string, minLength: 1, maxLength: 128}
+          commitment:
+            description: Private guidance for the current Profile's own saved commitment on an ordinarily unreadable resource.
+            type: object
+            additionalProperties: false
+            required: [ownerName]
+            properties:
+              ownerName: {type: [string, 'null'], minLength: 1, maxLength: 50}
+  DecimalId:
+    description: Canonical positive decimal handle for a legacy numeric record; converted only at its owning server boundary.
+    type: string
+    pattern: ^[1-9][0-9]*(?![\s\S])
+    maxLength: 16
+  Uuid:
+    type: string
+    format: uuid
+  NullableUuid:
+    type:
+      - string
+      - "null"
+    format: uuid
+  LocaleTag:
+    type: string
+    minLength: 2
+    maxLength: 64
+    pattern: ^[A-Za-z]{2,8}(-[A-Za-z0-9]{1,8})*$
+  LocaleUpdate:
+    type: object
+    additionalProperties: false
+    required:
+      - locale
+    properties:
+      locale:
+        $ref: "#/schemas/LocaleTag"
+  FieldDiagnostic:
+    description: Safe generated validation metadata. No submitted values, schema locations or parser messages are included.
+    type: object
+    additionalProperties: false
+    required: [field, rule]
+    properties:
+      field:
+        type: string
+        enum: [request, title, name, description, username, displayname, email, password, passwordConfirmation, startDate, endDate, date, startTime, endTime, deadline, timezone, capacity, amount, note, reason, distribution, factor, participants, participant, payer, beneficiaries, registration, role, roles, permissions, image, proof, search, page, language, event, combinations, weekday, occurrence, answers, selection, arrival, departure, diet, allergy, comment, travel, meal, activity, sourceActivity, requirements, stay, overrides, recommendations, confirmation, revision, token, status, type, items, position, quantity, visibility, url, transfer, location, assignmentMode, baselineRequirement, requiredActivities, roundingMode, allowOverfillAfterFull, allowExternalAssignees, allowArrivalDayEvening, allowDepartureDayMorning, requiredByAll, assignAll, defaultSetting, subtractPersonalInvoices, sendCalculationEmails, roundUpShares, sendEmails, subtractFromPool, exemptions, requireDietaryInfo, allowDietComment, allowRegDateUpdatesAfterDeadline, allowRegCancelationAfterDeadline, allowRegDietUpdateAfterDeadline, maxUses, expiresAt, operation, assigned, settlementStatus, automaticArchival]
+      rule:
+        type: string
+        enum: [required, nonBlank, type, format, maxLength, minLength, maximum, minimum, exclusiveMaximum, exclusiveMinimum, minItems, maxItems, minProperties, maxProperties, pattern, enum, uniqueItems, additionalProperties, invalid]
+      limit: {type: number}
+      type: {type: string, enum: [integer, number, string, boolean, array, object, email, date, time, uuid]}
+      row: {type: integer, minimum: 1, maximum: 1000000}
+  FieldError:
+    type: object
+    additionalProperties: false
+    required:
+      - pointer
+      - code
+    properties:
+      pointer:
+        type: string
+        maxLength: 512
+      code:
+        type: string
+        enum:
+          - required
+          - type
+          - format
+          - range
+          - unknown
+          - invalid
+      diagnostic:
+        $ref: '#/schemas/FieldDiagnostic'
+  SafeProblemDetails:
+    description: Display-only fallback for a newer error; it never grants a known code or parameter type.
+    type: object
+    additionalProperties: true
+    required:
+      - type
+      - title
+      - status
+      - detail
+      - requestId
+    properties:
+      type:
+        type: string
+        format: uri-reference
+      title:
+        type: string
+      status:
+        type: integer
+        minimum: 400
+        maximum: 599
+      detail:
+        type: string
+      requestId:
+        type: string
+        minLength: 1
+        maxLength: 256
+  Problem:
+    type: object
+    additionalProperties: false
+    required:
+      - type
+      - title
+      - status
+      - detail
+      - requestId
+      - code
+      - messageKey
+      - params
+    properties:
+      type:
+        type: string
+        format: uri-reference
+      title:
+        type: string
+      status:
+        type: integer
+      detail:
+        type: string
+      requestId:
+        type: string
+        minLength: 1
+        maxLength: 256
+      code:
+        type: string
+      messageKey:
+        type: string
+      params:
+        type: object
+        additionalProperties: true
+      fieldErrors:
+        type: array
+        maxItems: 20
+        items:
+          $ref: "#/schemas/FieldError"
+    oneOf:
+      - properties:
+          code: {const: WORKFLOW_OUTCOME_UNKNOWN}
+          messageKey: {const: 'api:errors.WORKFLOW_OUTCOME_UNKNOWN'}
+          status: {const: 500}
+          params: {type: object, additionalProperties: false, maxProperties: 0}
+        required: [code, messageKey, status, params]
+      - properties:
+          code: {const: CLIENT_UPDATE_REQUIRED}
+          messageKey: {const: 'api:errors.CLIENT_UPDATE_REQUIRED'}
+          status: {const: 409}
+          params: {type: object, additionalProperties: false, maxProperties: 0}
+        required: [code, messageKey, status, params]
+      - properties:
+          code: {const: INVALID_CREDENTIALS}
+          messageKey: {const: 'api:errors.INVALID_CREDENTIALS'}
+          status: {const: 401}
+          params: {type: object, additionalProperties: false, maxProperties: 0}
+        required: [code, messageKey, status, params]
+      - properties:
+          code: {const: ACCOUNT_INACTIVE}
+          messageKey: {const: 'api:errors.ACCOUNT_INACTIVE'}
+          status: {const: 403}
+          params: {type: object, additionalProperties: false, maxProperties: 0}
+        required: [code, messageKey, status, params]
+      - properties:
+          code: {const: ACTIVATION_RESENT}
+          messageKey: {const: 'api:errors.ACTIVATION_RESENT'}
+          status: {const: 403}
+          params: {type: object, additionalProperties: false, maxProperties: 0}
+        required: [code, messageKey, status, params]
+      - properties:
+          code: {const: USERNAME_TAKEN}
+          messageKey: {const: 'api:errors.USERNAME_TAKEN'}
+          status: {const: 409}
+          params: {type: object, additionalProperties: false, maxProperties: 0}
+        required: [code, messageKey, status, params]
+      - properties:
+          code: {const: PASSWORD_MISMATCH}
+          messageKey: {const: 'api:errors.PASSWORD_MISMATCH'}
+          status: {const: 400}
+          params: {type: object, additionalProperties: false, maxProperties: 0}
+        required: [code, messageKey, status, params]
+      - properties:
+          code: {const: TOKEN_INVALID}
+          messageKey: {const: 'api:errors.TOKEN_INVALID'}
+          status: {const: 401}
+          params: {type: object, additionalProperties: false, maxProperties: 0}
+        required: [code, messageKey, status, params]
+      - properties:
+          code: {const: LOCAL_LOGIN_DISABLED}
+          messageKey: {const: 'api:errors.LOCAL_LOGIN_DISABLED'}
+          status: {const: 403}
+          params: {type: object, additionalProperties: false, maxProperties: 0}
+        required: [code, messageKey, status, params]
+      - properties:
+          code: {const: RATE_LIMITED}
+          messageKey: {const: 'api:errors.RATE_LIMITED'}
+          status: {const: 429}
+          params: {type: object, additionalProperties: false, maxProperties: 0}
+        required: [code, messageKey, status, params]
+      - properties:
+          code: {const: RECOMMENDATION_QUEUE_FULL}
+          messageKey: {const: 'api:errors.RECOMMENDATION_QUEUE_FULL'}
+          status: {const: 503}
+          params: {type: object, additionalProperties: false, maxProperties: 0}
+        required: [code, messageKey, status, params]
+      - properties:
+          code:
+            const: PAYLOAD_TOO_LARGE
+          messageKey:
+            const: api:errors.PAYLOAD_TOO_LARGE
+          status:
+            const: 413
+          params:
+            type: object
+            additionalProperties: false
+            maxProperties: 0
+        required:
+          - code
+          - messageKey
+          - status
+          - params
+      - properties:
+          code:
+            const: AUTH_REQUIRED
+          messageKey:
+            const: api:errors.AUTH_REQUIRED
+          status:
+            const: 401
+          params:
+            type: object
+            additionalProperties: false
+            maxProperties: 0
+        required:
+          - code
+          - messageKey
+          - status
+          - params
+      - properties:
+          code:
+            const: FORBIDDEN
+          messageKey:
+            const: api:errors.FORBIDDEN
+          status:
+            const: 403
+          params:
+            type: object
+            additionalProperties: false
+            maxProperties: 0
+        required:
+          - code
+          - messageKey
+          - status
+          - params
+      - properties:
+          code:
+            const: CSRF_INVALID
+          messageKey:
+            const: api:errors.CSRF_INVALID
+          status:
+            const: 403
+          params:
+            type: object
+            additionalProperties: false
+            maxProperties: 0
+        required:
+          - code
+          - messageKey
+          - status
+          - params
+      - properties:
+          code:
+            const: NOT_FOUND
+          messageKey:
+            const: api:errors.NOT_FOUND
+          status:
+            const: 404
+          params:
+            type: object
+            additionalProperties: false
+            maxProperties: 0
+        required:
+          - code
+          - messageKey
+          - status
+          - params
+      - properties:
+          code:
+            const: CONTEXT_REQUIRED
+          messageKey:
+            const: api:errors.CONTEXT_REQUIRED
+          status:
+            const: 400
+          params:
+            type: object
+            additionalProperties: false
+            maxProperties: 0
+        required:
+          - code
+          - messageKey
+          - status
+          - params
+      - properties:
+          code:
+            const: SESSION_CONTEXT_CHANGED
+          messageKey:
+            const: api:errors.SESSION_CONTEXT_CHANGED
+          status:
+            const: 409
+          params:
+            type: object
+            additionalProperties: false
+            maxProperties: 0
+        required:
+          - code
+          - messageKey
+          - status
+          - params
+      - properties:
+          code: {const: FINANCE_A_PARTICIPANT_BEING_COVERED_CANNOT_TAKE_OVER_OTHER_SHARES_400}
+          messageKey: {const: finance.aParticipantBeingCoveredCannotTakeOverOtherShares}
+          status: {const: 400}
+          params: {type: object, additionalProperties: false, maxProperties: 0}
+        required: [code, messageKey, status, params]
+      - properties:
+          code: {const: FINANCE_ATTENDANCE_WEIGHTS_MUST_BE_NON_NEGATIVE_400}
+          messageKey: {const: finance.attendanceWeightsMustBeNonNegative}
+          status: {const: 400}
+          params: {type: object, additionalProperties: false, maxProperties: 0}
+        required: [code, messageKey, status, params]
+      - properties:
+          code: {const: FINANCE_CALCULATE_THE_POOL_BEFORE_RECORDING_SHARE_PAYMENTS_409}
+          messageKey: {const: finance.calculateThePoolBeforeRecordingSharePayments}
+          status: {const: 409}
+          params: {type: object, additionalProperties: false, maxProperties: 0}
+        required: [code, messageKey, status, params]
+      - properties:
+          code: {const: FINANCE_CALCULATION_PARTICIPANT_NO_LONGER_BELONGS_TO_THIS_EVENT_409}
+          messageKey: {const: finance.calculationParticipantNoLongerBelongsToThisEvent}
+          status: {const: 409}
+          params: {type: object, additionalProperties: false, maxProperties: 0}
+        required: [code, messageKey, status, params]
+      - properties:
+          code: {const: FINANCE_CANNOT_CALCULATE_INVOICE_SHARES_400}
+          messageKey: {const: finance.cannotCalculateInvoiceShares}
+          status: {const: 400}
+          params: {type: object, additionalProperties: false, maxProperties: 0}
+        required: [code, messageKey, status, params]
+      - properties:
+          code: {const: FINANCE_CLEAR_APARTICIPANT_SEXISTING_TAKEOVERS_BEFORE_COVERING_THEIR_400}
+          messageKey: {const: finance.clearAParticipantSExistingTakeoversBeforeCoveringTheir}
+          status: {const: 400}
+          params: {type: object, additionalProperties: false, maxProperties: 0}
+        required: [code, messageKey, status, params]
+      - properties:
+          code: {const: FINANCE_CLOSE_THE_POOL_BEFORE_SENDING_SETTLEMENT_EMAILS_400}
+          messageKey: {const: finance.closeThePoolBeforeSendingSettlementEmails}
+          status: {const: 400}
+          params: {type: object, additionalProperties: false, maxProperties: 0}
+        required: [code, messageKey, status, params]
+      - properties:
+          code: {const: FINANCE_CONFIRM_THIS_INVOICE_CHANGE_BEFORE_CONTINUING_400}
+          messageKey: {const: finance.confirmThisInvoiceChangeBeforeContinuing}
+          status: {const: 400}
+          params: {type: object, additionalProperties: false, maxProperties: 0}
+        required: [code, messageKey, status, params]
+      - properties:
+          code: {const: FINANCE_CURRENT_REVISION_REQUIRED_400}
+          messageKey: {const: finance.currentRevisionRequired}
+          status: {const: 400}
+          params: {type: object, additionalProperties: false, maxProperties: 0}
+        required: [code, messageKey, status, params]
+      - properties:
+          code: {const: FINANCE_DUPLICATE_PAYER_IN_INVOICE_CALCULATION_400}
+          messageKey: {const: finance.duplicatePayerInInvoiceCalculation}
+          status: {const: 400}
+          params: {type: object, additionalProperties: false, maxProperties: 0}
+        required: [code, messageKey, status, params]
+      - properties:
+          code: {const: FINANCE_ENTER_ACORRECTION_DESCRIPTION_OF_UP_TO_CHARACTERS_OR_400}
+          messageKey: {const: finance.enterACorrectionDescriptionOfUpToCharactersOr}
+          status: {const: 400}
+          params: {type: object, additionalProperties: false, maxProperties: 0}
+        required: [code, messageKey, status, params]
+      - properties:
+          code: {const: FINANCE_ENTER_ADESCRIPTION_OF_UP_TO_CHARACTERS_400}
+          messageKey: {const: finance.enterADescriptionOfUpToCharacters}
+          status: {const: 400}
+          params: {type: object, additionalProperties: false, maxProperties: 0}
+        required: [code, messageKey, status, params]
+      - properties:
+          code: {const: FINANCE_ENTER_ANON_ZERO_SURCHARGE_OR_REBATE_WITHIN_THE_400}
+          messageKey: {const: finance.enterANonZeroSurchargeOrRebateWithinThe}
+          status: {const: 400}
+          params: {type: object, additionalProperties: false, maxProperties: 0}
+        required: [code, messageKey, status, params]
+      - properties:
+          code: {const: FINANCE_ENTER_APOSITIVE_AMOUNT_WITH_AT_MOST_TWO_DECIMAL_400}
+          messageKey: {const: finance.enterAPositiveAmountWithAtMostTwoDecimal}
+          status: {const: 400}
+          params: {type: object, additionalProperties: false, maxProperties: 0}
+        required: [code, messageKey, status, params]
+      - properties:
+          code: {const: FINANCE_FACTOR_PARTICIPANT_IS_NOT_ASSIGNED_TO_THIS_POOL_400}
+          messageKey: {const: finance.factorParticipantIsNotAssignedToThisPool}
+          status: {const: 400}
+          params: {type: object, additionalProperties: false, maxProperties: 0}
+        required: [code, messageKey, status, params]
+      - properties:
+          code: {const: FINANCE_FACTORS_CAN_ONLY_BE_SET_FOR_PARTICIPANTS_ASSIGNED_TO_400}
+          messageKey: {const: finance.factorsCanOnlyBeSetForParticipantsAssignedTo}
+          status: {const: 400}
+          params: {type: object, additionalProperties: false, maxProperties: 0}
+        required: [code, messageKey, status, params]
+      - properties:
+          code: {const: FINANCE_FACTORS_MUST_BE_BETWEEN_AND_WITH_AT_MOST_FOUR_400}
+          messageKey: {const: finance.factorsMustBeBetweenAndWithAtMostFour}
+          status: {const: 400}
+          params: {type: object, additionalProperties: false, maxProperties: 0}
+        required: [code, messageKey, status, params]
+      - properties:
+          code: {const: FINANCE_INVALID_FACTOR_400}
+          messageKey: {const: finance.invalidFactor}
+          status: {const: 400}
+          params: {type: object, additionalProperties: false, maxProperties: 0}
+        required: [code, messageKey, status, params]
+      - properties:
+          code: {const: FINANCE_INVALID_PROOF_PATH_400}
+          messageKey: {const: finance.invalidProofPath}
+          status: {const: 400}
+          params: {type: object, additionalProperties: false, maxProperties: 0}
+        required: [code, messageKey, status, params]
+      - properties:
+          code: {const: FINANCE_INVOICE_AMOUNTS_MUST_BE_FINITE_AND_WITHIN_THE_SUPPORTED_400}
+          messageKey: {const: finance.invoiceAmountsMustBeFiniteAndWithinTheSupported}
+          status: {const: 400}
+          params: {type: object, additionalProperties: false, maxProperties: 0}
+        required: [code, messageKey, status, params]
+      - properties:
+          code: {const: FINANCE_INVOICE_WAS_ALREADY_REVIEWED_RELOAD_TO_SEE_THE_SAVED_409}
+          messageKey: {const: finance.invoiceWasAlreadyReviewedReloadToSeeTheSaved}
+          status: {const: 409}
+          params: {type: object, additionalProperties: false, maxProperties: 0}
+        required: [code, messageKey, status, params]
+      - properties:
+          code: {const: FINANCE_INVOICES_MUST_BE_ACCEPTED_BEFORE_CLOSING_400}
+          messageKey: {const: finance.invoicesMustBeAcceptedBeforeClosing}
+          status: {const: 400}
+          params: {type: object, additionalProperties: false, maxProperties: 0}
+        required: [code, messageKey, status, params]
+      - properties:
+          code: {const: FINANCE_NO_PARTICIPANTS_ASSIGNED_TO_THIS_POOL_400}
+          messageKey: {const: finance.noParticipantsAssignedToThisPool}
+          status: {const: 400}
+          params: {type: object, additionalProperties: false, maxProperties: 0}
+        required: [code, messageKey, status, params]
+      - properties:
+          code: {const: FINANCE_NO_POSITIVE_DISTRIBUTION_WEIGHT_400}
+          messageKey: {const: finance.noPositiveDistributionWeight}
+          status: {const: 400}
+          params: {type: object, additionalProperties: false, maxProperties: 0}
+        required: [code, messageKey, status, params]
+      - properties:
+          code: {const: FINANCE_NO_PREVIOUS_INPUT_SNAPSHOT_IS_AVAILABLE_CALCULATE_THE_POOL_409}
+          messageKey: {const: finance.noPreviousInputSnapshotIsAvailableCalculateThePool}
+          status: {const: 409}
+          params: {type: object, additionalProperties: false, maxProperties: 0}
+        required: [code, messageKey, status, params]
+      - properties:
+          code: {const: FINANCE_NOTE_IS_REQUIRED_400}
+          messageKey: {const: finance.noteIsRequired}
+          status: {const: 400}
+          params: {type: object, additionalProperties: false, maxProperties: 0}
+        required: [code, messageKey, status, params]
+      - properties:
+          code: {const: FINANCE_ONE_OR_MORE_PARTICIPANTS_ARE_ALREADY_COVERED_BY_SOMEONE_400}
+          messageKey: {const: finance.oneOrMoreParticipantsAreAlreadyCoveredBySomeone}
+          status: {const: 400}
+          params: {type: object, additionalProperties: false, maxProperties: 0}
+        required: [code, messageKey, status, params]
+      - properties:
+          code: {const: FINANCE_ONE_OR_MORE_PARTICIPANTS_ARE_ALREADY_COVERED_BY_SOMEONE_409}
+          messageKey: {const: finance.oneOrMoreParticipantsAreAlreadyCoveredBySomeone}
+          status: {const: 409}
+          params: {type: object, additionalProperties: false, maxProperties: 0}
+        required: [code, messageKey, status, params]
+      - properties:
+          code: {const: FINANCE_ONLY_ACCEPTED_INVOICES_CAN_BE_CLOSED_400}
+          messageKey: {const: finance.onlyAcceptedInvoicesCanBeClosed}
+          status: {const: 400}
+          params: {type: object, additionalProperties: false, maxProperties: 0}
+        required: [code, messageKey, status, params]
+      - properties:
+          code: {const: FINANCE_ONLY_ACCEPTED_OR_CLOSED_INVOICES_CAN_BE_CORRECTED_409}
+          messageKey: {const: finance.onlyAcceptedOrClosedInvoicesCanBeCorrected}
+          status: {const: 409}
+          params: {type: object, additionalProperties: false, maxProperties: 0}
+        required: [code, messageKey, status, params]
+      - properties:
+          code: {const: FINANCE_ONLY_ACCEPTED_OR_CLOSED_INVOICES_CAN_BE_REMOVED_FROM_409}
+          messageKey: {const: finance.onlyAcceptedOrClosedInvoicesCanBeRemovedFrom}
+          status: {const: 409}
+          params: {type: object, additionalProperties: false, maxProperties: 0}
+        required: [code, messageKey, status, params]
+      - properties:
+          code: {const: FINANCE_ONLY_CALCULATED_POOLS_HAVE_SAVED_INPUTS_TO_RESTORE_409}
+          messageKey: {const: finance.onlyCalculatedPoolsHaveSavedInputsToRestore}
+          status: {const: 409}
+          params: {type: object, additionalProperties: false, maxProperties: 0}
+        required: [code, messageKey, status, params]
+      - properties:
+          code: {const: FINANCE_ONLY_CLOSED_POOLS_CAN_BE_RECALCULATED_409}
+          messageKey: {const: finance.onlyClosedPoolsCanBeRecalculated}
+          status: {const: 409}
+          params: {type: object, additionalProperties: false, maxProperties: 0}
+        required: [code, messageKey, status, params]
+      - properties:
+          code: {const: FINANCE_ONLY_CLOSED_POOLS_CAN_BE_RECALCULATED_400}
+          messageKey: {const: finance.onlyClosedPoolsCanBeRecalculated}
+          status: {const: 400}
+          params: {type: object, additionalProperties: false, maxProperties: 0}
+        required: [code, messageKey, status, params]
+      - properties:
+          code: {const: FINANCE_ONLY_INVOICES_AWAITING_REVIEW_CAN_BE_ACCEPTED_409}
+          messageKey: {const: finance.onlyInvoicesAwaitingReviewCanBeAccepted}
+          status: {const: 409}
+          params: {type: object, additionalProperties: false, maxProperties: 0}
+        required: [code, messageKey, status, params]
+      - properties:
+          code: {const: FINANCE_ONLY_INVOICES_AWAITING_REVIEW_CAN_BE_REJECTED_409}
+          messageKey: {const: finance.onlyInvoicesAwaitingReviewCanBeRejected}
+          status: {const: 409}
+          params: {type: object, additionalProperties: false, maxProperties: 0}
+        required: [code, messageKey, status, params]
+      - properties:
+          code: {const: FINANCE_ONLY_INVOICES_AWAITING_REVIEW_CAN_BE_RETRACTED_409}
+          messageKey: {const: finance.onlyInvoicesAwaitingReviewCanBeRetracted}
+          status: {const: 409}
+          params: {type: object, additionalProperties: false, maxProperties: 0}
+        required: [code, messageKey, status, params]
+      - properties:
+          code: {const: FINANCE_PARTICIPANT_DOES_NOT_BELONG_TO_THIS_EVENT_400}
+          messageKey: {const: finance.participantDoesNotBelongToThisEvent}
+          status: {const: 400}
+          params: {type: object, additionalProperties: false, maxProperties: 0}
+        required: [code, messageKey, status, params]
+      - properties:
+          code: {const: FINANCE_PARTICIPANT_INVOICE_ACCESS_ONLY_BEFORE_CALCULATION_409}
+          messageKey: {const: finance.participantInvoiceAccessOnlyBeforeCalculation}
+          status: {const: 409}
+          params: {type: object, additionalProperties: false, maxProperties: 0}
+        required: [code, messageKey, status, params]
+      - properties:
+          code: {const: FINANCE_PARTICIPANT_NOT_ASSIGNED_TO_THIS_POOL_400}
+          messageKey: {const: finance.participantNotAssignedToThisPool}
+          status: {const: 400}
+          params: {type: object, additionalProperties: false, maxProperties: 0}
+        required: [code, messageKey, status, params]
+      - properties:
+          code: {const: FINANCE_PARTICIPANT_TAKEOVERS_UNAVAILABLE_409}
+          messageKey: {const: finance.participantTakeoversUnavailable}
+          status: {const: 409}
+          params: {type: object, additionalProperties: false, maxProperties: 0}
+        required: [code, messageKey, status, params]
+      - properties:
+          code: {const: FINANCE_PARTICIPANTS_CANNOT_COVER_THEMSELVES_400}
+          messageKey: {const: finance.participantsCannotCoverThemselves}
+          status: {const: 400}
+          params: {type: object, additionalProperties: false, maxProperties: 0}
+        required: [code, messageKey, status, params]
+      - properties:
+          code: {const: FINANCE_PARTICIPANTS_WHOSE_SHARE_IS_TAKEN_OVER_CANNOT_COVER_OTHERS_400}
+          messageKey: {const: finance.participantsWhoseShareIsTakenOverCannotCoverOthers}
+          status: {const: 400}
+          params: {type: object, additionalProperties: false, maxProperties: 0}
+        required: [code, messageKey, status, params]
+      - properties:
+          code: {const: FINANCE_PAYER_IS_NOT_PART_OF_THIS_POOL_400}
+          messageKey: {const: finance.payerIsNotPartOfThisPool}
+          status: {const: 400}
+          params: {type: object, additionalProperties: false, maxProperties: 0}
+        required: [code, messageKey, status, params]
+      - properties:
+          code: {const: FINANCE_POOL_CHANGED_BEFORE_ROLLBACK_RELOAD_AND_TRY_AGAIN_409}
+          messageKey: {const: finance.poolChangedBeforeRollbackReloadAndTryAgain}
+          status: {const: 409}
+          params: {type: object, additionalProperties: false, maxProperties: 0}
+        required: [code, messageKey, status, params]
+      - properties:
+          code: {const: FINANCE_POOL_CHANGED_BEFORE_SUBMISSION_STATE_409}
+          messageKey: {const: finance.poolChangedBeforeSubmissionState}
+          status: {const: 409}
+          params: {type: object, additionalProperties: false, maxProperties: 0}
+        required: [code, messageKey, status, params]
+      - properties:
+          code: {const: FINANCE_POOL_INPUTS_CHANGED_DURING_CALCULATION_RELOAD_AND_CALCULATE_AGAIN_409}
+          messageKey: {const: finance.poolInputsChangedDuringCalculationReloadAndCalculateAgain}
+          status: {const: 409}
+          params: {type: object, additionalProperties: false, maxProperties: 0}
+        required: [code, messageKey, status, params]
+      - properties:
+          code: {const: FINANCE_POOL_IS_ALREADY_CLOSED_409}
+          messageKey: {const: finance.poolIsAlreadyClosed}
+          status: {const: 409}
+          params: {type: object, additionalProperties: false, maxProperties: 0}
+        required: [code, messageKey, status, params]
+      - properties:
+          code: {const: FINANCE_POOL_IS_CLOSED_FOR_INVOICE_SUBMISSIONS_409}
+          messageKey: {const: finance.poolIsClosedForInvoiceSubmissions}
+          status: {const: 409}
+          params: {type: object, additionalProperties: false, maxProperties: 0}
+        required: [code, messageKey, status, params]
+      - properties:
+          code: {const: FINANCE_POOL_IS_CLOSED_FOR_INVOICE_SUBMISSIONS_400}
+          messageKey: {const: finance.poolIsClosedForInvoiceSubmissions}
+          status: {const: 400}
+          params: {type: object, additionalProperties: false, maxProperties: 0}
+        required: [code, messageKey, status, params]
+      - properties:
+          code: {const: FINANCE_PROOF_REQUIRED_400}
+          messageKey: {const: finance.proofRequired}
+          status: {const: 400}
+          params: {type: object, additionalProperties: false, maxProperties: 0}
+        required: [code, messageKey, status, params]
+      - properties:
+          code: {const: FINANCE_REJECTION_REASON_REQUIRED_400}
+          messageKey: {const: finance.rejectionReasonRequired}
+          status: {const: 400}
+          params: {type: object, additionalProperties: false, maxProperties: 0}
+        required: [code, messageKey, status, params]
+      - properties:
+          code: {const: FINANCE_THE_POOL_CHANGED_RELOAD_AND_REVIEW_THE_INVOICE_AGAIN_409}
+          messageKey: {const: finance.thePoolChangedReloadAndReviewTheInvoiceAgain}
+          status: {const: 409}
+          params: {type: object, additionalProperties: false, maxProperties: 0}
+        required: [code, messageKey, status, params]
+      - properties:
+          code: {const: FINANCE_THE_PREVIEW_IS_OUT_OF_DATE_PREVIEW_THE_CALCULATION_409}
+          messageKey: {const: finance.thePreviewIsOutOfDatePreviewTheCalculation}
+          status: {const: 409}
+          params: {type: object, additionalProperties: false, maxProperties: 0}
+        required: [code, messageKey, status, params]
+      - properties:
+          code: {const: FINANCE_THE_SETTLEMENT_CHANGED_RELOAD_BEFORE_SENDING_EMAILS_409}
+          messageKey: {const: finance.theSettlementChangedReloadBeforeSendingEmails}
+          status: {const: 409}
+          params: {type: object, additionalProperties: false, maxProperties: 0}
+        required: [code, messageKey, status, params]
+      - properties:
+          code: {const: FINANCE_THE_SHARED_AMOUNT_IS_TOO_LARGE_400}
+          messageKey: {const: finance.theSharedAmountIsTooLarge}
+          status: {const: 400}
+          params: {type: object, additionalProperties: false, maxProperties: 0}
+        required: [code, messageKey, status, params]
+      - properties:
+          code: {const: FINANCE_THE_SHARED_AMOUNT_MUST_BE_FINITE_400}
+          messageKey: {const: finance.theSharedAmountMustBeFinite}
+          status: {const: 400}
+          params: {type: object, additionalProperties: false, maxProperties: 0}
+        required: [code, messageKey, status, params]
+      - properties:
+          code: {const: FINANCE_UNSUPPORTED_PROOF_TYPE_400}
+          messageKey: {const: finance.unsupportedProofType}
+          status: {const: 400}
+          params: {type: object, additionalProperties: false, maxProperties: 0}
+        required: [code, messageKey, status, params]
+      - properties:
+          code: {const: ACTIVITY_CONTEXT_CHANGED}
+          messageKey: {const: api:errors.ACTIVITY_CONTEXT_CHANGED}
+          status: {const: 409}
+          params: {type: object, additionalProperties: false, maxProperties: 0}
+        required: [code, messageKey, status, params]
+      - properties:
+          code: {const: ACTIVITY_DURATION_LIMIT}
+          messageKey: {const: api:errors.ACTIVITY_DURATION_LIMIT}
+          status: {const: 400}
+          params: {type: object, additionalProperties: false, maxProperties: 0}
+        required: [code, messageKey, status, params]
+      - properties:
+          code: {const: ACTIVITY_REQUIREMENTS_OVERSIZED}
+          messageKey: {const: api:errors.ACTIVITY_REQUIREMENTS_OVERSIZED}
+          status: {const: 409}
+          params: {type: object, additionalProperties: false, maxProperties: 0}
+        required: [code, messageKey, status, params]
+      - properties:
+          code: {const: ACTIVITY_SWAP_PAIR_REQUIRED}
+          messageKey: {const: api:errors.ACTIVITY_SWAP_PAIR_REQUIRED}
+          status: {const: 409}
+          params: {type: object, additionalProperties: false, maxProperties: 0}
+        required: [code, messageKey, status, params]
+      - properties:
+          code: {const: ACTIVITY_RECOMMENDATIONS_DISABLED}
+          messageKey: {const: api:errors.ACTIVITY_RECOMMENDATIONS_DISABLED}
+          status: {const: 409}
+          params: {type: object, additionalProperties: false, maxProperties: 0}
+        required: [code, messageKey, status, params]
+      - properties:
+          code: {const: ACTIVITY_DATE_RANGE_INVALID}
+          messageKey: {const: api:errors.ACTIVITY_DATE_RANGE_INVALID}
+          status: {const: 400}
+          params: {type: object, additionalProperties: false, maxProperties: 0}
+        required: [code, messageKey, status, params]
+      - properties:
+          code: {const: ACTIVITY_DATE_RANGE_EXCLUDES_ACTIVITIES}
+          messageKey: {const: api:errors.ACTIVITY_DATE_RANGE_EXCLUDES_ACTIVITIES}
+          status: {const: 409}
+          params: {type: object, additionalProperties: false, maxProperties: 0}
+        required: [code, messageKey, status, params]
+      - properties:
+          code: {const: ACTIVITY_DATE_OUTSIDE_PLAN}
+          messageKey: {const: api:errors.ACTIVITY_DATE_OUTSIDE_PLAN}
+          status: {const: 400}
+          params: {type: object, additionalProperties: false, maxProperties: 0}
+        required: [code, messageKey, status, params]
+      - properties:
+          code: {const: ACTIVITY_TIME_ORDER_INVALID}
+          messageKey: {const: api:errors.ACTIVITY_TIME_ORDER_INVALID}
+          status: {const: 400}
+          params: {type: object, additionalProperties: false, maxProperties: 0}
+        required: [code, messageKey, status, params]
+      - properties:
+          code: {const: ACTIVITY_OVERRIDE_INVALID}
+          messageKey: {const: api:errors.ACTIVITY_OVERRIDE_INVALID}
+          status: {const: 400}
+          params: {type: object, additionalProperties: false, maxProperties: 0}
+        required: [code, messageKey, status, params]
+      - properties:
+          code: {const: ACTIVITY_OVERRIDE_PARTICIPANT_REQUIRED}
+          messageKey: {const: api:errors.ACTIVITY_OVERRIDE_PARTICIPANT_REQUIRED}
+          status: {const: 400}
+          params: {type: object, additionalProperties: false, maxProperties: 0}
+        required: [code, messageKey, status, params]
+      - properties:
+          code: {const: ACTIVITY_OVERRIDE_DUPLICATE}
+          messageKey: {const: api:errors.ACTIVITY_OVERRIDE_DUPLICATE}
+          status: {const: 400}
+          params: {type: object, additionalProperties: false, maxProperties: 0}
+        required: [code, messageKey, status, params]
+      - properties:
+          code: {const: ACTIVITY_EVENT_REQUIRED}
+          messageKey: {const: api:errors.ACTIVITY_EVENT_REQUIRED}
+          status: {const: 400}
+          params: {type: object, additionalProperties: false, maxProperties: 0}
+        required: [code, messageKey, status, params]
+      - properties:
+          code: {const: ACTIVITY_REQUIREMENT_ROLE_INVALID}
+          messageKey: {const: api:errors.ACTIVITY_REQUIREMENT_ROLE_INVALID}
+          status: {const: 400}
+          params: {type: object, additionalProperties: false, maxProperties: 0}
+        required: [code, messageKey, status, params]
+      - properties:
+          code: {const: ACTIVITY_STAY_DURATION_INVALID}
+          messageKey: {const: api:errors.ACTIVITY_STAY_DURATION_INVALID}
+          status: {const: 400}
+          params: {type: object, additionalProperties: false, maxProperties: 0}
+        required: [code, messageKey, status, params]
+      - properties:
+          code: {const: ACTIVITY_STAY_REQUIREMENTS_INCOMPLETE}
+          messageKey: {const: api:errors.ACTIVITY_STAY_REQUIREMENTS_INCOMPLETE}
+          status: {const: 400}
+          params: {type: object, additionalProperties: false, maxProperties: 0}
+        required: [code, messageKey, status, params]
+      - properties:
+          code: {const: ACTIVITY_GENERATION_REQUIREMENTS_INCOMPLETE}
+          messageKey: {const: api:errors.ACTIVITY_GENERATION_REQUIREMENTS_INCOMPLETE}
+          status: {const: 409}
+          params: {type: object, additionalProperties: false, maxProperties: 0}
+        required: [code, messageKey, status, params]
+      - properties:
+          code: {const: ACTIVITY_OVERLAP_CONFIRMATION_REQUIRED}
+          messageKey: {const: api:errors.ACTIVITY_OVERLAP_CONFIRMATION_REQUIRED}
+          status: {const: 409}
+          params: {type: object, additionalProperties: false, maxProperties: 0}
+        required: [code, messageKey, status, params]
+      - properties:
+          code: {const: ACTIVITY_RECOMMENDATION_TARGET_INVALID}
+          messageKey: {const: api:errors.ACTIVITY_RECOMMENDATION_TARGET_INVALID}
+          status: {const: 400}
+          params: {type: object, additionalProperties: false, maxProperties: 0}
+        required: [code, messageKey, status, params]
+      - properties:
+          code: {const: ACTIVITY_RECOMMENDATION_DUPLICATE}
+          messageKey: {const: api:errors.ACTIVITY_RECOMMENDATION_DUPLICATE}
+          status: {const: 409}
+          params: {type: object, additionalProperties: false, maxProperties: 0}
+        required: [code, messageKey, status, params]
+      - properties:
+          code: {const: ACTIVITY_RECOMMENDATION_ALREADY_ASSIGNED}
+          messageKey: {const: api:errors.ACTIVITY_RECOMMENDATION_ALREADY_ASSIGNED}
+          status: {const: 409}
+          params: {type: object, additionalProperties: false, maxProperties: 0}
+        required: [code, messageKey, status, params]
+      - properties:
+          code: {const: ACTIVITY_RECOMMENDATION_CHANGE_DUPLICATE}
+          messageKey: {const: api:errors.ACTIVITY_RECOMMENDATION_CHANGE_DUPLICATE}
+          status: {const: 409}
+          params: {type: object, additionalProperties: false, maxProperties: 0}
+        required: [code, messageKey, status, params]
+      - properties:
+          code: {const: ACTIVITY_RECOMMENDATION_SOURCE_MISSING}
+          messageKey: {const: api:errors.ACTIVITY_RECOMMENDATION_SOURCE_MISSING}
+          status: {const: 409}
+          params: {type: object, additionalProperties: false, maxProperties: 0}
+        required: [code, messageKey, status, params]
+      - properties:
+          code: {const: ACTIVITY_RECOMMENDATION_NAMED_ROLE}
+          messageKey: {const: api:errors.ACTIVITY_RECOMMENDATION_NAMED_ROLE}
+          status: {const: 409}
+          params: {type: object, additionalProperties: false, maxProperties: 0}
+        required: [code, messageKey, status, params]
+      - properties:
+          code: {const: ACTIVITY_RECOMMENDATION_PARTICIPANT_REQUIRED}
+          messageKey: {const: api:errors.ACTIVITY_RECOMMENDATION_PARTICIPANT_REQUIRED}
+          status: {const: 400}
+          params: {type: object, additionalProperties: false, maxProperties: 0}
+        required: [code, messageKey, status, params]
+      - properties:
+          code: {const: ACTIVITY_RECOMMENDATION_SOURCE_INVALID}
+          messageKey: {const: api:errors.ACTIVITY_RECOMMENDATION_SOURCE_INVALID}
+          status: {const: 400}
+          params: {type: object, additionalProperties: false, maxProperties: 0}
+        required: [code, messageKey, status, params]
+      - properties:
+          code: {const: ACTIVITY_ROLE_REQUIRED}
+          messageKey: {const: api:errors.ACTIVITY_ROLE_REQUIRED}
+          status: {const: 400}
+          params: {type: object, additionalProperties: false, maxProperties: 0}
+        required: [code, messageKey, status, params]
+      - properties:
+          code: {const: ACTIVITY_ROLE_UNAVAILABLE}
+          messageKey: {const: api:errors.ACTIVITY_ROLE_UNAVAILABLE}
+          status: {const: 400}
+          params: {type: object, additionalProperties: false, maxProperties: 0}
+        required: [code, messageKey, status, params]
+      - properties:
+          code: {const: ACTIVITY_PARTICIPANT_REQUIRED}
+          messageKey: {const: api:errors.ACTIVITY_PARTICIPANT_REQUIRED}
+          status: {const: 403}
+          params: {type: object, additionalProperties: false, maxProperties: 0}
+        required: [code, messageKey, status, params]
+      - properties:
+          code: {const: ACTIVITY_FULL}
+          messageKey: {const: api:errors.ACTIVITY_FULL}
+          status: {const: 409}
+          params: {type: object, additionalProperties: false, maxProperties: 0}
+        required: [code, messageKey, status, params]
+      - properties:
+          code: {const: ACTIVITY_ROLE_FULL}
+          messageKey: {const: api:errors.ACTIVITY_ROLE_FULL}
+          status: {const: 409}
+          params: {type: object, additionalProperties: false, maxProperties: 0}
+        required: [code, messageKey, status, params]
+      - properties:
+          code: {const: ACTIVITY_ROLE_NAME_INVALID}
+          messageKey: {const: api:errors.ACTIVITY_ROLE_NAME_INVALID}
+          status: {const: 400}
+          params: {type: object, additionalProperties: false, maxProperties: 0}
+        required: [code, messageKey, status, params]
+      - properties:
+          code: {const: ACTIVITY_ASSIGNMENT_INVALID}
+          messageKey: {const: api:errors.ACTIVITY_ASSIGNMENT_INVALID}
+          status: {const: 400}
+          params: {type: object, additionalProperties: false, maxProperties: 0}
+        required: [code, messageKey, status, params]
+      - properties:
+          code: {const: ARCHIVE_SCHEDULE_UNAVAILABLE}
+          messageKey: {const: api:errors.ARCHIVE_SCHEDULE_UNAVAILABLE}
+          status: {const: 409}
+          params: {type: object, additionalProperties: false, maxProperties: 0}
+        required: [code, messageKey, status, params]
+      - properties:
+          code: {const: SURVEY_RESPONSE_INVALID}
+          messageKey: {const: api:errors.SURVEY_RESPONSE_INVALID}
+          status: {const: 400}
+          params: {type: object, additionalProperties: false, maxProperties: 0}
+        required: [code, messageKey, status, params]
+      - properties:
+          code: {const: PROFILE_SELECTION_INVALID}
+          messageKey: {const: api:errors.PROFILE_SELECTION_INVALID}
+          status: {const: 400}
+          params: {type: object, additionalProperties: false, maxProperties: 0}
+        required: [code, messageKey, status, params]
+      - properties:
+          code: {const: OVERVIEW_MEMBERSHIP_LOST}
+          messageKey: {const: api:errors.OVERVIEW_MEMBERSHIP_LOST}
+          status: {const: 403}
+          params: {type: object, additionalProperties: false, maxProperties: 0}
+        required: [code, messageKey, status, params]
+      - properties:
+          code: {const: FINANCE_INVOICE_AMOUNT_MUST_BE_POSITIVE_400}
+          messageKey: {const: finance.invoiceAmountMustBePositive}
+          status: {const: 400}
+          params: {type: object, additionalProperties: false, maxProperties: 0}
+        required: [code, messageKey, status, params]
+      - properties:
+          code: {const: FINANCE_INVOICE_AMOUNT_TOO_LARGE_400}
+          messageKey: {const: finance.invoiceAmountTooLarge}
+          status: {const: 400}
+          params: {type: object, additionalProperties: false, maxProperties: 0}
+        required: [code, messageKey, status, params]
+      - properties:
+          code: {const: FINANCE_ADJUSTMENT_AMOUNT_INVALID_400}
+          messageKey: {const: finance.adjustmentAmountInvalid}
+          status: {const: 400}
+          params: {type: object, additionalProperties: false, maxProperties: 0}
+        required: [code, messageKey, status, params]
+      - properties:
+          code: {const: EVENT_SEARCH_EXPIRED}
+          messageKey: {const: api:errors.EVENT_SEARCH_EXPIRED}
+          status: {const: 400}
+          params: {type: object, additionalProperties: false, maxProperties: 0}
+        required: [code, messageKey, status, params]
+      - properties:
+          code: {const: EVENT_SEARCH_RANGE_INVALID}
+          messageKey: {const: api:errors.EVENT_SEARCH_RANGE_INVALID}
+          status: {const: 400}
+          params: {type: object, additionalProperties: false, maxProperties: 0}
+        required: [code, messageKey, status, params]
+      - properties:
+          code: {const: EVENT_PARTICIPANT_LIMIT_INVALID}
+          messageKey: {const: api:errors.EVENT_PARTICIPANT_LIMIT_INVALID}
+          status: {const: 400}
+          params: {type: object, additionalProperties: false, maxProperties: 0}
+        required: [code, messageKey, status, params]
+      - properties:
+          code: {const: EVENT_CALENDAR_DATE_INVALID}
+          messageKey: {const: api:errors.EVENT_CALENDAR_DATE_INVALID}
+          status: {const: 400}
+          params: {type: object, additionalProperties: false, maxProperties: 0}
+        required: [code, messageKey, status, params]
+      - properties:
+          code: {const: EVENT_TITLE_INVALID}
+          messageKey: {const: api:errors.EVENT_TITLE_INVALID}
+          status: {const: 400}
+          params: {type: object, additionalProperties: false, maxProperties: 0}
+        required: [code, messageKey, status, params]
+      - properties:
+          code: {const: EVENT_DESCRIPTION_TOO_LONG}
+          messageKey: {const: api:errors.EVENT_DESCRIPTION_TOO_LONG}
+          status: {const: 400}
+          params: {type: object, additionalProperties: false, maxProperties: 0}
+        required: [code, messageKey, status, params]
+      - properties:
+          code: {const: EVENT_LOCATION_TOO_LONG}
+          messageKey: {const: api:errors.EVENT_LOCATION_TOO_LONG}
+          status: {const: 400}
+          params: {type: object, additionalProperties: false, maxProperties: 0}
+        required: [code, messageKey, status, params]
+      - properties:
+          code: {const: ACCOUNT_DELETION_CONFIRMATION_INVALID}
+          messageKey: {const: api:errors.ACCOUNT_DELETION_CONFIRMATION_INVALID}
+          status: {const: 400}
+          params: {type: object, additionalProperties: false, maxProperties: 0}
+        required: [code, messageKey, status, params]
+      - properties:
+          code: {const: PROFILE_DEACTIVATION_CONFIRMATION_INVALID}
+          messageKey: {const: api:errors.PROFILE_DEACTIVATION_CONFIRMATION_INVALID}
+          status: {const: 400}
+          params: {type: object, additionalProperties: false, maxProperties: 0}
+        required: [code, messageKey, status, params]
+      - properties:
+          code: {const: PROFILE_NAME_REQUIRED}
+          messageKey: {const: api:errors.PROFILE_NAME_REQUIRED}
+          status: {const: 400}
+          params: {type: object, additionalProperties: false, maxProperties: 0}
+        required: [code, messageKey, status, params]
+      - properties:
+          code: {const: ENTITY_TITLE_INVALID}
+          messageKey: {const: api:errors.ENTITY_TITLE_INVALID}
+          status: {const: 400}
+          params: {type: object, additionalProperties: false, maxProperties: 0}
+        required: [code, messageKey, status, params]
+      - properties:
+          code: {const: ENTITY_DESCRIPTION_TOO_LONG}
+          messageKey: {const: api:errors.ENTITY_DESCRIPTION_TOO_LONG}
+          status: {const: 400}
+          params: {type: object, additionalProperties: false, maxProperties: 0}
+        required: [code, messageKey, status, params]
+      - properties:
+          code:
+            const: VALIDATION_FAILED
+          messageKey:
+            const: api:errors.VALIDATION_FAILED
+          status:
+            const: 400
+          params:
+            type: object
+            additionalProperties: false
+            maxProperties: 0
+        required:
+          - code
+          - messageKey
+          - status
+          - params
+      - properties:
+          code: {const: SURVEY_COMBINATION_EXISTS}
+          messageKey: {const: survey.combinationAlreadyPresent}
+          status: {const: 409}
+          params:
+            type: object
+            additionalProperties: false
+            maxProperties: 0
+        required: [code, messageKey, status, params]
+      - properties:
+          code:
+            const: PRECONDITION_REQUIRED
+          messageKey:
+            const: api:errors.PRECONDITION_REQUIRED
+          status:
+            const: 428
+          params:
+            type: object
+            additionalProperties: false
+            maxProperties: 0
+        required:
+          - code
+          - messageKey
+          - status
+          - params
+      - properties:
+          code:
+            const: PRECONDITION_FAILED
+          messageKey:
+            const: api:errors.PRECONDITION_FAILED
+          status:
+            const: 412
+          params:
+            type: object
+            additionalProperties: false
+            maxProperties: 0
+        required:
+          - code
+          - messageKey
+          - status
+          - params
+      - properties:
+          code:
+            const: PACKING_ITEM_FULL
+          messageKey:
+            const: api:errors.PACKING_ITEM_FULL
+          status:
+            const: 409
+          params:
+            type: object
+            additionalProperties: false
+            required:
+              - itemId
+            properties:
+              itemId:
+                $ref: "#/schemas/Uuid"
+        required:
+          - code
+          - messageKey
+          - status
+          - params
+      - properties:
+          code:
+            const: DRIVERS_ITEM_FULL
+          messageKey:
+            const: api:errors.DRIVERS_ITEM_FULL
+          status:
+            const: 409
+          params:
+            type: object
+            additionalProperties: false
+            required:
+              - itemId
+            properties:
+              itemId:
+                $ref: "#/schemas/Uuid"
+        required:
+          - code
+          - messageKey
+          - status
+          - params
+      - properties:
+          code:
+            const: ENTITY_CONTEXT_CHANGED
+          messageKey:
+            const: api:errors.ENTITY_CONTEXT_CHANGED
+          status:
+            const: 409
+          params:
+            type: object
+            additionalProperties: false
+            maxProperties: 0
+        required:
+          - code
+          - messageKey
+          - status
+          - params
+      - properties:
+          code:
+            const: UNSUPPORTED_MEDIA_TYPE
+          messageKey:
+            const: api:errors.UNSUPPORTED_MEDIA_TYPE
+          status:
+            const: 415
+          params:
+            type: object
+            additionalProperties: false
+            maxProperties: 0
+        required:
+          - code
+          - messageKey
+          - status
+          - params
+      - properties:
+          code:
+            const: INVALID_JSON
+          messageKey:
+            const: api:errors.INVALID_JSON
+          status:
+            const: 400
+          params:
+            type: object
+            additionalProperties: false
+            maxProperties: 0
+        required:
+          - code
+          - messageKey
+          - status
+          - params
+      - properties:
+          code:
+            const: INTERNAL_ERROR
+          messageKey:
+            const: api:errors.INTERNAL_ERROR
+          status:
+            const: 500
+          params:
+            type: object
+            additionalProperties: false
+            maxProperties: 0
+        required:
+          - code
+          - messageKey
+          - status
+          - params
+      - properties:
+          code:
+            const: RESOURCE_CONFLICT
+          messageKey:
+            const: api:errors.RESOURCE_CONFLICT
+          status:
+            const: 409
+          params:
+            type: object
+            additionalProperties: false
+            maxProperties: 0
+        required:
+          - code
+          - messageKey
+          - status
+          - params
+      - properties:
+          code:
+            const: ARCHIVE_INHERITED
+          messageKey:
+            const: api:errors.ARCHIVE_INHERITED
+          status:
+            const: 409
+          params:
+            type: object
+            additionalProperties: false
+            maxProperties: 0
+        required:
+          - code
+          - messageKey
+          - status
+          - params
+      - properties:
+          code:
+            const: UPLOAD_INVALID
+          messageKey:
+            const: api:errors.UPLOAD_INVALID
+          status:
+            const: 400
+          params:
+            type: object
+            additionalProperties: false
+            maxProperties: 0
+        required:
+          - code
+          - messageKey
+          - status
+          - params
+      - x-surveyor-controller-status-override: true
+        properties:
+          code: {const: EVENT_FULL}
+          messageKey: {const: 'api:errors.EVENT_FULL'}
+          status: {const: 403}
+          params: {type: object, additionalProperties: false, maxProperties: 0}
+        required: [code, messageKey, status, params]
+      - x-surveyor-controller-status-override: true
+        properties:
+          code: {const: EVENT_DATE_UPDATES_CLOSED}
+          messageKey: {const: 'api:errors.EVENT_DATE_UPDATES_CLOSED'}
+          status: {const: 403}
+          params: {type: object, additionalProperties: false, maxProperties: 0}
+        required: [code, messageKey, status, params]
+      - x-surveyor-controller-status-override: true
+        properties:
+          code: {const: EVENT_DIET_UPDATES_CLOSED}
+          messageKey: {const: 'api:errors.EVENT_DIET_UPDATES_CLOSED'}
+          status: {const: 403}
+          params: {type: object, additionalProperties: false, maxProperties: 0}
+        required: [code, messageKey, status, params]
+      - x-surveyor-controller-status-override: true
+        properties:
+          code: {const: EVENT_DEADLINE_PASSED}
+          messageKey: {const: 'api:errors.EVENT_DEADLINE_PASSED'}
+          status: {const: 403}
+          params: {type: object, additionalProperties: false, maxProperties: 0}
+        required: [code, messageKey, status, params]
+      - x-surveyor-controller-status-override: true
+        properties:
+          code: {const: EVENT_DATES_INVALID}
+          messageKey: {const: 'api:errors.EVENT_DATES_INVALID'}
+          status: {const: 400}
+          params: {type: object, additionalProperties: false, maxProperties: 0}
+        required: [code, messageKey, status, params]
+      - x-surveyor-controller-status-override: true
+        properties:
+          code: {const: EVENT_TOKEN_USED}
+          messageKey: {const: 'api:errors.EVENT_TOKEN_USED'}
+          status: {const: 409}
+          params: {type: object, additionalProperties: false, maxProperties: 0}
+        required: [code, messageKey, status, params]
+      - x-surveyor-controller-status-override: true
+        properties:
+          code: {const: EVENT_ALLERGY_INFO_REQUIRED}
+          messageKey: {const: 'api:errors.EVENT_ALLERGY_INFO_REQUIRED'}
+          status: {const: 400}
+          params: {type: object, additionalProperties: false, maxProperties: 0}
+        required: [code, messageKey, status, params]
+      - x-surveyor-controller-status-override: true
+        properties:
+          code: {const: EVENT_COMMENT_REQUIRED}
+          messageKey: {const: 'api:errors.EVENT_COMMENT_REQUIRED'}
+          status: {const: 400}
+          params: {type: object, additionalProperties: false, maxProperties: 0}
+        required: [code, messageKey, status, params]
+      - x-surveyor-controller-status-override: true
+        properties:
+          code: {const: EVENT_MEAL_REQUIRED}
+          messageKey: {const: 'api:errors.EVENT_MEAL_REQUIRED'}
+          status: {const: 400}
+          params: {type: object, additionalProperties: false, maxProperties: 0}
+        required: [code, messageKey, status, params]
+      - x-surveyor-controller-status-override: true
+        properties:
+          code: {const: EVENT_VEGETARIAN_CONFLICT}
+          messageKey: {const: 'api:errors.EVENT_VEGETARIAN_CONFLICT'}
+          status: {const: 400}
+          params: {type: object, additionalProperties: false, maxProperties: 0}
+        required: [code, messageKey, status, params]
+      - x-surveyor-controller-status-override: true
+        properties:
+          code: {const: EVENT_VEGAN_CONFLICT}
+          messageKey: {const: 'api:errors.EVENT_VEGAN_CONFLICT'}
+          status: {const: 400}
+          params: {type: object, additionalProperties: false, maxProperties: 0}
+        required: [code, messageKey, status, params]
+      - x-surveyor-controller-status-override: true
+        properties:
+          code: {const: EVENT_CANCELLATION_CLOSED}
+          messageKey: {const: 'api:errors.EVENT_CANCELLATION_CLOSED'}
+          status: {const: 403}
+          params: {type: object, additionalProperties: false, maxProperties: 0}
+        required: [code, messageKey, status, params]
+      - x-surveyor-controller-status-override: true
+        properties:
+          code: {const: EVENT_TIMEZONE_INVALID}
+          messageKey: {const: 'api:errors.EVENT_TIMEZONE_INVALID'}
+          status: {const: 400}
+          params: {type: object, additionalProperties: false, maxProperties: 0}
+        required: [code, messageKey, status, params]
+      - x-surveyor-controller-status-override: true
+        properties:
+          code: {const: EVENT_START_AFTER_END}
+          messageKey: {const: 'api:errors.EVENT_START_AFTER_END'}
+          status: {const: 400}
+          params: {type: object, additionalProperties: false, maxProperties: 0}
+        required: [code, messageKey, status, params]
+      - x-surveyor-controller-status-override: true
+        properties:
+          code: {const: EVENT_DEADLINE_INVALID}
+          messageKey: {const: 'api:errors.EVENT_DEADLINE_INVALID'}
+          status: {const: 400}
+          params: {type: object, additionalProperties: false, maxProperties: 0}
+        required: [code, messageKey, status, params]
+      - x-surveyor-controller-status-override: true
+        properties:
+          code: {const: EVENT_LINK_ACCOUNT_REQUIRED}
+          messageKey: {const: 'api:errors.EVENT_LINK_ACCOUNT_REQUIRED'}
+          status: {const: 401}
+          params: {type: object, additionalProperties: false, maxProperties: 0}
+        required: [code, messageKey, status, params]
+
+  EntityCreationEntry:
+    type: object
+    additionalProperties: false
+    required: [entry, context]
+    properties:
+      entry:
+        $ref: '#/schemas/PageEntryOutcome'
+      context:
+        anyOf:
+          - $ref: '#/schemas/EntityCreationContext'
+          - type: 'null'
+      selectedEvent:
+        description: Present only when eventId context was requested. Authorized initial URL selection; a missing or rejected selection is omitted from the creation draft.
+        anyOf:
+          - $ref: './events.yaml#/schemas/EventPickerOption'
+          - type: 'null'
+
+  EntityResourceEntry:
+    type: object
+    additionalProperties: false
+    required: [entry, guest]
+    properties:
+      entry:
+        $ref: '#/schemas/PageEntryOutcome'
+      guest:
+        anyOf:
+          - $ref: ./auth.yaml#/schemas/GuestEntry
+          - type: 'null'
+
+  ListAssignee:
+    description: An admitted display name. A removal handle is supplied only by the independent assignment-action context.
+    type: object
+    additionalProperties: false
+    required:
+      - name
+    properties:
+      name:
+        type: string
+      assignmentId:
+        anyOf:
+          - $ref: '#/schemas/DecimalId'
+          - type: "null"
+
+  EntityDescriptionValue:
+    type: [string, 'null']
+    maxLength: 16000
+
+  BasicEntityMetadataPatch:
+    type: object
+    additionalProperties: false
+    minProperties: 1
+    properties:
+      title:
+        type: string
+        minLength: 1
+        maxLength: 255
+        pattern: \S
+      description:
+        $ref: '#/schemas/EntityDescriptionValue'
+
+  EntityDescriptionPatch:
+    description: Bounded adapter for the independently grantable description method; root properties remain profile-only.
+    type: object
+    additionalProperties: false
+    required: [description]
+    properties:
+      description:
+        $ref: '#/schemas/EntityDescriptionValue'
+
+  EntityDescriptionBaseline:
+    description: Only the method-authorized description and its actor/resource-bound field precondition; no root title, event or archival context.
+    type: object
+    additionalProperties: false
+    required: [description, editToken]
+    properties:
+      description:
+        type: [string, 'null']
+      editToken:
+        $ref: '#/schemas/FieldComparisonToken'
+
+  EntityPermissionDefaultsBaseline:
+    description: Audience masks independently authorized by MANAGE_PERMISSIONS; excludes roster, header, parent and root metadata.
+    type: object
+    additionalProperties: false
+    required: [defaultPermissions, editToken]
+    properties:
+      defaultPermissions:
+        $ref: '#/schemas/PermissionDefaults'
+      editToken:
+        $ref: '#/schemas/FieldComparisonToken'
+
+  EntityAdministratorBaseline:
+    description: One selected administrator mask, or null for the new-administrator comparison marker; no roster or profile presentation.
+    type: object
+    additionalProperties: false
+    required: [mask, editToken]
+    properties:
+      mask:
+        type: [integer, 'null']
+        minimum: 0
+        maximum: 2147483647
+      editToken:
+        $ref: '#/schemas/FieldComparisonToken'
+
+  EntityHeaderBaseline:
+    description: Method-authorized header field hash only; contains no stored path, image bytes, root title or parent context.
+    type: object
+    additionalProperties: false
+    required: [editToken]
+    properties:
+      editToken:
+        $ref: '#/schemas/FieldComparisonToken'
+
+  ListAssignmentResult:
+    type: object
+    additionalProperties: false
+    required:
+      - listId
+      - itemId
+      - selfAssigned
+      - assignedCount
+      - maxAssignees
+    properties:
+      listId:
+        $ref: '#/schemas/Uuid'
+      itemId:
+        $ref: '#/schemas/Uuid'
+      selfAssigned:
+        type: boolean
+      assignedCount:
+        type: integer
+        minimum: 0
+      maxAssignees:
+        type:
+          - integer
+          - "null"
+
+  PermissionDefaults:
+    type: object
+    additionalProperties: false
+    required:
+      - public
+      - guest
+      - authenticated
+      - participant
+    properties:
+      public:
+        type: integer
+        minimum: 0
+        maximum: 2147483647
+      guest:
+        type: integer
+        minimum: 0
+        maximum: 2147483647
+      authenticated:
+        type: integer
+        minimum: 0
+        maximum: 2147483647
+      participant:
+        type: integer
+        minimum: 0
+        maximum: 2147483647
+
+  PermissionDefaultsPatch:
+    type: object
+    additionalProperties: false
+    minProperties: 1
+    description: Changed audience masks only. Unchanged audiences are retained and do not conflict with independent edits.
+    properties:
+      public:
+        type: integer
+        minimum: 0
+        maximum: 2147483647
+      guest:
+        type: integer
+        minimum: 0
+        maximum: 2147483647
+      authenticated:
+        type: integer
+        minimum: 0
+        maximum: 2147483647
+      participant:
+        type: integer
+        minimum: 0
+        maximum: 2147483647
+
+  PermissionDefinition:
+    type: object
+    additionalProperties: false
+    required:
+      - key
+      - bit
+    properties:
+      key:
+        type: string
+      bit:
+        type: integer
+        minimum: 1
+
+  PermissionPreset:
+    type: object
+    additionalProperties: false
+    required:
+      - key
+      - mask
+    properties:
+      key:
+        type: string
+      mask:
+        type: integer
+        minimum: 0
+
+  EntityCreationContext:
+    type: object
+    additionalProperties: false
+    required:
+      - defaults
+      - permissions
+      - presets
+    properties:
+      maxDurationDays:
+        description: Optional server-selected inclusive date limit for forms with a duration policy; never grants authority to write.
+        type: integer
+        minimum: 1
+      defaults:
+        $ref: "#/schemas/PermissionDefaults"
+      permissions:
+        type: array
+        items:
+          $ref: "#/schemas/PermissionDefinition"
+      presets:
+        type: array
+        items:
+          $ref: "#/schemas/PermissionPreset"
+
+  EntityCreationResult:
+    type: object
+    additionalProperties: false
+    required:
+      - id
+    properties:
+      id:
+        $ref: '#/schemas/Uuid'
+
+  MutationResult:
+    type: object
+    additionalProperties: false
+    required:
+      - changed
+    properties:
+      changed:
+        type: boolean
+
+  ListOrderBaseline:
+    description: Method-authorized reorder baseline containing only ordered item identifiers, positions and the existing actor-bound order token.
+    type: object
+    additionalProperties: false
+    required: [items, orderToken]
+    properties:
+      items:
+        type: array
+        items:
+          type: object
+          additionalProperties: false
+          required: [id, position]
+          properties:
+            id:
+              $ref: '#/schemas/Uuid'
+            position:
+              $ref: '#/schemas/position'
+      orderToken:
+        $ref: '#/schemas/orderToken'
+
+  ListItemOrderInput:
+    type: object
+    additionalProperties: false
+    required:
+      - itemIds
+    properties:
+      itemIds:
+        type: array
+        items:
+          $ref: '#/schemas/Uuid'
+        uniqueItems: true
+
+  EntityAdministratorProfileOption:
+    type: object
+    additionalProperties: false
+    required:
+      - profileId
+      - name
+      - isGuest
+      - username
+    properties:
+      profileId:
+        $ref: '#/schemas/Uuid'
+      name:
+        type: string
+      isGuest:
+        type: boolean
+      username:
+        type: string
+
+  EntityAdministratorProfileOptions:
+    type: array
+    items:
+      $ref: "#/schemas/EntityAdministratorProfileOption"
+
+  EntityAdministrator:
+    type: object
+    additionalProperties: false
+    required:
+      - profileId
+      - name
+      - isGuest
+      - mask
+      - editToken
+    properties:
+      profileId:
+        $ref: '#/schemas/Uuid'
+      name:
+        type: string
+      isGuest:
+        type: boolean
+      mask:
+        type: integer
+        minimum: 0
+      editToken:
+        $ref: '#/schemas/FieldComparisonToken'
+
+  EntityAdministratorInput:
+    type: object
+    additionalProperties: false
+    required:
+      - profileId
+      - mask
+    properties:
+      profileId:
+        $ref: '#/schemas/Uuid'
+      mask:
+        type: integer
+        minimum: 0
+        maximum: 2147483647
+
+  EntityAdministratorPatch:
+    type: object
+    additionalProperties: false
+    required:
+      - mask
+    properties:
+      mask:
+        type: integer
+        minimum: 0
+        maximum: 2147483647
+
+  EntityCurrentEvent:
+    type: object
+    additionalProperties: false
+    required:
+      - id
+      - title
+      - startDate
+      - endDate
+      - url
+    properties:
+      id:
+        $ref: '#/schemas/Uuid'
+      title:
+        type:
+          - string
+          - "null"
+      startDate:
+        type:
+          - string
+          - "null"
+      endDate:
+        type:
+          - string
+          - "null"
+      url:
+        type:
+          - string
+          - "null"
+
+  EntityArchive:
+    type: object
+    additionalProperties: false
+    required:
+      - direct
+      - inherited
+      - archivedAt
+      - autoArchivePaused
+      - eventUrl
+    properties:
+      direct:
+        type: boolean
+      inherited:
+        type: boolean
+      archivedAt:
+        type:
+          - string
+          - "null"
+      autoArchivePaused:
+        type: boolean
+      eventUrl:
+        type:
+          - string
+          - "null"
+
+  EntityAccess:
+    type: object
+    additionalProperties: false
+    required:
+      - defaults
+      - admins
+      - permissions
+      - presets
+    properties:
+      defaults:
+        $ref: "#/schemas/PermissionDefaults"
+      admins:
+        type: array
+        items:
+          $ref: "#/schemas/EntityAdministrator"
+      permissions:
+        type: array
+        items:
+          $ref: "#/schemas/PermissionDefinition"
+      presets:
+        type: array
+        items:
+          $ref: "#/schemas/PermissionPreset"
+
+  ListSettings:
+    type: object
+    additionalProperties: false
+    required:
+      - id
+      - title
+      - headerUrl
+      - editableFields
+      - capabilities
+      - currentEvent
+      - archive
+      - access
+      - headerVersion
+      - settingsToken
+    properties:
+      id:
+        $ref: '#/schemas/Uuid'
+      title:
+        type: string
+      headerUrl:
+        type:
+          - string
+          - "null"
+      editableFields:
+        type: array
+        uniqueItems: true
+        items:
+          type: string
+          enum:
+            - title
+            - description
+      capabilities:
+        type: object
+        additionalProperties: false
+        required:
+          - editHeader
+          - linkEvent
+          - managePermissions
+          - duplicate
+          - remove
+          - archive
+          - restore
+          - manageArchive
+        properties:
+          editHeader:
+            type: boolean
+          linkEvent:
+            type: boolean
+          managePermissions:
+            type: boolean
+          duplicate:
+            type: boolean
+          duplicateRequiresAccount:
+            type: boolean
+            const: true
+          remove:
+            type: boolean
+          archive:
+            type: boolean
+          restore:
+            type: boolean
+          manageArchive:
+            type: boolean
+      currentEvent:
+        $ref: '#/schemas/NullableEntityCurrentEvent'
+      archive:
+        $ref: "#/schemas/EntityArchive"
+      access:
+        $ref: '#/schemas/NullableEntityAccess'
+      headerVersion:
+        type:
+          - string
+          - "null"
+        description: Opaque image version; changes when the image is replaced without exposing its storage path.
+      settingsToken:
+        $ref: '#/schemas/FieldComparisonToken'
+
+  EntityHeaderUpload:
+    type: object
+    additionalProperties: false
+    required:
+      - image
+    properties:
+      image:
+        type: string
+        format: binary
+
+  EntityHeaderBinary:
+    type: string
+    format: binary
+
+  # Retain the previously generated public scalar identifiers after relocation.
+  position:
+    type: integer
+  orderToken:
+    type: string
+
+  NullableEntityCurrentEvent:
+    anyOf:
+      - $ref: '#/schemas/EntityCurrentEvent'
+      - type: 'null'
+
+  NullableEntityAccess:
+    anyOf:
+      - $ref: '#/schemas/EntityAccess'
+      - type: 'null'
+
+  AutomaticArchivalInput:
+    type: object
+    additionalProperties: false
+    required:
+      - paused
+    properties:
+      paused:
+        type: boolean
+
+
+  EntityCard:
+    type: object
+    additionalProperties: false
+    required: [id, type, title, url, headerUrl, headerVersion, eventContext, visibility, overviewHidden, children]
+    properties:
+      id: {type: string, format: uuid}
+      type: {$ref: '#/schemas/EntityRootType'}
+      title: {type: string}
+      description: {type: [string, 'null']}
+      url: {type: string}
+      headerUrl: {type: [string, 'null']}
+      headerVersion: {type: [string, 'null']}
+      eventContext:
+        anyOf:
+          - type: object
+            additionalProperties: false
+            required: [title, url]
+            properties:
+              title: {type: string}
+              url: {type: string}
+          - type: 'null'
+      visibility: {type: string, enum: [default, hidden, shown]}
+      overviewHidden: {type: boolean}
+      archived: {type: boolean}
+      inheritedArchived: {type: boolean}
+      automation:
+        description: Optional schedule context for Event Things to do, or schedule-management controls admitted on personal Overview cards.
+        type: object
+        additionalProperties: false
+        required: [paused, canManage]
+        properties:
+          paused: {type: boolean}
+          canManage: {type: boolean}
+      capabilities:
+        type: object
+        additionalProperties: false
+        required: [archive, restore, duplicate, remove]
+        properties:
+          archive: {type: boolean}
+          restore: {type: boolean}
+          duplicate: {type: boolean}
+          duplicateRequiresAccount:
+            description: The current viewer qualifies for Duplicate apart from its full-account prerequisite on this Administrable entities card.
+            type: boolean
+            const: true
+          remove: {type: boolean}
+      children:
+        description: Eligible children in this collection/region; matching applies the selected type and search.
+        anyOf:
+          - type: object
+            additionalProperties: false
+            required: [total, matching]
+            properties:
+              total: {type: integer, minimum: 0}
+              matching: {type: integer, minimum: 0}
+          - type: 'null'
+
+  EntityRootType:
+    description: Application resource-root identity vocabulary shared by API projections and the common runtime registry.
+    type: string
+    enum:
+      - activity
+      - drivers
+      - event
+      - packing
+      - survey
+    x-surveyor-runtime-choices:
+      exportName: entityRootTypes
+  ListCreationInput:
+    type: object
+    additionalProperties: false
+    required:
+      - title
+      - description
+      - eventId
+      - defaultPermissions
+    properties:
+      title:
+        $ref: '#/schemas/ListCreationTitle'
+      description:
+        $ref: '#/schemas/ListDescriptionValue'
+      eventId:
+        $ref: ./common.yaml#/schemas/NullableUuid
+      defaultPermissions:
+        $ref: "#/schemas/PermissionDefaults"
+    description: Closed root fields shared by Packing and Drivers creation. Each feature owns its additional collection inputs.
+  ListDuplicateFields:
+    type: object
+    additionalProperties: false
+    required:
+      - title
+      - description
+      - eventId
+      - defaultPermissions
+      - formContext
+    properties:
+      title:
+        $ref: '#/schemas/ListCopiedTitle'
+      description:
+        $ref: '#/schemas/ListDescriptionValue'
+      eventId:
+        $ref: "#/schemas/ListCreationInput/properties/eventId"
+      defaultPermissions:
+        $ref: "#/schemas/ListCreationInput/properties/defaultPermissions"
+      formContext:
+        $ref: "#/schemas/EntityCreationContext"
+      selectedEvent:
+        description: Present only when eventId context was requested. Authorized initial URL selection, independently of the duplicated source's parent event.
+        anyOf:
+          - $ref: ./events.yaml#/schemas/EventPickerOption
+          - type: "null"
+    description: Saved root metadata and creation context shared by list duplication. Copied titles may be empty; submitted creation is validated separately.
+  ListCreationTitle:
+    type: string
+    minLength: 1
+    maxLength: 255
+  ListCopiedTitle:
+    type: string
+    maxLength: 255
+  ListDescriptionValue:
+    type:
+      - string
+      - "null"
+    maxLength: 65535
+parameters:
+  Context:
+    in: header
+    name: X-Surveyor-Context
+    required: false
+    description: Required when the server session has context evidence. Sessionless
+      public requests and initial identity actions omit it; omission never
+      selects an anonymous actor or grants permission.
+    schema:
+      type: string
+      minLength: 1
+      maxLength: 256
+  Locale:
+    in: header
+    name: X-Surveyor-Locale
+    required: false
+    schema:
+      $ref: "#/schemas/LocaleTag"
+  Csrf:
+    in: header
+    name: X-CSRF-Token
+    required: false
+    description: Required for mutations when the server session has CSRF evidence.
+      Sessionless actions retain server-owned origin and request protections;
+      omission never bypasses authentication or authorization.
+    schema:
+      type: string
+      minLength: 1
+      maxLength: 256
+  ListId:
+    in: path
+    name: listId
+    required: true
+    schema:
+      $ref: "#/schemas/Uuid"
+  ItemId:
+    in: path
+    name: itemId
+    required: true
+    schema:
+      $ref: "#/schemas/Uuid"
+  IfMatch:
+    in: header
+    name: If-Match
+    required: true
+    schema:
+      $ref: "#/schemas/ComparisonToken"
+  IfNoneMatch:
+    in: header
+    name: If-None-Match
+    required: false
+    schema:
+      type: string
+      maxLength: 4096
+  ProfileId:
+    in: path
+    name: profileId
+    required: true
+    schema:
+      $ref: "#/schemas/Uuid"
+  AssignmentId:
+    in: path
+    name: assignmentId
+    required: true
+    schema:
+      $ref: "#/schemas/DecimalId"
+  SearchQuery:
+    in: query
+    name: q
+    required: false
+    schema:
+      type: string
+  SelectedEvent:
+    in: query
+    name: selected
+    required: false
+    schema:
+      $ref: "#/schemas/Uuid"
+responses:
+  Problem:
+    description: A safe localized RFC 9457 problem; machine code controls recovery
+    content:
+      application/problem+json:
+        schema:
+          $ref: "#/schemas/Problem"

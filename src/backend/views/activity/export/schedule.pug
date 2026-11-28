@@ -1,0 +1,133 @@
+//- Retained Activity print output consumes prepared legacy or normalized export data.
+//- Callers own admission, calendar windows and complete occupancy; this template escapes supplied text,
+//- preserves omitted protected fields and renders visible names separately from hidden-participant counts.
+doctype html
+html(lang="en")
+    head
+        meta(charset="utf-8")
+        meta(name="viewport" content="width=device-width, initial-scale=1")
+        title= `Schedule – ${data.plan.title}`
+        link(rel="stylesheet" href="/style/print.css")
+
+    body
+        .sheet
+            .wrap
+                .toolbar
+                    h2= data.plan.title
+                    button.btn.no-print(type="button" onclick="window.print()") Print
+
+                h3 Plan info
+                if data.window.oversized
+                    .no-print
+                        form(method="get")
+                            label(for="windowStart") Window start
+                            input#windowStart(type="date" name="windowStart" value=data.window.startDate min=data.plan.startDate max=data.plan.endDate required)
+                            button(type="submit") Show window
+                        if data.window.previous
+                            a(href=`?windowStart=${data.window.previous}`) Previous window
+                        if data.window.next
+                            a(href=`?windowStart=${data.window.next}`) Next window
+                    p= `Shown dates: ${data.window.startDate} → ${data.window.endDate}`
+                .meta
+                    div
+                        strong Dates:&nbsp;
+                        span= `${data.plan.startDate} → ${data.plan.endDate}`
+                    if data.event
+                        if data.event.title
+                            div
+                                strong Event:&nbsp;
+                                span= data.event.title
+                        if data.event.timezone
+                            div
+                                strong Timezone:&nbsp;
+                                span= data.event.timezone
+                    div
+                        strong Slots:&nbsp;
+                        span= data.counters.slots
+                    div
+                        strong Open slots:&nbsp;
+                        span= data.counters.open
+                    div
+                        strong Empty slots:&nbsp;
+                        span= data.counters.empty
+                    if data.counters.participants !== undefined
+                        div
+                            strong Participants:&nbsp;
+                            span= data.counters.participants
+                if data.plan.description
+                    p.small= data.plan.description
+
+                //- Shared notes appear only when the prepared export actually includes that information family.
+                if data.textFields && data.textFields.length
+                    .rule
+                    h3 Shared notes
+                    each field in data.textFields
+                        .mb-2
+                            strong= field.title
+                            if field.text
+                                p.small.mb-0= field.text
+                            else
+                                p.small.muted.mb-0 —
+
+                .rule
+                -
+                    // Keep the retained browser-locale date display over the prepared civil-day calendar.
+                    const readableDate = (iso) => new Date(`${iso}T00:00:00Z`).toLocaleDateString(undefined, {
+                        weekday: 'long',
+                        year: 'numeric',
+                        month: 'short',
+                        day: 'numeric'
+                    });
+                    const shortDate = (iso) => new Date(`${iso}T00:00:00Z`).toLocaleDateString(undefined, {
+                        month: 'short',
+                        day: 'numeric'
+                    });
+                    const dayNames = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+                each week, wIdx in data.weeks
+                    .week-block(class=wIdx !== data.weeks.length - 1 ? 'pagebreak' : '')
+                        h3 Week of #{readableDate(week.start)}
+                        .schedule-grid(style=`grid-template-columns: repeat(${week.days.length || 1}, minmax(0, 1fr))`)
+                            each day in week.days
+                                .day-card
+                                    .day-header
+                                        span.day-name= dayNames[day.dayIndex]
+                                        span.date= shortDate(day.date)
+                                    if day.slots.length
+                                        each slot in day.slots
+                                            - const start = slot.startTime ? slot.startTime.slice(0,5) : null;
+                                            - const end = slot.endTime ? slot.endTime.slice(0,5) : null;
+                                            .slot-card
+                                                .slot-title= slot.title
+                                                if start || end
+                                                    .slot-time= `${start || '??'} – ${end || '??'}`
+                                                if slot.description
+                                                    .slot-description= slot.description
+                                                .slot-divider
+                                                if slot.assignees && slot.assignees.length
+                                                    ul.assignee-list
+                                                        each asg in slot.assignees
+                                                            li
+                                                                span= asg.name
+                                                                if asg.roles && asg.roles.length
+                                                                    span.muted= ` (${asg.roles.join(', ')})`
+                                                //- Hidden-only rosters retain the omission notice instead of claiming an empty signup list.
+                                                if slot.hiddenParticipantCount
+                                                    p.small.muted= `+${slot.hiddenParticipantCount} participants you don't have the permission to view`
+                                                else if !slot.assignees || !slot.assignees.length
+                                                    .muted.slot-time No assignees yet.
+                                    else
+                                        p.slot-title.muted No slots scheduled for this day.
+
+                .footer
+                    div Generated: #{new Date(data.generatedAt).toLocaleString()}
+                    div Page <span class="pageNumber"></span>
+
+        script.
+            // Preserve the existing page-number placeholder; print pagination belongs to the browser.
+            (function () {
+                try {
+                    const spans = document.querySelectorAll('.pageNumber');
+                    spans.forEach(s => s.textContent = '1');
+                } catch (e) {
+                }
+            })();

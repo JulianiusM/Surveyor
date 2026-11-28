@@ -1,3 +1,10 @@
+<!--
+  Exposes package.json's run script through the IDE configuration named prod.
+  The current script starts the already built backend entry with the project Node interpreter.
+  This configuration adds no environment values and performs no build or deployment itself;
+  normal settings/environment resolution still determines the process's actual runtime mode.
+-->
+
 <component name="ProjectRunConfigurationManager">
   <configuration default="false" name="prod" type="js.build_tools.npm">
     <package-json value="$PROJECT_DIR$/package.json" />

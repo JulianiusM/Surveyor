@@ -1,3 +1,7 @@
+# Optional local MariaDB test service with a persistent container lifetime and
+# the conventional host SQL port. This declaration does not verify disposability
+# or prepare E2E credentials; callers must inspect actual targets and privileges
+# before destructive tests.
 version: '3.8'
 services:
   mariadb:

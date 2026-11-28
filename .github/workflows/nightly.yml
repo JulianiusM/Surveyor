@@ -1,0 +1,20 @@
+# Owns scheduled or manually requested complete verification through the existing reusable CI workflow.
+# Selecting tier full retains its historical/compiler witnesses and coverage while sharing source/layer/report ownership.
+# This entry schedules no separate test implementation or release; the called workflow determines actual native outcomes.
+name: Complete nightly verification
+
+on:
+  schedule:
+    - cron: '0 2 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  complete:
+    name: All application and executable tooling suites
+    uses: ./.github/workflows/ci.yml
+    with:
+      tier: full
+    secrets: inherit

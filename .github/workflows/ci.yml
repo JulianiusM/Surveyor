@@ -1,84 +1,163 @@
+# Owns hosted verification of one immutable source revision through shared build inputs and explicit test layers.
+# Routine/full selection comes from workflow inputs and the existing suite policy; full retains its reviewed matrices.
+# Isolated Vitest, browser, MySQL and executable-tooling jobs retain native reports, while documentation work remains
+# advisory. Report replay merges completed Vitest evidence without rerunning cases, and build SHA checks bind consumers
+# to this run's generated inputs rather than a stale package. This workflow performs verification, not release publication.
 name: CI
 
 on:
   workflow_dispatch:
+    inputs:
+      tier:
+        description: Routine CI or the complete application and executable tooling suites
+        type: choice
+        options: [ ci, full ]
+        default: ci
   push:
-    branches: [ master, dev, ts-migration ]
+    branches: [ "master", "dev" ]
   pull_request:
-    branches: [ master, dev, ts-migration ]
-  workflow_call: { }   # <--- this makes it reusable
+  workflow_call:
+    inputs:
+      tier:
+        description: ci or full; release callers retain the ordinary CI default
+        type: string
+        default: ci
+
+permissions:
+  contents: read
+
+env:
+  TZ: UTC
+  SURVEYOR_TEST_TIER: ${{ inputs.tier || 'ci' }}
 
 jobs:
+
+  # Build/typecheck once, then share this exact source's generated inputs with each independent verification owner.
+  build:
+    name: Build and check test contracts once
+    runs-on: ubuntu-latest
+    steps:
+      - &checkout
+        name: Checkout immutable source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 1
+          persist-credentials: false
+      - &setup-node
+        name: Setup Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24.15.0
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - &install-dependencies
+        name: Install locked dependencies
+        run: npm ci
+      - name: Validate selected tier
+        run: |
+          case "$SURVEYOR_TEST_TIER" in
+            ci|full) ;;
+            *) echo 'The test tier must be ci or full'; exit 1 ;;
+          esac
+      - name: Build current application and generated inputs
+        run: npm run build
+      - name: Check all Vue-aware test contracts
+        run: npm run typecheck:tests --ignore-scripts
+      - name: Record tested source identity
+        run: |
+          mkdir -p artifacts
+          git rev-parse HEAD > artifacts/application-build-sha.txt
+      - name: Share current build and generated inputs
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: application-build
+          include-hidden-files: true
+          retention-days: 2
+          if-no-files-found: error
+          path: |
+            artifacts/application-build-sha.txt
+            dist/
+            .generated/
+            src/backend/modules/database/__index__.ts
+            src/types/shared/api/
+            src/types/shared/LocalizationTypes.d.ts
+            src/common/localization/generated/
+            src/common/generated/
+            src/public/style/print.css
+
   test:
+    name: Verify (${{ matrix.project }}, ${{ matrix.group }})
+    needs: build
     runs-on: ubuntu-latest
 
+    # Full runs retain historical/compiler matrices and coverage. Routine CI
+    # distributes independent files without changing their assertion budgets.
+    strategy:
+      fail-fast: false
+      matrix:
+        project: [ database-free, integration ]
+        group: [ permissions, migrations, domains, web ]
+        include:
+          - { project: integration, group: permission-history }
     services:
       mariadb:
-        image: mariadb:10.11
+
+        # Database-free shards neither start a database nor initialize a schema.
+        image: ${{ matrix.project == 'integration' && 'mariadb:10.11' || '' }}
         env:
           MYSQL_ROOT_PASSWORD: root
           MYSQL_DATABASE: surveyor_test
           MYSQL_USER: surveyor
           MYSQL_PASSWORD: surveyor
-        ports:
-          - 3306:3306
+        ports: [ '3306:3306' ]
         options: >-
+          --tmpfs /var/lib/mysql:rw,size=2g
           --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot -proot"
-          --health-interval=5s
-          --health-timeout=5s
-          --health-retries=20
-
+          --health-interval=5s --health-timeout=5s --health-retries=20
     env:
-      TZ: UTC
-
+      TEST_DATABASE_ENABLED: ${{ matrix.project == 'integration' && 'true' || 'false' }}
+      TEST_PROJECT: ${{ matrix.project }}
+      TEST_GROUP: ${{ matrix.group }}
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-        with:
-          fetch-depth: 0  # Shallow clones should be disabled for a better relevancy of analysis
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: 24.15.0
-          cache: npm
-          cache-dependency-path: package-lock.json
-
-      - name: Check documentation structure
-        run: npm run docs:check
-
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Wait for MariaDB
+      - *checkout
+      - *setup-node
+      - *install-dependencies
+      - name: Download this run's application build
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: &build-artifact
+          name: application-build
+          path: .
+      - &verify-build
+        name: Verify build source identity
+        run: test "$(cat artifacts/application-build-sha.txt)" = "$GITHUB_SHA"
+      - &prepare-database
+        name: Prepare and verify isolated disposable schemas
+        if: env.TEST_DATABASE_ENABLED == 'true'
         run: |
-          for i in {1..60}; do
-            if mysqladmin ping -h 127.0.0.1 -uroot -proot --silent; then
-              echo "MariaDB is up"; break
-            fi
-            echo "Waiting for MariaDB... ($i)"
-            sleep 2
+          set -e
+          mysql -h 127.0.0.1 -uroot -proot <<'SQL'
+          CREATE DATABASE IF NOT EXISTS surveyor_test;
+          ALTER DATABASE surveyor_test CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+          CREATE DATABASE IF NOT EXISTS surveyor_e2e;
+          REVOKE ALL PRIVILEGES, GRANT OPTION FROM 'surveyor'@'%';
+          GRANT ALL PRIVILEGES ON `surveyor\_test`.* TO 'surveyor'@'%';
+          GRANT ALL PRIVILEGES ON `surveyor\_e2e`.* TO 'surveyor'@'%';
+          CREATE DATABASE surveyorXtest;
+          CREATE DATABASE surveyorXe2e;
+          SQL
+          trap 'mysql -h 127.0.0.1 -uroot -proot -e "DROP DATABASE IF EXISTS surveyorXtest; DROP DATABASE IF EXISTS surveyorXe2e;"' EXIT
+          # Service initialization can precede this step. Verify the same schema defaults as the local test runner.
+          test "$(mysql -h 127.0.0.1 -usurveyor -psurveyor --database=surveyor_test -BN -e "SELECT CONCAT(@@character_set_database, '/', @@collation_database)")" = "utf8mb4/utf8mb4_unicode_ci"
+          for database in surveyor_test surveyor_e2e; do
+            mysql -h 127.0.0.1 -usurveyor -psurveyor --database="$database" -e 'SELECT 1;' >/dev/null
           done
-
-      #- name: Set permissive SQL mode (match dev)
-      #  run: |
-      #    mysql -h 127.0.0.1 -uroot -proot -e "SET GLOBAL sql_mode='';"
-      #    # new sessions will inherit GLOBAL; also fix the current runner session:
-      #    mysql -h 127.0.0.1 -uroot -proot -e "SET SESSION sql_mode='';"
-      #    # sanity check:
-      #    mysql -h 127.0.0.1 -uroot -proot -e "SELECT @@GLOBAL.sql_mode AS global_sql_mode, @@SESSION.sql_mode AS session_sql_mode;"
-
-
-      - name: Create databases and grant privileges
-        run: |
-          mysql -h 127.0.0.1 -uroot -proot -e "CREATE DATABASE IF NOT EXISTS surveyor_test;"
-          mysql -h 127.0.0.1 -uroot -proot -e "CREATE DATABASE IF NOT EXISTS surveyor_e2e;"
-          mysql -h 127.0.0.1 -uroot -proot -e "GRANT ALL ON surveyor_test.* TO 'surveyor'@'%' IDENTIFIED BY 'surveyor';"
-          mysql -h 127.0.0.1 -uroot -proot -e "GRANT ALL ON surveyor_e2e.* TO 'surveyor'@'%' IDENTIFIED BY 'surveyor';"
-          mysql -h 127.0.0.1 -uroot -proot -e "FLUSH PRIVILEGES;"
-
-      - name: Create tests/.env.test
-        run: |
+          for database in surveyorXtest surveyorXe2e; do
+            if mysql -h 127.0.0.1 -usurveyor -psurveyor --database="$database" -e 'SELECT 1;' >/dev/null 2>&1; then
+              echo "CI account unexpectedly accesses $database"
+              exit 1
+            fi
+          done
           mkdir -p tests
           cat > tests/.env.test <<'EOF'
           TEST_DB_HOST=127.0.0.1
@@ -88,94 +167,370 @@ jobs:
           TEST_DB_NAME=surveyor_test
           TEST_DB_LOGGING=false
           EOF
-          echo "Wrote tests/.env.test"
-
-      - name: Create .env.e2e
-        run: |
           cat > .env.e2e <<'EOF'
           NODE_ENV=e2e
           APP_PORT=3001
           ROOT_URL=http://localhost:3001
-
-          # Make local login available for E2E
           LOCAL_LOGIN_ENABLED=1
           SESSION_SECRET=ci_e2e_secret
           OIDC_ENABLED=0
-
-          # E2E DB (guard requires name to contain 'e2e')
           E2E_DB_HOST=127.0.0.1
           E2E_DB_PORT=3306
           E2E_DB_USER=surveyor
           E2E_DB_PASSWORD=surveyor
           E2E_DB_NAME=surveyor_e2e
-
-          # Seeded admin for tests
           E2E_ADMIN_USERNAME=tester
           E2E_ADMIN_EMAIL=e2e@example.com
           E2E_ADMIN_PASSWORD=passw0rd!
           EOF
-          echo "Wrote .env.e2e"
-
-      - name: Run Vitest unit, frontend, and MariaDB integration suites with reports
+      - name: Run selected project and feature group without rebuilding
+        shell: bash
         run: |
           mkdir -p artifacts
-          npm run test:ci
+          suite_runner=test:ci
+          coverage_args=()
+          if [ "$SURVEYOR_TEST_TIER" = full ]; then
+            suite_runner=test:full
+            coverage_args=(--coverage)
+          fi
+          npm run "$suite_runner" -- --prepared --group "$TEST_GROUP" --project "$TEST_PROJECT" \
+            "${coverage_args[@]}" --reporter=default --reporter=junit \
+            --outputFile.junit="artifacts/junit-vitest-$TEST_PROJECT-$TEST_GROUP.xml" \
+            --reporter=blob --outputFile.blob="artifacts/vitest-blobs/$TEST_PROJECT-$TEST_GROUP.json"
+      - name: Preserve each full-run coverage report
+        if: always() && inputs.tier == 'full'
+        run: |
+          destination="artifacts/vitest-stages/$TEST_PROJECT-$TEST_GROUP"
+          mkdir -p "$destination"
+          for report in coverage/lcov.info coverage/coverage-final.json; do
+            if [ -f "$report" ]; then cp --parents "$report" "$destination/"; fi
+          done
+      - name: Archive shard diagnostics with repository-relative paths
+        if: always()
+        run: |
+          mkdir -p artifacts
+          tar -cf "test-reports-$TEST_PROJECT-$TEST_GROUP.tar" artifacts
+      - name: Upload shard diagnostics
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-reports-${{ matrix.project }}-${{ matrix.group }}
+          retention-days: 7
+          if-no-files-found: warn
+          path: test-reports-${{ matrix.project }}-${{ matrix.group }}.tar
 
-      - name: Build application
-        run: npm run build
-
-      # =========================
-      # Playwright E2E
-      # =========================
-      - name: Cache Playwright browsers
+  # Client, built-server and source-runtime browser checks keep separate lifetimes, configurations and diagnostics.
+  browser:
+    name: Verify browser (${{ matrix.report }})
+    needs: build
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { layer: client, report: frontend }
+          # Shard 1 compares account and audience state across separate review and confirmation requests.
+          - { layer: e2e, report: e2e-1, shard: 1, workers: 1 }
+          - { layer: e2e, report: e2e-2, shard: 2, workers: 2 }
+          - { layer: e2e, report: e2e-3, shard: 3, workers: 2 }
+          - { layer: e2e, report: e2e-4, shard: 4, workers: 2 }
+          - { layer: source, report: source }
+    services:
+      mariadb:
+        image: ${{ matrix.layer != 'client' && 'mariadb:10.11' || '' }}
+        env: &browser-database-env
+          MYSQL_ROOT_PASSWORD: root
+          MYSQL_DATABASE: surveyor_test
+          MYSQL_USER: surveyor
+          MYSQL_PASSWORD: surveyor
+        ports: &browser-database-ports [ '3306:3306' ]
+        options: &browser-database-options >-
+          --tmpfs /var/lib/mysql:rw,size=2g
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot -proot"
+          --health-interval=5s --health-timeout=5s --health-retries=20
+    env:
+      CI: true
+      TEST_DATABASE_ENABLED: ${{ matrix.layer != 'client' && 'true' || 'false' }}
+    steps:
+      - *checkout
+      - *setup-node
+      - *install-dependencies
+      - name: Download this run's application build
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: *build-artifact
+      - *verify-build
+      - *prepare-database
+      - &cache-playwright
+        name: Cache Playwright browsers
         id: playwright-cache
-        uses: actions/cache@v4
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/ms-playwright
           key: ${{ runner.os }}-playwright-${{ hashFiles('package-lock.json') }}
-
-      - name: Install Playwright browsers
+      - &install-playwright
+        name: Install Playwright browsers
+        id: playwright-install
         if: steps.playwright-cache.outputs.cache-hit != 'true'
         run: npx playwright install --with-deps chromium
-
-      - name: Run focused Playwright E2E suite with JUnit report
+      - name: Run every isolated client browser check
+        if: matrix.layer == 'client'
         env:
-          CI: true
-          PLAYWRIGHT_JUNIT_OUTPUT: artifacts/junit-playwright.xml
-          PLAYWRIGHT_HTML_OUTPUT_DIR: artifacts/playwright-report
+          PLAYWRIGHT_JUNIT_OUTPUT: artifacts/junit-playwright-frontend.xml
+          PLAYWRIGHT_HTML_OUTPUT_DIR: artifacts/playwright-frontend-report
+        run: npm run test:frontend:browser --ignore-scripts -- --workers=2
+      - name: Run selected built workflows and separate disabled-login configuration
+
+        # Independent system checks still execute after a client assertion failure.
+        if: ${{ !cancelled() && matrix.layer == 'e2e' && (steps.playwright-cache.outputs.cache-hit == 'true' || steps.playwright-install.outcome == 'success') }}
+        env:
+          PLAYWRIGHT_JUNIT_OUTPUT: artifacts/junit-playwright-${{ matrix.report }}.xml
+          PLAYWRIGHT_HTML_OUTPUT_DIR: artifacts/playwright-report-${{ matrix.report }}
+        shell: bash
+        run: |
+          suite_runner=e2e:ci
+          if [ "$SURVEYOR_TEST_TIER" = full ]; then suite_runner=e2e:full; fi
+          npm run "$suite_runner" -- --prepared --workers=${{ matrix.workers }} --retries=0 --shard=${{ matrix.shard }}/4 --output=test-results/${{ matrix.report }}
+      - name: Run source-runtime browser integration
+        if: ${{ !cancelled() && matrix.layer == 'source' && (steps.playwright-cache.outputs.cache-hit == 'true' || steps.playwright-install.outcome == 'success') }}
+        env:
+          PLAYWRIGHT_JUNIT_OUTPUT: artifacts/junit-playwright-source.xml
+          PLAYWRIGHT_HTML_OUTPUT_DIR: artifacts/playwright-source-report
+        run: npm run test:source-browser -- --prepared --retries=0
+      - name: Archive browser diagnostics with repository-relative paths
+        if: always()
+        run: |
+          mkdir -p artifacts test-results
+          tar -cf "test-reports-browser-${{ matrix.report }}.tar" artifacts test-results
+      - name: Upload browser diagnostics
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-reports-browser-${{ matrix.report }}
+          retention-days: 7
+          if-no-files-found: warn
+          path: test-reports-browser-${{ matrix.report }}.tar
+
+  # The second SQL driver runs only retained engine-sensitive witnesses after consuming the same built source.
+  mysql:
+    name: Verify MySQL physical and SQL compatibility
+    needs: build
+    runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: root
+          MYSQL_DATABASE: surveyor_test
+          MYSQL_USER: surveyor
+          MYSQL_PASSWORD: surveyor
+        ports: [ '3306:3306' ]
+        options: >-
+          --tmpfs /var/lib/mysql:rw,size=2g
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot -proot"
+          --health-interval=5s --health-timeout=5s --health-retries=20
+    env:
+      DB_TYPE: mysql
+      TEST_DATABASE_ENABLED: 'true'
+    steps:
+      - *checkout
+      - *setup-node
+      - *install-dependencies
+      - name: Download this run's application build
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: *build-artifact
+      - *verify-build
+      - *prepare-database
+      - name: Exercise retained engine-sensitive cases without replaying domain journeys
+        shell: bash
+        run: |
+          # The native registry fixture installs historical triggers. Give only
+          # that file the disposable service's existing DDL administrator.
+          SURVEYOR_TEST_DDL_MANIFEST=$(mktemp "$RUNNER_TEMP/surveyor-mysql-ddl.XXXXXX")
+          export SURVEYOR_TEST_DDL_MANIFEST
+          trap 'rm -f -- "$SURVEYOR_TEST_DDL_MANIFEST"' EXIT
+          node <<'NODE'
+          const {writeFileSync} = require('node:fs');
+          writeFileSync(process.env.SURVEYOR_TEST_DDL_MANIFEST, JSON.stringify({
+            version: 1,
+            repository: process.cwd(),
+            target: {type: 'mysql', host: '127.0.0.1', port: '3306', database: 'surveyor_test'},
+            normal: {user: 'surveyor', password: 'surveyor'},
+            ddl: {user: 'root', password: 'root'},
+            files: ['tests/integration/permission-conversion-preflight.spec.ts'],
+          }));
+          NODE
+          npm run test:mysql -- --prepared --reporter=default --reporter=junit --outputFile.junit=artifacts/junit-mysql.xml
+      - name: Archive MySQL diagnostics
+        if: always()
         run: |
           mkdir -p artifacts
-          npm run e2e
-
-      - name: Upload test reports (always)
+          tar -cf test-reports-mysql.tar artifacts
+      - name: Upload MySQL diagnostics
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-reports-mysql
+          retention-days: 7
+          path: test-reports-mysql.tar
+
+  # Run the required Node tooling inventory on isolated runners, independently of application build success.
+  tooling:
+    name: Verify executable tooling (shard ${{ matrix.shard }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [ 1, 2, 3, 4 ]
+    env:
+      TOOLING_SHARD: ${{ matrix.shard }}
+      TOOLING_SHARD_COUNT: ${{ strategy.job-total }}
+    steps:
+      - *checkout
+      - *setup-node
+      - *install-dependencies
+      - name: Run this shard of executable tooling contracts
+        shell: bash
+        run: |
+          mkdir -p artifacts
+          suite_runner=test:tooling
+          if [ "$SURVEYOR_TEST_TIER" = full ]; then suite_runner=test:tooling:full; fi
+          npm run "$suite_runner" -- --tooling-shard "$TOOLING_SHARD/$TOOLING_SHARD_COUNT" \
+            2>&1 | tee "artifacts/executable-tooling-$TOOLING_SHARD.log"
+      - name: Archive tooling diagnostics with repository-relative paths
+        if: always()
+        run: |
+          mkdir -p artifacts
+          tar -cf "test-reports-tooling-$TOOLING_SHARD.tar" artifacts
+      - name: Upload tooling diagnostics
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-reports-tooling-${{ matrix.shard }}
+          path: test-reports-tooling-${{ matrix.shard }}.tar
+          retention-days: 7
+
+  advisory:
+    name: Complete advisory test workload
+    needs: build
+
+    # No application job depends on this job; findings and test failures retain
+    # their advisory status while complete-run time includes their actual work.
+    continue-on-error: true
+    runs-on: ubuntu-latest
+    services:
+      mariadb:
+        image: mariadb:10.11
+        env: *browser-database-env
+        ports: *browser-database-ports
+        options: *browser-database-options
+    env:
+      CI: true
+      TEST_DATABASE_ENABLED: 'true'
+    steps:
+      - *checkout
+      - *setup-node
+      - *install-dependencies
+      - name: Download this run's application build
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: *build-artifact
+      - *verify-build
+      - *prepare-database
+      - *cache-playwright
+      - *install-playwright
+      - name: Execute every advisory Node, content and browser test once
+        run: npm run docs:test:all -- --output-dir artifacts/advisory-tests
+      - name: Preserve actual advisory verdicts and output
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: advisory-test-reports
+          retention-days: 7
+          if-no-files-found: warn
+          path: |
+            artifacts/advisory-tests
+            test-results
+
+  # Collect native stage evidence even after failures; coverage/report replay consumes blobs rather than executing tests.
+  reports:
+    name: Collect reports and analyze
+    needs: [ build, test, browser, tooling, mysql ]
+    if: ${{ always() && !cancelled() }}
+    runs-on: ubuntu-latest
+    steps:
+
+      # Sonar retains complete history; verification jobs need only this exact source.
+      - name: Checkout source and analysis history
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - *setup-node
+      - *install-dependencies
+      - name: Download this run's generated inputs for report replay
+        if: needs.build.result == 'success'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: *build-artifact
+      - name: Collect all verification stages
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: test-reports-*
+          merge-multiple: true
+          path: .
+      - name: Restore each report archive's original paths
+        run: |
+          for archive in test-reports-*.tar; do
+            if [ -f "$archive" ]; then tar -xf "$archive"; fi
+          done
+      - name: Require every successful Vitest shard report
+        if: needs.test.result == 'success'
+        run: |
+          for project in database-free integration; do
+            for group in permissions migrations domains web; do
+              test -f "artifacts/vitest-blobs/$project-$group.json"
+            done
+          done
+          test -f artifacts/vitest-blobs/integration-permission-history.json
+      - name: Replay results and full-run coverage without executing tests
+        if: ${{ always() && needs.build.result == 'success' && hashFiles('artifacts/vitest-blobs/*.json') != '' }}
+        shell: bash
+        run: |
+          test "$(cat artifacts/application-build-sha.txt)" = "$GITHUB_SHA"
+          coverage_args=()
+          if [ "$SURVEYOR_TEST_TIER" = full ]; then coverage_args=(--coverage); fi
+          node node_modules/vitest/vitest.mjs run --config vitest.config.mts \
+            --merge-reports=artifacts/vitest-blobs --reporter=junit \
+            --outputFile.junit=artifacts/junit-vitest.xml "${coverage_args[@]}"
+      - name: Require successful complete-run coverage
+        if: inputs.tier == 'full' && needs.test.result == 'success'
+        run: test -s coverage/lcov.info
+      - name: Archive combined test reports
+        if: always()
+        run: |
+          mkdir -p artifacts coverage
+          tar -cf test-reports.tar artifacts coverage
+      - name: Upload combined test reports
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: test-reports
-          path: |
-            artifacts/junit-vitest.xml
-            artifacts/junit-playwright.xml
-            artifacts/playwright-report/
-            coverage/lcov.info
-            coverage/coverage-final.json
           retention-days: 7
-          compression-level: 9
           if-no-files-found: warn
-
+          path: test-reports.tar
       - name: Read package version
+        if: needs.test.result == 'success' && needs.browser.result == 'success' && needs.tooling.result == 'success' && needs.mysql.result == 'success'
         id: package
         run: |
           PACKAGE_VERSION=$(node -p "require('./package.json').version")
-          echo "version=${PACKAGE_VERSION}" >> "$GITHUB_OUTPUT"
-
+          echo "version=$PACKAGE_VERSION" >> "$GITHUB_OUTPUT"
       - name: SonarQube Scan
-        if: ${{ github.event_name == 'workflow_call' || github.ref == 'refs/heads/master' || github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/ts-migration' }}
-        uses: SonarSource/sonarqube-scan-action@master
+        if: ${{ needs.test.result == 'success' && needs.browser.result == 'success' && needs.tooling.result == 'success' && needs.mysql.result == 'success' && (github.event_name == 'workflow_call' || github.ref == 'refs/heads/master' || github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/ts-migration') }}
+        uses: SonarSource/sonarqube-scan-action@70bad232163b09d998ea0707ee80c0ec80798c16 # v8.5.1
         with:
-          args: >
+          args: >-
             -Dsonar.projectVersion=${{ steps.package.outputs.version }}
-            -Dsonar.junit.reportPaths=artifacts/junit-vitest.xml,artifacts/junit-playwright.xml
-            -Dsonar.javascript.lcov.reportPaths=coverage/lcov.info
+            -Dsonar.junit.reportPaths=artifacts/junit-vitest.xml,artifacts/junit-playwright-e2e-1.xml,artifacts/junit-playwright-e2e-2.xml,artifacts/junit-playwright-e2e-3.xml,artifacts/junit-playwright-e2e-4.xml,artifacts/junit-playwright-frontend.xml,artifacts/junit-playwright-e2e-1-authentication-disabled.xml
+            -Dsonar.javascript.lcov.reportPaths=${{ inputs.tier == 'full' && 'coverage/lcov.info' || '' }}
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
           SONAR_HOST_URL: ${{ secrets.SONAR_HOST_URL }}

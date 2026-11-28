@@ -1,0 +1,52 @@
+{
+  "schemaVersion": 1,
+  "declarationDirectory": "src/types",
+  "databaseServiceDirectory": "src/backend/modules/database/services",
+  "runtimeDatabaseAccess": {
+    "directory": "src/backend",
+    "dataSourceFile": "src/backend/modules/database/dataSource.ts",
+    "migrationDirectories": ["src/backend/migrations"],
+    "migrationHelperFiles": [
+      "src/backend/modules/database/utils/migrations/columns.ts",
+      "src/backend/modules/database/utils/migrations/metadata.ts",
+      "src/backend/modules/database/utils/migrations/permissionSchema.ts",
+      "src/backend/modules/database/utils/migrations/references.ts",
+      "src/backend/modules/database/utils/migrations/schemaCommands.ts"
+    ]
+  },
+  "requestOwnerDirectories": ["src/backend/controller", "src/backend/middleware", "src/backend/routes", "src/backend/modules/api"],
+  "requestErrorModules": ["src/backend/modules/lib/errors.ts"],
+  "classFamilyOwners": {
+    "src/backend/modules/database/entities/abstract/tracking.ts": "metadata",
+    "src/backend/modules/database/entities/abstract/profiles.ts": "metadata",
+    "src/backend/modules/database/entities/abstract/resources.ts": "metadata",
+    "src/backend/modules/database/entities/abstract/permissions.ts": "metadata",
+    "src/backend/modules/database/errors.ts": "errors",
+    "src/backend/modules/lib/errors.ts": "errors",
+    "src/backend/modules/permissions/errors.ts": "errors",
+    "src/backend/modules/activity/recommendations/errors.ts": "errors",
+    "src/backend/modules/help/errors.ts": "errors",
+    "src/backend/modules/api/errors.ts": "errors",
+    "src/frontend/app/transport/errors.ts": "errors",
+    "src/frontend/features/activity/recommendations/errors.ts": "errors"
+  },
+  "sourceExtensions": [".ts", ".mts", ".cts", ".vue"],
+  "sessionStagingOwner": {"file": "src/backend/modules/lib/identity/session.ts", "operation": "stageIdentitySession"},
+  "manualReview": [
+    "Apply the relative broad-suite allowance only from actual broad execution; never cancel active declared runs for agent allowance or estimate expiry. Ordinary work and one-test repair remain outside that clock; retain actual focused attempts across edits and agents, with at most three per test.",
+    "Apply Documentation Policy's optional task-profile discovery; verify declared scope and pass applicable profiles to delegates without requiring their presence or inferring approval.",
+    "Resolve every conflict with existing policies or approved designs directly with the maintainer before dependent edits.",
+    "Verify approval for potentially unintended consequences and every policy or design decision change.",
+    "Apply all six Development Policy approval fields, a direct decision question and policy link to every approval or conflict-resolving clarification; independently review the exact request and obtain root review before sending; a rejected or withdrawn question grants no approval.",
+    "Verify every maintainer question appears in the final answer with all outstanding requests and required explanations in full; commentary, question tools, files and earlier-question references are not substitutes.",
+    "Independently review the actual final-answer implementation plan as complete readable prose; links, saved files, YAML/JSON records, ID lists and short summaries are supplementary, not delivery. This checker cannot verify conversation channels or certify that the plan was presented.",
+    "Review current implemented owners, callers, reads, writes, authority and lifecycle effects against actual authorization and applicable requirements; use historical evidence only when relevant to the actual scope, without assuming a migration phase or prior artifact exists.",
+    "Shared files, libraries, stores or schemas do not prove unchanged responsibility; tests and agent-authored authorization records cannot supply missing maintainer approval.",
+    "Review new writable request-state mirrors, save interception, locks and common-admission writes before implementation; configured allowlists record existing boundaries and grant no permission for new callers, indirect aliases or expanded effects.",
+    "For substantive changes, independently reconstruct available requirements before author rationale, inspect the complete delta and real callers, challenge adverse cases and alternatives, reconcile material findings, and obtain fresh nonauthor review after a missed material deviation. Neither a review label nor this syntax checker certifies that work.",
+    "Review every authored file, class and method for substantive local explanations of role, feature/use cases, callers, inputs, results and relevant effects/failures; generic one-line labels are insufficient. Separate logical blocks independently of comment presence or complexity, explain meaningful steps and precede each full-line comment block with an empty line. Describe behavior without opaque requirement or evidence identifiers.",
+    "Consolidate type/interface contracts at properly scoped feature .d.ts owners; shared server/browser contracts belong in src/types/shared and test-only declarations in src/types/tests. Adopt one API definition with meaningful generated aliases and reference projections, never copied shapes. Distinct substantial implementations own files; mundane abstract/error families may share dedicated owners. Do not add executable forwarding facades or relocate duplicates. Large modules use cohesive subdomain folders; inspect navigation and long-term maintenance.",
+    "Verify controllers coordinate, feature modules own shared business implementation, locked authorization stays under the lock and services remain pure DBAL; review actual shared adoption at all matching callers.",
+    "Verify established behavior and run the cheapest appropriate production checks."
+  ]
+}

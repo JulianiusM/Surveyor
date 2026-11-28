@@ -1,0 +1,11 @@
+// Check the Vue server-rendering entry with Node types and shared browser-safe
+// component contracts. Vite's SSR build owns emitted server modules, and the
+// client entry remains outside this selected graph.
+{
+  "extends": "./tsconfig.frontend.json",
+  "compilerOptions": {
+    "types": ["node", "vite/client"]
+  },
+  "include": ["src/frontend/app/entry-server.ts", "src/frontend/**/*.vue", "src/types/shared/FrontendTypes.d.ts"],
+  "exclude": ["node_modules", "dist", "src/frontend/app/entry-client.ts"]
+}

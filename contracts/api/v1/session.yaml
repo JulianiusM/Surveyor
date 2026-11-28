@@ -1,0 +1,134 @@
+# Owns the shared application shell, session projection and deployment-compatibility API contracts.
+# Initial server documents and later browser requests consume these same locale, actor and context shapes.
+# Session/control admission and command checks remain server-owned; exposed context/CSRF evidence supports that boundary.
+# Runtime credentials and persistence/session implementation details are excluded from these generated public projections.
+schemas:
+  DeploymentView:
+    description: Current installed frontend build and separately reviewed API compatibility family.
+    type: object
+    additionalProperties: false
+    required: [buildId, apiCompatibility]
+    properties:
+      buildId: {type: string, minLength: 1, maxLength: 128}
+      apiCompatibility: {type: string, minLength: 1, maxLength: 128}
+  ApplicationShell:
+    description: Public presentation settings used by the existing navigation and footer; never the settings store.
+    type: object
+    additionalProperties: false
+    required: [version, imprintUrl, privacyPolicyUrl, localLoginEnabled, oidcEnabled, oidcName]
+    properties:
+      version: {type: string, minLength: 1}
+      imprintUrl: {type: string}
+      privacyPolicyUrl: {type: string}
+      localLoginEnabled: {type: boolean}
+      oidcEnabled: {type: boolean}
+      oidcName: {type: string}
+  SessionProfile:
+    $ref: ./common.yaml#/schemas/PublicProfileReference
+  SessionView:
+    type: object
+    additionalProperties: false
+    required: [kind, context, csrfToken, locale, activeProfile, profiles, loginUrl, logoutUrl, shell, deployment]
+    properties:
+      kind: {type: string, enum: [anonymous, account, guest]}
+
+      # Sessionless reads expose no synthetic visitor identity or security token.
+      # Existing logged-out sessions can still have the complete stored pair.
+      context: {type: [string, 'null'], minLength: 1, maxLength: 256}
+      csrfToken: {type: [string, 'null'], minLength: 1, maxLength: 256}
+
+      # Supported locales come from catalog discovery; adding a catalog never changes this contract.
+      locale: {$ref: './common.yaml#/schemas/LocaleTag'}
+      activeProfile:
+        oneOf:
+          - {$ref: '#/schemas/SessionProfile'}
+          - {type: 'null'}
+      profiles:
+        type: array
+        items: {$ref: '#/schemas/SessionProfile'}
+      loginUrl: {type: string, minLength: 1}
+      logoutUrl: {type: [string, 'null']}
+      shell: {$ref: '#/schemas/ApplicationShell'}
+      deployment: {$ref: '#/schemas/DeploymentView'}
+    oneOf:
+      - properties:
+          kind: {const: anonymous}
+          activeProfile: {type: 'null'}
+          profiles: {type: array, maxItems: 0}
+          logoutUrl: {type: 'null'}
+        required: [kind]
+      - properties:
+          kind: {enum: [account, guest]}
+
+          # Validated legacy identities receive read-only compatibility evidence;
+          # an authenticated projection can never downgrade to a null pair.
+          context: {type: string}
+          csrfToken: {type: string}
+        required: [kind]
+    allOf:
+      - oneOf:
+          - properties:
+              context: {type: string}
+              csrfToken: {type: string}
+            required: [context, csrfToken]
+          - properties:
+              context: {type: 'null'}
+              csrfToken: {type: 'null'}
+            required: [context, csrfToken]
+paths:
+  /session:
+    get:
+      operationId: getSession
+      x-surveyor-command: {retryPolicy: read, precondition: none}
+      summary: Read the current session without exposing credentials
+      security: []
+      parameters:
+        - $ref: "./common.yaml#/parameters/Locale"
+      responses:
+        "200":
+          description: Current authorized representation
+          headers:
+            X-Surveyor-Context:
+              schema:
+                type: string
+            Content-Language:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "./session.yaml#/schemas/SessionView"
+        default:
+          $ref: "./common.yaml#/responses/Problem"
+  /locale:
+    put:
+      operationId: setLocale
+      x-surveyor-command: {retryPolicy: reconcile-only, precondition: none}
+      summary: Choose a supported browser locale
+      security: []
+      parameters:
+        - $ref: "./common.yaml#/parameters/Context"
+        - $ref: "./common.yaml#/parameters/Locale"
+        - $ref: "./common.yaml#/parameters/Csrf"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "./common.yaml#/schemas/LocaleUpdate"
+      responses:
+        "200":
+          description: Current authorized representation
+          headers:
+            X-Surveyor-Context:
+              schema:
+                type: string
+            Content-Language:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "./session.yaml#/schemas/SessionView"
+        default:
+          $ref: "./common.yaml#/responses/Problem"

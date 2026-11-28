@@ -1,0 +1,20 @@
+// Check browser Vue/TypeScript against bundler imports and DOM APIs without
+// emitting files. Vite owns publication; the request-local SSR entry is checked
+// by its separate extension of this configuration.
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "lib": ["ES2024", "DOM", "DOM.Iterable"],
+    "types": ["vite/client"],
+    "rootDir": ".",
+    "noEmit": true,
+    "verbatimModuleSyntax": true,
+    "isolatedModules": true,
+    "experimentalDecorators": false,
+    "emitDecoratorMetadata": false
+  },
+  "include": ["src/frontend/**/*.ts", "src/frontend/**/*.vue", "src/types/shared/FrontendTypes.d.ts"],
+  "exclude": ["node_modules", "dist", "src/frontend/app/entry-server.ts"]
+}

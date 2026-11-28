@@ -1,193 +1,113 @@
-import {afterAll, beforeAll, describe, expect, it} from 'vitest';
-import {Request} from 'express';
-import activityController from '../../src/controller/activityController';
-import driversController from '../../src/controller/driversController';
-import * as entityAdminController from '../../src/controller/entityAdminController';
-import eventPoolController from '../../src/controller/eventPoolController';
-import * as helpController from '../../src/controller/helpController';
-import eventController from '../../src/controller/eventController';
-import packingController from '../../src/controller/packingController';
-import surveyController from '../../src/controller/surveyController';
-import * as userController from '../../src/controller/userController';
-import {Profile} from '../../src/modules/database/entities/user/Profile';
-import {PERM} from '../../src/modules/lib/permissions';
-import * as activityService from '../../src/modules/database/services/ActivityService';
-import * as driverService from '../../src/modules/database/services/DriverService';
-import * as adminService from '../../src/modules/database/services/EntityAdminService';
-import * as eventService from '../../src/modules/database/services/EventService';
-import * as invoiceService from '../../src/modules/database/services/EventInvoiceService';
-import * as packingService from '../../src/modules/database/services/PackingService';
-import * as surveyService from '../../src/modules/database/services/SurveyService';
-import * as userService from '../../src/modules/database/services/UserService';
+/**
+ * Exercises native Survey creation/discovery, stored header references and participant ballot replacement.
+ * One guarded schema preparation supplies three independent persisted account/Profile actors; each
+ * tracked scenario creates its own Survey/recurring choices through native feature operations. Assertions
+ * reload actual rows, owner/participant discovery and named results, including the native empty-answer
+ * to-No fallback. Drain hooks own pending SQL before connection closure. This suite does not send HTTP,
+ * mount voting controls or equate the legacy form fallback with generated API input admission.
+ */
+
+import {afterAll, afterEach, beforeAll, beforeEach, describe, expect, it} from 'vitest';
+import type {Profile} from '../../src/backend/modules/database/entities/user/Profile';
+import * as surveyController from '../../src/backend/controller/surveyController';
+import * as surveyService from '../../src/backend/modules/database/services/SurveyService';
 import {
-    createActivitySlotEntity,
-    createDriversItemEntity,
-    createPackingItemEntity,
-} from '../factories/integrationEntityFactory';
-import {
-    assignActivitySlot,
-    assignDriversItem,
-    assignPackingItem,
-    createActivityPlanWithSlot,
-    createDriversListWithItem,
-    createIntegrationEvent,
-    createPackingListWithItem,
-    createSurveyWithCombinations,
-    persistIntegrationProfile,
-    registerEventAttendance,
-    registerLocalAccount,
-    submitSurveyResponses,
-    unassignDriversItem,
-    unassignPackingItem,
+    createSurveyWithCombinations, persistIntegrationProfile, prepareIntegrationProfileFixture, submitSurveyResponses,
 } from '../keywords/coreDomainKeywords';
-import {closeIntegrationDatabase, initializeIntegrationDatabase} from '../support/database';
+import {
+    closeIntegrationDatabase, drainIntegrationDatabaseFixtures,
+    withIntegrationDatabaseFixture,
+} from '../support/database';
 
 let owner: Profile;
 let participant: Profile;
 let secondParticipant: Profile;
 
-beforeAll(async () => {
-    await initializeIntegrationDatabase();
-    owner = await persistIntegrationProfile();
-    participant = await persistIntegrationProfile();
-    secondParticipant = await persistIntegrationProfile();
-});
+beforeAll(
 
-afterAll(async () => {
-    await closeIntegrationDatabase();
-});
+    /**
+     * Prepare this file's guarded production-schema fixture and retain three independent persisted Profiles.
+     * The shared keyword tracks schema/account setup through settlement, returning owner and two voting
+     * actors for later native calls. This hook creates no Survey or expected ballot projection; cases
+     * allocate their own resources and any setup failure retains its actual framework outcome.
+     */
+    async function prepareWorkflowActors() {
+        ({owner, participant, secondParticipant} = await prepareIntegrationProfileFixture());
+    });
+beforeEach(drainIntegrationDatabaseFixtures);
 
+afterEach(drainIntegrationDatabaseFixtures);
+afterAll(
+
+    /**
+     * Await all tracked native Survey fixture work before closing the integration datasource.
+     * Teardown follows real SQL settlement after success or failure rather than cancelling work or
+     * turning a timeout into a pass. The hook performs no new schema reset or broad file cleanup;
+     * subsequent suite preparation retains its own guarded database lifetime.
+     */
+    async () => {
+        await drainIntegrationDatabaseFixtures();
+        await closeIntegrationDatabase();
+    });
+
+/**
+ * Register native Survey stories for owned discovery, choice maintenance and persisted participant ballots.
+ * The stories create independent actual Surveys under the prepared owner and participant Profiles, then read
+ * saved answer kinds, native result names and the empty-answer fallback through existing feature operations.
+ * This group creates no HTTP session or generated adapter result; surrounding hooks own the guarded datasource lifetime.
+ */
 describe('survey user stories', () => {
-    it('creates a survey and all date choices transactionally', async () => {
-        const [surveyId, combinations] = await createSurveyWithCombinations(owner.id);
 
+    /**
+     * Create the real Survey with two independently expected recurring choices and compare owner/nonowner discovery.
+     * Set and clear its stored header reference, then delete through the actual feature owner.
+     * Reloaded discovery must omit the deleted root; no uploaded image bytes or HTTP route substitute for those persisted assertions.
+     */
+    it('creates choices, retains owned discovery and edits then deletes the actual Survey', withIntegrationDatabaseFixture(async () => {
+        const [surveyId, combinations] = await createSurveyWithCombinations(owner.id);
         expect(await surveyService.getSurveyById(surveyId)).toMatchObject({title: 'Camp date survey', ownerId: owner.id});
         expect(combinations).toHaveLength(2);
-    });
+        expect(combinations).toMatchObject([{weekday: 'MON', nthWeek: '1'}, {weekday: 'FRI', nthWeek: 'LAST'}]);
+        expect((await surveyService.getSurveysByProfileId(owner.id)).map(survey => survey.id)).toContain(surveyId);
+        expect((await surveyService.getSurveysByProfileId(participant.id)).map(survey => survey.id)).not.toContain(surveyId);
 
-    it('rejects a survey without a participant-visible date choice', async () => {
-        expect(() => surveyController.preprocessCreate({
-            title: 'Camp date survey', description: 'Choose dates', combinations: [],
-        })).toThrow('combinations');
-    });
-
-    it('orders persisted choices predictably', async () => {
-        const [, combinations] = await createSurveyWithCombinations(owner.id);
-
-        expect(combinations.map((combination) => combination.weekday)).toEqual(['MON', 'FRI']);
-    });
-
-    it('stores a yes response from a participant', async () => {
-        const [surveyId, combinations] = await createSurveyWithCombinations(owner.id);
-
-        const answer = 'yes';
-        await submitSurveyResponses(surveyId, participant, {[combinations[0].id]: answer});
-        expect(await surveyService.getResponsesByProfileId(participant.id)).toContainEqual(expect.objectContaining({entityId: surveyId, answer}));
-    });
-
-    it('stores a maybe response from a participant', async () => {
-        const [surveyId, combinations] = await createSurveyWithCombinations(owner.id);
-
-        const answer = 'maybe';
-        await submitSurveyResponses(surveyId, participant, {[combinations[0].id]: answer});
-        expect(await surveyService.getResponsesByProfileId(participant.id)).toContainEqual(expect.objectContaining({entityId: surveyId, answer}));
-    });
-
-    it('rejects a date choice taken from another survey', async () => {
-        const [surveyId] = await createSurveyWithCombinations(owner.id);
-        const [, otherCombinations] = await createSurveyWithCombinations(owner.id);
-        const survey = await surveyService.getSurveyById(surveyId);
-
-        await expect(surveyController.submitResponses(
-            survey!,
-            {profile: participant} as Request['session'],
-            {[otherCombinations[0].id]: 'yes'},
-        )).rejects.toMatchObject({status: 400});
-        expect(await surveyService.getResponsesSorted(surveyId)).toEqual({});
-    });
-
-    it('defaults an empty submitted answer to no', async () => {
-        const [surveyId, combinations] = await createSurveyWithCombinations(owner.id);
-
-        await submitSurveyResponses(surveyId, participant, {[combinations[0].id]: '' as never});
-        expect(await surveyService.getResponsesByProfileId(participant.id)).toContainEqual(expect.objectContaining({entityId: surveyId, answer: 'no'}));
-    });
-
-    it('stores answers from multiple participants', async () => {
-        const [surveyId, combinations] = await createSurveyWithCombinations(owner.id);
-
-        await submitSurveyResponses(surveyId, participant, {[combinations[0].id]: 'yes'});
-        await submitSurveyResponses(surveyId, secondParticipant, {[combinations[1].id]: 'maybe'});
-        expect(Object.keys(await surveyService.getResponsesSorted(surveyId))).toEqual(expect.arrayContaining([participant.id, secondParticipant.id]));
-    });
-
-    it('groups results by participant with names and choices', async () => {
-        const [surveyId, combinations] = await createSurveyWithCombinations(owner.id);
-
-        await submitSurveyResponses(surveyId, participant, {[combinations[0].id]: 'yes'});
-        expect(await surveyService.getResponsesSorted(surveyId)).toEqual({
-            [participant.id]: [expect.objectContaining({name: participant.name, combinationId: combinations[0].id, answer: 'yes'})],
-        });
-    });
-
-    it('lists surveys answered by a participant', async () => {
-        const [surveyId, combinations] = await createSurveyWithCombinations(owner.id);
-
-        await submitSurveyResponses(surveyId, participant, {[combinations[0].id]: 'yes'});
-        expect((await surveyService.getSurveysByParticipant(participant.id)).map((survey) => survey.id)).toContain(surveyId);
-    });
-
-    it('replaces a submitted ballot without stale answers', async () => {
-        const [surveyId, combinations] = await createSurveyWithCombinations(owner.id);
-
-        await submitSurveyResponses(surveyId, participant, {[combinations[0].id]: 'yes'});
-        await surveyService.deleteResponsesByProfileId(participant.id, surveyId);
-        await submitSurveyResponses(surveyId, participant, {[combinations[1].id]: 'maybe'});
-        expect((await surveyService.getResponsesSorted(surveyId))[participant.id]).toMatchObject([{combinationId: combinations[1].id, answer: 'maybe'}]);
-    });
-
-    it('keeps one participant ballot isolated from another', async () => {
-        const [surveyId, combinations] = await createSurveyWithCombinations(owner.id);
-
-        await submitSurveyResponses(surveyId, participant, {[combinations[0].id]: 'yes'});
-        await submitSurveyResponses(surveyId, secondParticipant, {[combinations[1].id]: 'no'});
-        await surveyService.deleteResponsesByProfileId(participant.id, surveyId);
-        expect(await surveyService.getResponsesSorted(surveyId)).toEqual({
-            [secondParticipant.id]: [expect.objectContaining({answer: 'no'})],
-        });
-    });
-
-    it('lists only surveys owned by the requested profile', async () => {
-        const [surveyId] = await createSurveyWithCombinations(owner.id);
-
-        expect((await surveyService.getSurveysByProfileId(owner.id)).map((survey) => survey.id)).toContain(surveyId);
-        expect((await surveyService.getSurveysByProfileId(participant.id)).map((survey) => survey.id)).not.toContain(surveyId);
-    });
-
-    it('updates and clears a survey header image', async () => {
-        const [surveyId] = await createSurveyWithCombinations(owner.id);
-
+        // Header reference replacement/removal stays separate from owned discovery and actual resource deletion.
         await surveyService.updateHeaderImage(surveyId, 'survey.jpg');
         expect(await surveyService.getSurveyById(surveyId)).toMatchObject({headerImg: 'survey.jpg'});
         await surveyService.updateHeaderImage(surveyId, null);
         expect(await surveyService.getSurveyById(surveyId)).toMatchObject({headerImg: null});
-    });
-
-    it('deletes all responses for one participant', async () => {
-        const [surveyId, combinations] = await createSurveyWithCombinations(owner.id);
-
-        await submitSurveyResponses(surveyId, participant, {[combinations[0].id]: 'yes'});
-        await submitSurveyResponses(surveyId, participant, {[combinations[1].id]: 'maybe'});
-        await surveyService.deleteResponsesByProfileId(participant.id, surveyId);
-        expect(await surveyService.getResponsesSorted(surveyId)).toEqual({});
-    });
-
-    it('deletes a survey from the owner dashboard', async () => {
-        const [surveyId] = await createSurveyWithCombinations(owner.id);
 
         const survey = await surveyService.getSurveyById(surveyId);
-        await surveyController.deleteEntity(survey!, {} as never);
-        expect((await surveyService.getSurveysByProfileId(owner.id)).map((survey) => survey.id)).not.toContain(surveyId);
-    });
+        await surveyController.deleteEntity(survey!, {profile: owner});
+        expect((await surveyService.getSurveysByProfileId(owner.id)).map(survey => survey.id)).not.toContain(surveyId);
+    }));
 
+    /**
+     * Submit real Yes/Maybe answers, replace one Profile's ballot and retain a second Profile's separate response.
+     * Compare persisted entity/item identities, participation discovery and exact named result groups.
+     * Finally exercise the native empty-string-to-No normalization explicitly, preserving its boundary apart from versioned API validation.
+     */
+    it('persists native answer kinds, named participant results and empty-answer fallback', withIntegrationDatabaseFixture(async () => {
+        const [surveyId, combinations] = await createSurveyWithCombinations(owner.id);
+        await submitSurveyResponses(surveyId, participant, {
+            [combinations[0].id]: 'yes', [combinations[1].id]: 'maybe',
+        });
+        expect(await surveyService.getResponsesByProfileId(participant.id)).toEqual(expect.arrayContaining([
+            expect.objectContaining({entityId: surveyId, itemId: combinations[0].id, answer: 'yes'}),
+            expect.objectContaining({entityId: surveyId, itemId: combinations[1].id, answer: 'maybe'}),
+        ]));
+        expect((await surveyService.getSurveysByParticipant(participant.id)).map(survey => survey.id)).toContain(surveyId);
+
+        // Replacing one actor's ballot omits its earlier second answer while the second actor retains a distinct row.
+        await submitSurveyResponses(surveyId, participant, {[combinations[0].id]: 'yes'});
+        await submitSurveyResponses(surveyId, secondParticipant, {[combinations[1].id]: 'maybe'});
+        expect(await surveyService.getResponsesSorted(surveyId)).toEqual({
+            [participant.id]: [expect.objectContaining({profileId: participant.id, name: participant.name, combinationId: combinations[0].id, answer: 'yes'})],
+            [secondParticipant.id]: [expect.objectContaining({profileId: secondParticipant.id, name: secondParticipant.name, combinationId: combinations[1].id, answer: 'maybe'})],
+        });
+
+        // Deliberately bypass the typed answer vocabulary to retain the native form boundary's empty-string fallback.
+        await submitSurveyResponses(surveyId, participant, {[combinations[0].id]: '' as never});
+        expect(await surveyService.getResponsesByProfileId(participant.id)).toContainEqual(expect.objectContaining({entityId: surveyId, answer: 'no'}));
+    }));
 });

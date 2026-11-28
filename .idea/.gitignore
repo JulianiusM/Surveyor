@@ -1,8 +1,15 @@
+# Keeps workstation-only WebStorm state outside the shared project configuration.
+# Shelved edits, workspace choices, HTTP-client history and datasource local storage remain
+# local, while sibling versioned IDE XML files describe the shared project setup.
+# Repository-wide application outputs and credentials are excluded by the root .gitignore.
+
 # Default ignored files
 /shelf/
 /workspace.xml
+
 # Editor-based HTTP Client requests
 /httpRequests/
+
 # Datasource local storage ignored files
 /dataSources/
 /dataSources.local.xml

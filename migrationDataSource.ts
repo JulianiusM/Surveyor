@@ -1,8 +1,17 @@
-import {DataSource} from "typeorm";
-import {entities, migrations, subscribers} from "./src/modules/database/__index__";
+/**
+ * Configures the TypeORM command-line datasource used by source-checkout schema and migration commands.
+ * scripts/runMigration.ts first loads application settings and supplies the DB_* environment values;
+ * this module combines those values with the generated entity/migration/subscriber registry.
+ * Construction does not synchronize a schema. The command owner must verify its target before running
+ * a schema-changing action; ordinary application startup uses its separate settings-backed datasource.
+ */
+
+import {DataSource} from 'typeorm';
+import {entities, migrations, subscribers} from './src/backend/modules/database/__index__';
+import type {Settings} from './src/types/server/SettingsTypes';
 
 export const AppDataSource = new DataSource({
-    type: (process.env.DB_TYPE as "mariadb" | "mysql") || 'mysql',
+    type: (process.env.DB_TYPE as Settings['dbType']) || 'mysql',
     host: process.env.DB_HOST || 'localhost',
     port: parseInt(process.env.DB_PORT || '3306'),
     username: process.env.DB_USER || 'root',
@@ -10,6 +19,7 @@ export const AppDataSource = new DataSource({
     database: process.env.DB_NAME || 'test',
     entities: entities,
     migrations: migrations,
+    migrationsTransactionMode: 'each',
     subscribers: subscribers,
     synchronize: false,
 });

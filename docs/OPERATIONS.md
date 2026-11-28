@@ -5,11 +5,11 @@ documentation-metadata
 audience: operators; site reliability engineers; incident responders; maintainers
 owner: application operators
 status: current
-last-verified: 2026-09-16
+last-verified: 2026-10-28
 verification-baseline: docs-baseline-2026-09-05-d00
-verification-scope: archival startup, hourly execution, recovery, logging, and file-retention boundary source review; invoice correction and retraction lifecycles, refreshed submission history, and takeover overview dialogs; organizer-entered shared costs, repeat invoice submissions, visible payment feedback, and share breakdown dialogs; named SMTP recipients, asynchronous invoice review notification delivery, confirmed progress feedback, and complete saved-share PDF export; consistent per-participant rounding, reconciliation totals, and long takeover-list layout; invoice factor and settlement migrations, signed payment carry-forward, rollback snapshots, settlement email controls, receipt delivery, and upload recovery; D04 accepted from source review and deployment-practice confirmation for release contents, bootstrap, sessions, proxy behavior, health, logs, persistent files, SMTP/OIDC, retention, backup, restore, and service management; D06 invoice-proof privacy, storage, and retention linkage verified; controlled execution tracked separately in D04V
-source-anchors: src/modules/entityArchival.ts; src/modules/database/services/EntityLifecycleService.ts; src/migrations/1789862400000-AddEntityArchival.ts; src/migrations/1789689600000-AddInvoiceRetraction.ts; src/migrations/1789603200000-AddOrganizerInvoices.ts; src/public/js/shared/alerts.ts; src/public/js/notifications.ts; src/routes/event.ts; src/migrations/1789516800000-AddInvoiceShareRounding.ts; src/modules/lib/invoiceSettlementEmail.ts; src/migrations/1789430400000-AddInvoiceSettlementSnapshots.ts; src/migrations/1789344000000-AddInvoicePoolFactors.ts; .github/workflows/release.yml; package.json; docs/user-guide/INVOICE_POOLS.md; src/server.ts; src/app.ts; src/modules/settings.ts; src/modules/database/dataSource.ts; src/modules/invoiceRetention.ts; src/modules/database/services/EventInvoiceService.ts; src/modules/lib/fileCommons.ts; src/modules/lib/pdf.ts; src/controller/helpController.ts; src/controller/eventPoolController.ts; src/modules/email.ts; src/modules/oidc.ts
-next-review: D04V
+verification-scope: approved precise access-log secret redaction, upload fault diagnostics and OIDC controls reconciled with current source; prior proof-retention and deployment guidance retained; no live-provider or deployment certification
+source-anchors: src/backend/modules/entityArchival.ts; src/backend/modules/database/services/EntityLifecycleService.ts; src/backend/modules/invoice/settlement/settlementEmail.ts; .github/workflows/release.yml; package.json; src/backend/server.ts; src/backend/app.ts; src/backend/modules/lib/transport/http.ts; src/backend/modules/api/transport.ts; src/backend/modules/api/problem.ts; src/backend/modules/settings.ts; src/backend/modules/database/dataSource.ts; src/backend/modules/invoice/proofs/retention.ts; src/backend/modules/database/services/EventInvoiceService.ts; src/backend/modules/lib/files/fileCommons.ts; src/backend/modules/lib/files/pdf.ts; src/backend/controller/helpController.ts; src/backend/controller/eventPoolController.ts; src/backend/modules/email.ts; src/backend/modules/oidc.ts; src/backend/modules/identity/; docs/UPGRADING.md; src/backend/modules/invoice/operations/invoiceOperations.ts; src/backend/modules/invoice/calculation/calculation.ts; src/frontend/composables/commands/command.ts; src/frontend/composables/commands/feedback.ts; src/frontend/features/finance/
+next-review: release-layout-or-operational-procedure-change
 -->
 
 This runbook covers one production Surveyor instance deployed from the release archive. Read the
@@ -19,7 +19,10 @@ separate [upgrade procedure](UPGRADING.md) for an existing instance.
 ## Operational model
 
 A Surveyor release archive contains the compiled application in `dist/`, its matching `docs/` and `fonts/`, and the
-production dependency manifests. It does not replace the need for:
+production dependency manifests. Express serves the application and its compiled frontend assets from this same
+release; production requires no Vite development server or separate frontend asset service. Keep server rendering,
+fingerprinted client files, generated contracts, language catalogs and reviewed Help together with their matching
+production dependencies. The archive does not replace the need for:
 
 - A protected external settings file.
 - A prepared MariaDB schema.
@@ -97,6 +100,12 @@ A valid release root contains at least:
 
 ```text
 dist/
+  backend/server.js
+  frontend-server/entry-server.mjs
+  public/app/.vite/manifest.json
+  public/app/assets/
+  api-contracts/
+  common/localization/generated/
 docs/
 fonts/
 package.json
@@ -104,7 +113,10 @@ package-lock.json
 .npmrc
 ```
 
-The `docs/user-guide/` directory must be present because the application serves it as in-app help.
+The `docs/user-guide/` directory and its reviewed language corpora/assets must be present because the application
+serves them as in-app help. `dist/api-contracts/` contains the generated contract description, operation manifest and
+server validators; the language resources and manifest are packaged under `dist/common/localization/generated/`.
+Install the entire release rather than copying individual server files or client chunks from another build.
 
 ### 3. Install runtime dependencies
 
@@ -117,6 +129,14 @@ chown -R root:root /opt/surveyor/releases/vX.Y.Z
 
 After dependency installation, the versioned runtime tree is made read-only to the service account. Do not run a build in the release directory. The archive already contains the compiled output, and its package manifest
 is stripped of development dependencies.
+
+The application detects a changed frontend build through normal session refresh. Compatible edits already open in
+the browser may finish. Only eligible dynamic content pages, currently Overview, Packing/Drivers/Survey/Activity detail, and Event
+detail/admin, can reload automatically when clean and idle. Creation, duplication, user-management, Help and static error/completion pages
+retain deliberate recovery, even when untouched. Draft/pending/unknown and loop guards still apply. A missing client
+chunk or incompatible command retains mounted drafts for deliberate recovery rather than automatically replaying
+writes. Operators do not maintain an old-asset directory. Users with unsaved or uncertain work should review the
+displayed recovery choices before reloading. Session/security revalidation and periodic content reads are unchanged.
 
 ### 4. Attach persistent files
 
@@ -137,7 +157,7 @@ At minimum, review:
 - Public URL and listening port.
 - Stable session secret.
 - Database target and password.
-- Local/OIDC sign-in mode.
+- Local/OIDC sign-in mode and explicit OIDC email-linking/rebinding choices.
 - SMTP relay and sender.
 - Relative persistent paths and invoice retention.
 - Imprint and privacy-policy URLs.
@@ -175,7 +195,7 @@ WorkingDirectory=/opt/surveyor/current
 Environment=NODE_ENV=production
 Environment=TZ=UTC
 Environment=SETTINGS_FILE=/etc/surveyor/settings.csv
-ExecStart=/usr/bin/node dist/server.js
+ExecStart=/usr/bin/node dist/backend/server.js
 Restart=on-failure
 RestartSec=5s
 TimeoutStopSec=30s
@@ -293,9 +313,17 @@ Suggested probes:
 Surveyor writes startup, request, retention, archival, email, and error output to standard output/error. Under systemd, collect it
 from the journal or forward it to the normal centralized logging system.
 
-The request logger includes request paths. Account activation, password reset, invitations, and personal access can use
-tokens in paths. Restrict log access, redact tokens before exporting logs, and apply an approved retention period. Do
-not paste unredacted request URLs into tickets or public channels.
+The application request logger retains the existing method, URL, status, response length and timing. It replaces only
+known secret values with `[REDACTED]` in their original positions: guest-login, activation and password-reset path tokens;
+provider-callback code/state/token query values; password-reset query tokens; and Event registration-link tokens. The same
+projection inspects nested `next` and `returnTo` destinations. Route names, ordinary identifiers, harmless query values,
+field order, separators and encoding outside a secret remain diagnostic evidence, including on rejected or unmatched
+requests. Logging does not alter the actual request or remove whole queries.
+
+This protection covers the application access logger. Reverse proxies, collectors and earlier logs can still contain
+original URLs; verify their handling separately with synthetic links. Restrict log access and exports, and apply the
+approved retention/incident policy to existing material. The application does not rewrite or erase historical logs.
+Do not paste secret-bearing request URLs into tickets or public channels.
 
 Useful commands:
 
@@ -357,7 +385,7 @@ Backup copies of invoice proofs are separate retained copies. Apply the same pri
 retention and disposal.
 
 For the participant- and organizer-visible invoice lifecycle, proof-access boundary, and settlement workflow, see
-[Invoice Pools and Payments](user-guide/INVOICE_POOLS.md#privacy-proof-access-storage-and-retention).
+[Invoice Pools and Payments](user-guide/en/INVOICE_POOLS.md#privacy-proof-access-storage-and-retention).
 
 ### Invoice pool factors, rebates, and recalculation
 
@@ -367,20 +395,22 @@ The rounding migration adds **Round base shares up**, enabled by default, and ma
 recalculation while preserving stored shares and payments. Every participant base rounds in the selected direction;
 the preview exposes the intentional cent surplus or shortfall and reconciles invoice reimbursements separately from
 pool costs. A net settlement total can therefore be much smaller than the full invoice total.
-Apply them through the matching release's settings-aware migration wrapper before starting the new application, following
-[Database and Migrations](DATABASE.md#upgrade-an-existing-database). Existing assignment factors default to `1`.
-Migration does not replace stored shares or send settlement notifications. Existing Paid flags are retained and existing
+The baseline includes their resulting schema. Follow the current [upgrade procedure](DATABASE.md#upgrade-an-existing-database)
+for later migrations. Existing assignment factors default to `1`. The released migrations retained stored shares and
+sent no settlement notifications. Existing Paid flags are retained and existing
 payment credits start at zero; the next recalculation recognizes paid amounts from those saved flags.
 
-The organizer-expense feature also requires `1789603200000-AddOrganizerInvoices.ts` before the new release starts.
-It adds the recorder profile and name snapshot to invoice records. Organizer expenses have no participant registration,
-can omit proof, and enter accepted shared costs immediately; they never reimburse the recorder through personal
-invoice credit. An authorized organizer does not need to attend the event to record one. Adding an expense after
+The baseline includes the recorder profile and name snapshot introduced by
+`1789603200000-AddOrganizerInvoices.ts`. Organizer expenses can omit proof and enter
+accepted shared costs immediately. They may optionally identify an eligible participant who paid; that participant's
+invoice history and the pool's invoice-credit setting apply. Without participant attribution, the expense creates no
+personal invoice credit. Recorder attribution remains separate and does not itself grant personal invoice credit.
+An authorized organizer does not need to attend the event to record one. Adding an expense after
 closure preserves existing shares/payments and requires explicit recalculation. Deleting the recorder profile clears
 its audit relation but retains the recorded name. Back up these financial records and any optional proofs together.
 
-Apply `1789689600000-AddInvoiceRetraction.ts` before enabling the revised invoice lifecycle. It adds the retained
-Retracted status without rewriting existing invoice or settlement records. Organizers can confirm corrections or
+The baseline includes the retained Retracted status introduced by
+`1789689600000-AddInvoiceRetraction.ts`. Organizers can confirm corrections or
 rejections of Accepted and Closed participant invoices and organizer expenses. Those saved cost changes require
 recalculation for a closed pool; existing payments remain available as settlement credits. Participants can retract
 only their own unreviewed invoice, retaining its details and proof. Retraction advances the pool revision without
@@ -409,31 +439,76 @@ differences; no money moves. Payment-status notification behavior is separate fr
 Automatic invoice retention updates cost totals while preserving historical settlement shares. It does not itself mark
 a closed pool for recalculation. Recalculating later uses only retained invoice records, so coordinate retention and
 settlement review with organizers before costs needed for a revised calculation expire.
+Proof cleanup uses the durable ownership ledger after record removal commits; unlink failure remains retry work rather
+than reversing a completed command. Storage-root failures retain ownership evidence for later inspection/retry.
 Signed rebates may produce credits owed to participants. Surveyor records those amounts but never transfers money.
 
 Invoice upload success confirms persistence and does not wait for confirmation email delivery. If a user reports an
 uncertain upload outcome, have them check **Your invoice history** before retrying. Investigate repeated slow uploads
 through proxy request limits, storage latency, application errors, and database connectivity. Review SMTP logs separately
 when a persisted invoice has no receipt email.
-After confirmed success, the participant form clears the invoice details and proof and briefly stays locked while the
-page automatically refreshes to the saved invoice history. The invoice sections reopen and retain the available pool
-selection for another upload. An uncertain outcome intentionally stays locked until the participant checks history.
+Expected file-type or malformed multipart rejections remain client errors; an oversized upload receives HTTP 413.
+Storage/allocation faults receive a generic server error, with an `[api]` diagnostic containing the request correlation
+identifier and `UploadStorageError` category. Match that identifier when investigating infrastructure. Raw filesystem
+paths, uploaded contents and arbitrary parser details are not included in that bounded diagnostic. A server error does
+not prove that every upload-related effect failed; inspect saved state before deliberately retrying.
+After confirmed success, the participant form clears the completed invoice details and proof while retaining an
+eligible pool. Required invoice-history reads refresh in the same document. An uncertain outcome retains the draft
+and requires saved-history inspection and acknowledgement before another submission.
 
 Acceptance, rejection, and closure also finish their database change before starting email delivery. A slow or failed
 SMTP connection does not delay their success response or reverse the saved review. Delivery runs in the application
 process without a persisted outbox; inspect the saved invoice or payment state before retrying any financial action.
 Do not repeat a review to retry an email. Settlement notices can be requested separately with **Send settlement emails**.
 
-Pool actions show immediate progress and a further status message after five seconds while awaiting server confirmation.
-Transient result notices disappear after ten seconds; ongoing progress and stale-calculation notices remain visible.
-Payment feedback appears above the ledger even if filtering removes the updated row. The Paid switch reflects the last
-confirmed state while saving; use the saved status rather than the switch's initial click position when investigating.
+Pool controls retain their pending state through server confirmation and required follow-up reads. Keep the page open
+and do not repeat an action while it is pending. Transient result notices disappear after ten seconds; unresolved
+outcomes and stale-calculation conditions remain visible.
+Settlement actions open a confirmation dialog for the saved payment or refund amount. The ledger keeps its last
+confirmed status while the command is pending. Shared page/dialog feedback survives changes to filtered rows;
+investigate the saved status and inspect uncertain results before attempting another settlement action.
 For slow pool loads, inspect database connectivity, query duration, and resource usage separately from SMTP. Pool relation
 reads use a consistent database snapshot; do not change transaction isolation or bypass revision checks as a workaround.
 
-Authorized organizers can use **Export as PDF** to download all saved shares as portrait A4 pages. The export includes
+Authorized organizers can choose **Export shares PDF with example** or **Export shares PDF without example**
+to download all saved shares as portrait A4 pages. The export includes
 current recorded payments and indicates pending recalculation; screen filters do not limit its contents. Treat exported
 copies as sensitive financial data with an appropriate storage and deletion policy.
+
+## Invoice proof reconciliation
+
+Use the matching source checkout with development dependencies and the service's `SETTINGS_FILE`. Stop the application,
+take a verified paired database/files backup, and verify the effective database and canonical `INVOICE_DIR` before
+continuing. This is an offline maintenance operation; `--offline` is the operator's explicit acknowledgement that the
+application is stopped. It is not a detector for another running process or a multiple-replica coordination mechanism.
+
+Create a new, protected inventory without overwriting earlier evidence:
+
+```bash
+npm run proof:reconcile -- --offline --expected-database surveyor --mode inventory --recovery-days 30 --output /protected/proof-manifest.json
+```
+
+Replace the example database and output with the verified target. Review the candidate manifest before selecting it.
+Live invoice and ledger references protect files; symlinks, nonregular or ambiguous entries require inspection. The
+manifest binds the database, canonical root, byte identities and recovery window. It can contain private stored paths
+and belongs with restricted maintenance evidence, never in the repository or public Help.
+
+Quarantine only the reviewed manifest, then keep it for recovery:
+
+```bash
+npm run proof:reconcile -- --offline --expected-database surveyor --mode quarantine --manifest /protected/proof-manifest.json
+```
+
+The command rechecks references and byte identity, records durable intent and transfers bytes without overwriting a
+destination. Recovery copies live under `.proof-quarantine` within the proof root and require hard-link support on that
+filesystem. An unsupported or failed transfer retains its source/recovery evidence for inspection and retry.
+Repeat the same command to resume interrupted work. No neighboring file is selected by a manifest entry.
+
+Use `--mode restore` with that same manifest to recover quarantined bytes without overwriting a newer file. A restored
+orphan remains explicitly preserved from automatic cleanup. Use `--mode purge` only after the recorded recovery window
+has elapsed and the exact manifest's final removal is authorized. Purge is explicit; it is not an automatic startup
+directory purge. Both actions reuse the lifecycle owner's locks, confinement and retry handling. Keep the application
+stopped until the maintenance action finishes, then validate normal proof reads before resuming service.
 
 ## Mail and sign-in smoke tests
 
@@ -456,6 +531,26 @@ For each enabled sign-in mode:
   confirm the provider return path.
 - Mixed: confirm both choices remain visible and usable.
 
+### Operator-controlled OIDC email linking
+
+Review the [two email-linking settings](CONFIGURATION.md#authentication) whenever a provider is introduced or its
+email policy changes. Both default to false, including after an upgrade when the keys are absent. Existing exact
+provider-identity matches continue working; retaining the former automatic email fallback requires an explicit
+`OIDC_LINK_BY_EMAIL=true` choice and a service restart.
+
+The operator is responsible for deciding whether the provider proves email ownership and prevents unsafe enrollment
+or address reuse. An explicit email-linking choice is respected without an additional `email_verified` veto.
+Replacing an existing provider binding requires the separate `OIDC_ALLOW_EMAIL_REBINDING=true` choice as well;
+enabling it permits the same matching email to transfer that account to a different provider identity.
+
+Use controlled accounts to check the selected policy before admitting users:
+
+- With email linking off, confirm an established provider identity still signs in and an unknown identity does not
+  adopt a local account merely because its email matches. New accounts retain the existing synthetic-contact-email
+  provisioning behavior in this mode, so do not expect their mail at the provider address.
+- With linking on and rebinding off, confirm first linking works and a conflicting stored provider binding is rejected.
+- If rebinding is deliberately enabled, confirm the intended replacement and subsequent exact-identity login.
+
 Never perform production smoke tests with real participant addresses unless the notification is expected and approved.
 
 ## Post-start validation
@@ -475,12 +570,17 @@ Complete all checks before ending a maintenance window:
 11. The active release version shown by the application matches the change record.
 12. Database, upload filesystem, certificate, and backup monitors are green.
 
+For a page that uses the Vue frontend, also check its emitted scripts/styles and one actual interaction after browser
+initialization. Confirm that the expected controls become usable, no startup notice or asset-load error remains, and
+Help links/search work in each enabled interface language. Server-rendered HTML alone does not prove that browser
+initialization or commands work. These checks supplement the enabled sign-in/provider and delivery checks above.
+
 Remove disposable test data according to normal application and retention procedures.
 
 ## Backup procedure
 
-Take a consistent backup before every upgrade and on the normal schedule. Stopping the service is the supported way to
-keep database records and uploaded files synchronized during the snapshot.
+Take consistent backups on the normal schedule. Take a consistent pre-upgrade backup if you need an exact restore point.
+Stop the service during a snapshot to keep database records and uploaded files synchronized.
 
 ### 1. Prepare credentials and destination
 
@@ -621,6 +721,13 @@ retention policy.
 
 Treat `/healthz` as basic HTTP liveness. Check MariaDB, disk capacity, application errors, SMTP, OIDC, and the reverse
 proxy independently.
+
+### A frontend page cannot finish loading after a release change
+
+Check that the server renderer, current manifest, client scripts/styles, generated contracts and language resources all
+come from the same release. Review browser asset failures and proxy responses as well as application logs. Preserve
+unsaved input and review any uncertain command against current saved data before refreshing; do not resend a creation
+or upload merely because its response was lost. Reinstall the coherent release when files are missing or mismatched.
 
 ## Decommissioning
 

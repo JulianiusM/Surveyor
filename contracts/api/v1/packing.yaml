@@ -1,0 +1,1147 @@
+# Owns Packing list API content, shared assignments, needed-by-everyone state and list administration workflows.
+# Both runtimes derive their item, counter, creation and command contracts from these named definitions.
+# Common metadata/root creation fields reference neutral shared owners; Packing-specific initial/copied items remain here.
+# The server owns capacity and mutation admission; a browser's personal Packed checklist remains its separate local state.
+schemas:
+  PackingCreateEntry:
+    $ref: ./common.yaml#/schemas/NormalizedPermissionCreationEntry
+  PackingResourceEntry:
+    $ref: ./common.yaml#/schemas/EntityResourceEntry
+  PackingAssignee:
+    $ref: ./common.yaml#/schemas/ListAssignee
+  PackingItemView:
+    description: Readable item content. Editing context is optional; Everyone rows omit the personal roster context.
+    type: object
+    additionalProperties: false
+    required:
+      - id
+      - title
+      - description
+      - position
+      - requiredByAll
+      - maxAssignees
+      - assignedCount
+      - selfAssigned
+    properties:
+      id:
+        $ref: ./common.yaml#/schemas/Uuid
+      title:
+        type: string
+      description:
+        type:
+          - string
+          - "null"
+      position:
+        $ref: ./common.yaml#/schemas/position
+      requiredByAll:
+        type: boolean
+      maxAssignees:
+        type:
+          - integer
+          - "null"
+      assignedCount:
+        type: integer
+        minimum: 0
+      selfAssigned:
+        type: boolean
+      assignees:
+        type: array
+        items:
+          $ref: "#/schemas/PackingAssignee"
+      hiddenParticipantCount:
+        type: integer
+        minimum: 0
+        description: Distinct omitted Profiles in this actual item roster, after permitted own rows. Absent on Everyone rows.
+      blockedActions:
+        $ref: ./common.yaml#/schemas/ListItemBlockedActions
+      capabilities:
+        type: object
+        additionalProperties: false
+        required:
+          - showTitleEdit
+          - showCapacityEdit
+          - editTitle
+          - editDescription
+          - editCapacity
+          - editRequired
+          - removeItem
+          - removeAssignments
+        properties:
+          showTitleEdit:
+            type: boolean
+            description: Title-control visibility; command authorization is independently editTitle.
+          showCapacityEdit:
+            type: boolean
+            description: Capacity-control visibility; command authorization is independently editCapacity.
+          editTitle:
+            type: boolean
+          editDescription:
+            type: boolean
+          editCapacity:
+            type: boolean
+          editRequired:
+            type: boolean
+          removeItem:
+            type: boolean
+          removeAssignments:
+            type: boolean
+      editToken:
+        $ref: ./common.yaml#/schemas/FieldComparisonToken
+  PackingListView:
+    description: Ordinary list content. Action capabilities and comparison tokens are supplied independently; their absence does not represent denied grants.
+    type: object
+    additionalProperties: false
+    required:
+      - entityType
+      - id
+      - title
+      - headerUrl
+      - archived
+      - counters
+      - items
+      - headerVersion
+    properties:
+      entityType:
+        type: string
+        const: packing
+      id:
+        $ref: ./common.yaml#/schemas/Uuid
+      preparedAccess:
+        type: boolean
+        const: true
+        description: The current controlled Profile qualifies for the prepared Access Settings drawer.
+      title:
+        type: string
+      description:
+        type:
+          - string
+          - "null"
+      headerUrl:
+        type:
+          - string
+          - "null"
+      currentEventId:
+        $ref: ./common.yaml#/schemas/NullableUuid
+      currentEventUrl:
+        type:
+          - string
+          - "null"
+      archived:
+        type: boolean
+      inheritedArchived:
+        type: boolean
+      blockedActions:
+        $ref: ./common.yaml#/schemas/ListBlockedActions
+      capabilities:
+        type: object
+        additionalProperties: false
+        required:
+          - editTitle
+          - editDescription
+          - selfAssign
+          - addItem
+          - reorder
+          - manageSettings
+        properties:
+          editTitle:
+            type: boolean
+          editDescription:
+            type: boolean
+          selfAssign:
+            type: boolean
+          addItem:
+            type: boolean
+          reorder:
+            type: boolean
+          manageSettings:
+            type: boolean
+      counters:
+        type: object
+        additionalProperties: false
+        required:
+          - open
+          - empty
+        properties:
+          participants:
+            type: integer
+            minimum: 0
+          open:
+            type: integer
+            minimum: 0
+          empty:
+            type: integer
+            minimum: 0
+      items:
+        type: array
+        items:
+          $ref: "#/schemas/PackingItemView"
+      orderToken:
+        $ref: ./common.yaml#/schemas/orderToken
+      headerVersion:
+        type:
+          - string
+          - "null"
+        description: Opaque image version; changes when the image is replaced without exposing its storage path.
+  PackingMetadata:
+    type: object
+    additionalProperties: false
+    required:
+      - entityType
+      - id
+      - values
+      - editableFields
+      - currentEventId
+      - archived
+      - inheritedArchived
+    properties:
+      entityType:
+        type: string
+        const: packing
+      id:
+        $ref: ./common.yaml#/schemas/Uuid
+      values:
+        type: object
+        additionalProperties: false
+        properties:
+          title:
+            type: string
+          description:
+            type:
+              - string
+              - "null"
+      editableFields:
+        type: array
+        uniqueItems: true
+        items:
+          type: string
+          enum:
+            - title
+            - description
+      currentEventId:
+        $ref: ./common.yaml#/schemas/NullableUuid
+      archived:
+        type: boolean
+      inheritedArchived:
+        type: boolean
+  PackingDescriptionValue:
+    $ref: ./common.yaml#/schemas/EntityDescriptionValue
+  PackingMetadataPatch:
+    $ref: ./common.yaml#/schemas/BasicEntityMetadataPatch
+  PackingDescriptionPatch:
+    $ref: ./common.yaml#/schemas/EntityDescriptionPatch
+  PackingDescriptionBaseline:
+    $ref: ./common.yaml#/schemas/EntityDescriptionBaseline
+  PackingDefaultsBaseline:
+    $ref: ./common.yaml#/schemas/EntityPermissionDefaultsBaseline
+  PackingAdminBaseline:
+    $ref: ./common.yaml#/schemas/EntityAdministratorBaseline
+  PackingHeaderBaseline:
+    $ref: ./common.yaml#/schemas/EntityHeaderBaseline
+  PackingAssignmentResult:
+    $ref: ./common.yaml#/schemas/ListAssignmentResult
+  PermissionDefaults:
+    $ref: ./common.yaml#/schemas/PermissionDefaults
+  PermissionDefaultsPatch:
+    $ref: ./common.yaml#/schemas/PermissionDefaultsPatch
+  PermissionDefinition:
+    $ref: ./common.yaml#/schemas/PermissionDefinition
+  PermissionPreset:
+    $ref: ./common.yaml#/schemas/PermissionPreset
+  PackingCreateContext:
+    $ref: ./common.yaml#/schemas/EntityCreationContext
+  PackingNewItem:
+    type: object
+    additionalProperties: false
+    required:
+      - title
+      - description
+      - maxAssignees
+      - requiredByAll
+    properties:
+      title:
+        type: string
+        minLength: 1
+        maxLength: 255
+      description:
+        type:
+          - string
+          - "null"
+        maxLength: 65535
+      maxAssignees:
+        type: integer
+        minimum: 1
+        maximum: 2147483647
+      requiredByAll:
+        type: boolean
+  PackingCreateInput:
+    type: object
+    additionalProperties: false
+    required:
+      - title
+      - description
+      - eventId
+      - items
+      - defaultPermissions
+    properties:
+      title:
+        $ref: ./common.yaml#/schemas/ListCreationInput/properties/title
+      description:
+        $ref: ./common.yaml#/schemas/ListCreationInput/properties/description
+      eventId:
+        $ref: ./common.yaml#/schemas/ListCreationInput/properties/eventId
+      items:
+        $ref: '#/schemas/PackingCreationItems'
+      defaultPermissions:
+        $ref: ./common.yaml#/schemas/ListCreationInput/properties/defaultPermissions
+  PackingCreationItems:
+    type: array
+    items:
+      $ref: '#/schemas/PackingNewItem'
+    minItems: 1
+  PackingCreated:
+    $ref: ./common.yaml#/schemas/EntityCreationResult
+  MutationResult:
+    $ref: ./common.yaml#/schemas/MutationResult
+  PackingItemPatch:
+    type: object
+    additionalProperties: false
+    required: []
+    properties:
+      title:
+        type: string
+        maxLength: 255
+      description:
+        type:
+          - string
+          - "null"
+        maxLength: 65535
+      maxAssignees:
+        description: Inline edits carry a numeric value, the number control's raw string draft, or null. The signed nullable integer column retains established rounding and rejects invalid/overflow values. New-item creation has its separate positive integer policy.
+        anyOf:
+          - type: number
+          - type: string
+          - type: "null"
+      requiredByAll:
+        type: boolean
+    minProperties: 1
+  PackingItemEditBaseline:
+    description: Method-authorized edit baseline independent of detail-page admission. Values and hashes include only fields currently permitted by the item's existing method policy.
+    type: object
+    additionalProperties: false
+    required: [id, values, editableFields, editToken]
+    properties:
+      id:
+        $ref: ./common.yaml#/schemas/Uuid
+      values:
+        type: object
+        additionalProperties: false
+        minProperties: 1
+        properties:
+          title:
+            $ref: '#/schemas/PackingItemView/properties/title'
+          description:
+            $ref: '#/schemas/PackingItemView/properties/description'
+          maxAssignees:
+            $ref: '#/schemas/PackingItemView/properties/maxAssignees'
+          requiredByAll:
+            $ref: '#/schemas/PackingItemView/properties/requiredByAll'
+      editableFields:
+        type: array
+        minItems: 1
+        uniqueItems: true
+        items:
+          type: string
+          enum: [title, description, maxAssignees, requiredByAll]
+      editToken:
+        $ref: '#/schemas/PackingItemView/properties/editToken'
+  PackingOrderEditBaseline:
+    $ref: ./common.yaml#/schemas/ListOrderBaseline
+  PackingItemOrder:
+    $ref: ./common.yaml#/schemas/ListItemOrderInput
+  PackingAdmin:
+    $ref: ./common.yaml#/schemas/EntityAdministrator
+  PackingAdminInput:
+    $ref: ./common.yaml#/schemas/EntityAdministratorInput
+  PackingAdminPatch:
+    $ref: ./common.yaml#/schemas/EntityAdministratorPatch
+  PackingCurrentEvent:
+    $ref: ./common.yaml#/schemas/EntityCurrentEvent
+  PackingArchive:
+    $ref: ./common.yaml#/schemas/EntityArchive
+  PackingAccess:
+    $ref: ./common.yaml#/schemas/EntityAccess
+  PackingSettings:
+    $ref: ./common.yaml#/schemas/ListSettings
+  PackingHeaderUpload:
+    $ref: ./common.yaml#/schemas/EntityHeaderUpload
+  PackingHeaderBinary:
+    $ref: ./common.yaml#/schemas/EntityHeaderBinary
+  PackingCreateForm:
+    type: object
+    additionalProperties: false
+    required:
+      - data
+    properties:
+      data:
+        $ref: "./common.yaml#/schemas/NormalizedPackingCreateInput"
+      image:
+        type: string
+        format: binary
+  PackingDuplicate:
+    type: object
+    additionalProperties: false
+    required:
+      - title
+      - description
+      - eventId
+      - items
+      - defaultPermissions
+      - formContext
+    properties:
+      title:
+        $ref: ./common.yaml#/schemas/ListDuplicateFields/properties/title
+      description:
+        $ref: ./common.yaml#/schemas/ListDuplicateFields/properties/description
+      eventId:
+        $ref: ./common.yaml#/schemas/ListDuplicateFields/properties/eventId
+      items:
+        type: array
+        items:
+          $ref: "#/schemas/PackingDuplicateItem"
+      defaultPermissions:
+        $ref: ./common.yaml#/schemas/ListDuplicateFields/properties/defaultPermissions
+      formContext:
+        $ref: ./common.yaml#/schemas/ListDuplicateFields/properties/formContext
+      selectedEvent:
+        $ref: ./common.yaml#/schemas/ListDuplicateFields/properties/selectedEvent
+    description: Draft copied from persisted rows, including cleared titles and historical invalid capacity. Creation validates the edited
+      draft independently.
+  PackingDuplicateItem:
+    type: object
+    additionalProperties: false
+    required:
+      - title
+      - description
+      - maxAssignees
+      - requiredByAll
+    properties:
+      title:
+        type: string
+        maxLength: 255
+      description:
+        type:
+          - string
+          - "null"
+        maxLength: 65535
+      maxAssignees:
+        type:
+          - integer
+          - "null"
+      requiredByAll:
+        type: boolean
+paths:
+  /packing-lists/create-entry:
+    get:
+      operationId: getPackingCreateEntry
+      x-surveyor-command: {retryPolicy: read, precondition: none}
+      summary: Read account-only creation admission and public form context
+      security: []
+      parameters:
+        - $ref: "./common.yaml#/parameters/Context"
+        - $ref: "./common.yaml#/parameters/Locale"
+        - name: returnTo
+          in: query
+          schema: {type: string, maxLength: 2048}
+        - name: eventId
+          in: query
+          description: Optional contextual selection; the controller omits rejected targets.
+          schema: {type: string}
+      responses:
+        '200':
+          description: Server-owned page admission
+          content:
+            application/json:
+              schema:
+                $ref: "./packing.yaml#/schemas/PackingCreateEntry"
+        default:
+          $ref: "./common.yaml#/responses/Problem"
+  /packing-lists/{listId}/entry:
+    get:
+      operationId: getPackingResourceEntry
+      x-surveyor-command: {retryPolicy: read, precondition: none}
+      summary: Read detail or guest-entry admission without disclosing protected list data
+      security: []
+      parameters:
+        - $ref: "./common.yaml#/parameters/Context"
+        - $ref: "./common.yaml#/parameters/Locale"
+        - $ref: "./common.yaml#/parameters/ListId"
+        - name: view
+          in: query
+          required: true
+          schema: {type: string, enum: [detail, guest]}
+      responses:
+        '200':
+          description: Server-owned page admission
+          content:
+            application/json:
+              schema:
+                $ref: "./packing.yaml#/schemas/PackingResourceEntry"
+        default:
+          $ref: "./common.yaml#/responses/Problem"
+  /packing-lists/{listId}:
+    get:
+      operationId: getPackingList
+      x-surveyor-command: {retryPolicy: read, precondition: none}
+      summary: Read an authorized packing list
+      parameters:
+        - $ref: "./common.yaml#/parameters/Context"
+        - $ref: "./common.yaml#/parameters/Locale"
+        - $ref: "./common.yaml#/parameters/ListId"
+        - $ref: "./common.yaml#/parameters/IfNoneMatch"
+      responses:
+        "200":
+          description: Current authorized representation
+          headers:
+            X-Surveyor-Context:
+              schema:
+                type: string
+            Content-Language:
+              schema:
+                type: string
+            ETag:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "./packing.yaml#/schemas/PackingListView"
+        "304":
+          description: Authorized representation unchanged; no response body
+        default:
+          $ref: "./common.yaml#/responses/Problem"
+    delete:
+      operationId: deletePackingList
+      x-surveyor-command: {retryPolicy: reconcile-only, precondition: none}
+      summary: delete Packing List
+      description: Requires Read and Delete on the list. An applicable Everyone grant can admit a visitor without an active Profile.
+      security: []
+      parameters:
+        - $ref: "./common.yaml#/parameters/Context"
+        - $ref: "./common.yaml#/parameters/Locale"
+        - $ref: "./common.yaml#/parameters/ListId"
+        - $ref: "./common.yaml#/parameters/Csrf"
+      responses:
+        "200":
+          description: Authorized operation result
+          content:
+            application/json:
+              schema:
+                $ref: "./common.yaml#/schemas/MutationResult"
+        default:
+          $ref: "./common.yaml#/responses/Problem"
+  /packing-lists/{listId}/metadata:
+    get:
+      operationId: getPackingMetadata
+      x-surveyor-command: {retryPolicy: read, precondition: none}
+      summary: Read only editable packing metadata
+      parameters:
+        - $ref: "./common.yaml#/parameters/Context"
+        - $ref: "./common.yaml#/parameters/Locale"
+        - $ref: "./common.yaml#/parameters/ListId"
+        - $ref: "./common.yaml#/parameters/IfNoneMatch"
+      responses:
+        "200":
+          description: Current authorized representation
+          headers:
+            X-Surveyor-Context:
+              schema:
+                type: string
+            Content-Language:
+              schema:
+                type: string
+            ETag:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "./packing.yaml#/schemas/PackingMetadata"
+        "304":
+          description: Authorized representation unchanged; no response body
+        default:
+          $ref: "./common.yaml#/responses/Problem"
+    patch:
+      operationId: updatePackingMetadata
+      x-surveyor-command: {retryPolicy: reconcile-only, precondition: metadata}
+      summary: Update selected packing metadata with an exact edit precondition
+      parameters:
+        - $ref: "./common.yaml#/parameters/Context"
+        - $ref: "./common.yaml#/parameters/Locale"
+        - $ref: "./common.yaml#/parameters/ListId"
+        - $ref: "./common.yaml#/parameters/Csrf"
+        - $ref: "./common.yaml#/parameters/IfMatch"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "./packing.yaml#/schemas/PackingMetadataPatch"
+      responses:
+        "200":
+          description: Current authorized representation
+          headers:
+            X-Surveyor-Context:
+              schema:
+                type: string
+            Content-Language:
+              schema:
+                type: string
+            ETag:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "./packing.yaml#/schemas/PackingMetadata"
+        default:
+          $ref: "./common.yaml#/responses/Problem"
+  /packing-lists/{listId}/description:
+    get:
+      operationId: getPackingDescription
+      x-surveyor-command: {retryPolicy: read, precondition: none}
+      summary: Read only the independently granted description field
+      parameters:
+        - $ref: "./common.yaml#/parameters/Context"
+        - $ref: "./common.yaml#/parameters/Locale"
+        - $ref: "./common.yaml#/parameters/ListId"
+        - $ref: "./common.yaml#/parameters/IfNoneMatch"
+      responses:
+        "200":
+          description: Current independently authorized field baseline
+          headers:
+            ETag:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "./packing.yaml#/schemas/PackingDescriptionBaseline"
+        "304":
+          description: Authorized baseline unchanged; no response body
+        default:
+          $ref: "./common.yaml#/responses/Problem"
+    patch:
+      operationId: updatePackingDescription
+      x-surveyor-command: {retryPolicy: reconcile-only, precondition: metadata}
+      summary: Update only the independently granted description field
+      parameters:
+        - $ref: "./common.yaml#/parameters/Context"
+        - $ref: "./common.yaml#/parameters/Locale"
+        - $ref: "./common.yaml#/parameters/ListId"
+        - $ref: "./common.yaml#/parameters/Csrf"
+        - $ref: "./common.yaml#/parameters/IfMatch"
+      responses:
+        "200":
+          description: Updated description field baseline
+          headers:
+            ETag:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "./packing.yaml#/schemas/PackingDescriptionBaseline"
+        default:
+          $ref: "./common.yaml#/responses/Problem"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "./packing.yaml#/schemas/PackingDescriptionPatch"
+  /packing-lists/{listId}/items/{itemId}/self-assignment:
+    put:
+      operationId: assignPackingItem
+      x-surveyor-command: {retryPolicy: natural-idempotent, precondition: none}
+      summary: Idempotently take a packing item as the active profile
+      parameters:
+        - $ref: "./common.yaml#/parameters/Context"
+        - $ref: "./common.yaml#/parameters/Locale"
+        - $ref: "./common.yaml#/parameters/ListId"
+        - $ref: "./common.yaml#/parameters/ItemId"
+        - $ref: "./common.yaml#/parameters/Csrf"
+      responses:
+        "200":
+          description: Current authorized representation
+          headers:
+            X-Surveyor-Context:
+              schema:
+                type: string
+            Content-Language:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "./packing.yaml#/schemas/PackingAssignmentResult"
+        default:
+          $ref: "./common.yaml#/responses/Problem"
+    delete:
+      operationId: unassignPackingItem
+      x-surveyor-command: {retryPolicy: natural-idempotent, precondition: none}
+      summary: Remove the active profile's packing commitment
+      parameters:
+        - $ref: "./common.yaml#/parameters/Context"
+        - $ref: "./common.yaml#/parameters/Locale"
+        - $ref: "./common.yaml#/parameters/ListId"
+        - $ref: "./common.yaml#/parameters/ItemId"
+        - $ref: "./common.yaml#/parameters/Csrf"
+      responses:
+        "200":
+          description: Current authorized representation
+          headers:
+            X-Surveyor-Context:
+              schema:
+                type: string
+            Content-Language:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "./packing.yaml#/schemas/PackingAssignmentResult"
+        default:
+          $ref: "./common.yaml#/responses/Problem"
+  /packing-lists/create-context:
+    get:
+      operationId: getPackingCreateContext
+      x-surveyor-command: {retryPolicy: read, precondition: none}
+      summary: get Packing Create Context
+      parameters:
+        - $ref: "./common.yaml#/parameters/Context"
+        - $ref: "./common.yaml#/parameters/Locale"
+      responses:
+        "200":
+          description: Authorized operation result
+          content:
+            application/json:
+              schema:
+                $ref: "./common.yaml#/schemas/NormalizedPermissionCreationContext"
+        default:
+          $ref: "./common.yaml#/responses/Problem"
+  /packing-lists:
+    post:
+      operationId: createPackingList
+      x-surveyor-command: {retryPolicy: reconcile-only, precondition: none}
+      summary: create Packing List
+      parameters:
+        - $ref: "./common.yaml#/parameters/Context"
+        - $ref: "./common.yaml#/parameters/Locale"
+        - $ref: "./common.yaml#/parameters/Csrf"
+      responses:
+        "201":
+          description: Authorized operation result
+          content:
+            application/json:
+              schema:
+                $ref: "./packing.yaml#/schemas/PackingCreated"
+        default:
+          $ref: "./common.yaml#/responses/Problem"
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              $ref: "./packing.yaml#/schemas/PackingCreateForm"
+            encoding:
+              data:
+                contentType: application/json
+  /packing-lists/events:
+    get:
+      operationId: searchPackingEvents
+      x-surveyor-command: {retryPolicy: read, precondition: none}
+      summary: search Packing Events
+      parameters:
+        - $ref: "./common.yaml#/parameters/Context"
+        - $ref: "./common.yaml#/parameters/Locale"
+        - name: q
+          in: query
+          required: false
+          schema:
+            $ref: "./events.yaml#/schemas/EventPickerQuery/properties/q"
+        - name: from
+          in: query
+          required: false
+          schema:
+            $ref: "./events.yaml#/schemas/EventPickerQuery/properties/from"
+        - name: to
+          in: query
+          required: false
+          schema:
+            $ref: "./events.yaml#/schemas/EventPickerQuery/properties/to"
+        - name: period
+          in: query
+          required: false
+          schema:
+            $ref: "./events.yaml#/schemas/EventPickerQuery/properties/period"
+        - name: archive
+          in: query
+          required: false
+          schema:
+            $ref: "./events.yaml#/schemas/EventPickerQuery/properties/archive"
+        - name: deadline
+          in: query
+          required: false
+          schema:
+            $ref: "./events.yaml#/schemas/EventPickerQuery/properties/deadline"
+        - name: cursor
+          in: query
+          required: false
+          schema:
+            $ref: "./events.yaml#/schemas/EventPickerQuery/properties/cursor"
+        - name: selectedId
+          in: query
+          required: false
+          schema:
+            $ref: "./events.yaml#/schemas/EventPickerQuery/properties/selectedId"
+      responses:
+        "200":
+          description: Authorized operation result
+          content:
+            application/json:
+              schema:
+                $ref: "./events.yaml#/schemas/EventPickerOptions"
+        default:
+          $ref: "./common.yaml#/responses/Problem"
+  /packing-lists/{listId}/duplicate:
+    get:
+      operationId: getPackingDuplicate
+      x-surveyor-command: {retryPolicy: read, precondition: none}
+      summary: get Packing Duplicate
+      parameters:
+        - $ref: "./common.yaml#/parameters/Context"
+        - $ref: "./common.yaml#/parameters/Locale"
+        - $ref: "./common.yaml#/parameters/ListId"
+        - name: eventId
+          in: query
+          description: Optional destination selection, independently authorized rather than copied from the source.
+          schema: {type: string}
+      responses:
+        "200":
+          description: Authorized operation result
+          content:
+            application/json:
+              schema:
+                $ref: "./common.yaml#/schemas/NormalizedPackingDuplicate"
+        default:
+          $ref: "./common.yaml#/responses/Problem"
+  /packing-lists/{listId}/settings:
+    get:
+      operationId: getPackingSettings
+      x-surveyor-command: {retryPolicy: read, precondition: none}
+      summary: get Packing Settings
+      parameters:
+        - $ref: "./common.yaml#/parameters/Context"
+        - $ref: "./common.yaml#/parameters/Locale"
+        - $ref: "./common.yaml#/parameters/ListId"
+      responses:
+        "200":
+          description: Authorized operation result
+          content:
+            application/json:
+              schema:
+                $ref: "./packing.yaml#/schemas/PackingSettings"
+        default:
+          $ref: "./common.yaml#/responses/Problem"
+  /packing-lists/{listId}/items:
+    post:
+      operationId: createPackingItem
+      x-surveyor-command: {retryPolicy: reconcile-only, precondition: none}
+      summary: create Packing Item
+      parameters:
+        - $ref: "./common.yaml#/parameters/Context"
+        - $ref: "./common.yaml#/parameters/Locale"
+        - $ref: "./common.yaml#/parameters/ListId"
+        - $ref: "./common.yaml#/parameters/Csrf"
+      responses:
+        "201":
+          description: Authorized operation result
+          content:
+            application/json:
+              schema:
+                $ref: "./packing.yaml#/schemas/PackingCreated"
+        default:
+          $ref: "./common.yaml#/responses/Problem"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "./packing.yaml#/schemas/PackingNewItem"
+  /packing-lists/{listId}/items/{itemId}/edit-baseline:
+    get:
+      operationId: getPackingItemEditBaseline
+      x-surveyor-command: {retryPolicy: read, precondition: none}
+      summary: Read permitted item edit values independently of detail-page admission
+      parameters:
+        - $ref: "./common.yaml#/parameters/Context"
+        - $ref: "./common.yaml#/parameters/Locale"
+        - $ref: "./common.yaml#/parameters/ListId"
+        - $ref: "./common.yaml#/parameters/ItemId"
+        - $ref: "./common.yaml#/parameters/IfNoneMatch"
+      responses:
+        "200":
+          description: Current method-authorized item edit baseline
+          headers:
+            ETag:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "./packing.yaml#/schemas/PackingItemEditBaseline"
+        "304":
+          description: Authorized edit baseline unchanged; no response body
+        default:
+          $ref: "./common.yaml#/responses/Problem"
+  /packing-lists/{listId}/items/{itemId}:
+    patch:
+      operationId: updatePackingItem
+      x-surveyor-command: {retryPolicy: reconcile-only, precondition: item}
+      summary: update Packing Item
+      parameters:
+        - $ref: "./common.yaml#/parameters/Context"
+        - $ref: "./common.yaml#/parameters/Locale"
+        - $ref: "./common.yaml#/parameters/ListId"
+        - $ref: "./common.yaml#/parameters/ItemId"
+        - $ref: "./common.yaml#/parameters/Csrf"
+        - $ref: "./common.yaml#/parameters/IfMatch"
+      responses:
+        "200":
+          description: Authorized operation result
+          content:
+            application/json:
+              schema:
+                $ref: "./common.yaml#/schemas/MutationResult"
+        default:
+          $ref: "./common.yaml#/responses/Problem"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "./packing.yaml#/schemas/PackingItemPatch"
+    delete:
+      operationId: deletePackingItem
+      x-surveyor-command: {retryPolicy: reconcile-only, precondition: none}
+      summary: delete Packing Item
+      parameters:
+        - $ref: "./common.yaml#/parameters/Context"
+        - $ref: "./common.yaml#/parameters/Locale"
+        - $ref: "./common.yaml#/parameters/ListId"
+        - $ref: "./common.yaml#/parameters/ItemId"
+        - $ref: "./common.yaml#/parameters/Csrf"
+      responses:
+        "200":
+          description: Authorized operation result
+          content:
+            application/json:
+              schema:
+                $ref: "./common.yaml#/schemas/MutationResult"
+        default:
+          $ref: "./common.yaml#/responses/Problem"
+  /packing-lists/{listId}/item-order:
+    get:
+      operationId: getPackingItemOrderBaseline
+      x-surveyor-command: {retryPolicy: read, precondition: none}
+      summary: Read permitted order values independently of detail-page admission
+      parameters:
+        - $ref: "./common.yaml#/parameters/Context"
+        - $ref: "./common.yaml#/parameters/Locale"
+        - $ref: "./common.yaml#/parameters/ListId"
+        - $ref: "./common.yaml#/parameters/IfNoneMatch"
+      responses:
+        "200":
+          description: Current method-authorized item order baseline
+          headers:
+            ETag:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "./packing.yaml#/schemas/PackingOrderEditBaseline"
+        "304":
+          description: Authorized order baseline unchanged; no response body
+        default:
+          $ref: "./common.yaml#/responses/Problem"
+    put:
+      operationId: reorderPackingItems
+      x-surveyor-command: {retryPolicy: reconcile-only, precondition: order}
+      summary: reorder Packing Items
+      parameters:
+        - $ref: "./common.yaml#/parameters/Context"
+        - $ref: "./common.yaml#/parameters/Locale"
+        - $ref: "./common.yaml#/parameters/ListId"
+        - $ref: "./common.yaml#/parameters/Csrf"
+        - $ref: "./common.yaml#/parameters/IfMatch"
+      responses:
+        "200":
+          description: Authorized operation result
+          content:
+            application/json:
+              schema:
+                $ref: "./common.yaml#/schemas/MutationResult"
+        default:
+          $ref: "./common.yaml#/responses/Problem"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "./packing.yaml#/schemas/PackingItemOrder"
+  /packing-lists/{listId}/assignments/{assignmentId}:
+    delete:
+      operationId: deletePackingAssignment
+      x-surveyor-command: {retryPolicy: reconcile-only, precondition: none}
+      summary: delete Packing Assignment
+      parameters:
+        - $ref: "./common.yaml#/parameters/Context"
+        - $ref: "./common.yaml#/parameters/Locale"
+        - $ref: "./common.yaml#/parameters/ListId"
+        - $ref: "./common.yaml#/parameters/AssignmentId"
+        - $ref: "./common.yaml#/parameters/Csrf"
+      responses:
+        "200":
+          description: Authorized operation result
+          content:
+            application/json:
+              schema:
+                $ref: "./common.yaml#/schemas/MutationResult"
+        default:
+          $ref: "./common.yaml#/responses/Problem"
+  /packing-lists/{listId}/header/edit-baseline:
+    get:
+      operationId: getPackingHeaderBaseline
+      x-surveyor-command: {retryPolicy: read, precondition: none}
+      summary: Read only the granted header comparison hash
+      parameters:
+        - $ref: "./common.yaml#/parameters/Context"
+        - $ref: "./common.yaml#/parameters/Locale"
+        - $ref: "./common.yaml#/parameters/ListId"
+        - $ref: "./common.yaml#/parameters/IfNoneMatch"
+      responses:
+        "200":
+          description: Current independently authorized field baseline
+          headers:
+            ETag:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "./packing.yaml#/schemas/PackingHeaderBaseline"
+        "304":
+          description: Authorized baseline unchanged; no response body
+        default:
+          $ref: "./common.yaml#/responses/Problem"
+  /packing-lists/{listId}/header:
+    put:
+      operationId: uploadPackingHeader
+      x-surveyor-command: {retryPolicy: reconcile-only, precondition: settings}
+      summary: upload Packing Header
+      parameters:
+        - $ref: "./common.yaml#/parameters/Context"
+        - $ref: "./common.yaml#/parameters/Locale"
+        - $ref: "./common.yaml#/parameters/ListId"
+        - $ref: "./common.yaml#/parameters/Csrf"
+        - $ref: "./common.yaml#/parameters/IfMatch"
+      responses:
+        "200":
+          description: Authorized operation result
+          content:
+            application/json:
+              schema:
+                $ref: "./common.yaml#/schemas/MutationResult"
+        default:
+          $ref: "./common.yaml#/responses/Problem"
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              $ref: "./packing.yaml#/schemas/PackingHeaderUpload"
+    delete:
+      operationId: deletePackingHeader
+      x-surveyor-command: {retryPolicy: reconcile-only, precondition: settings}
+      summary: delete Packing Header
+      parameters:
+        - $ref: "./common.yaml#/parameters/Context"
+        - $ref: "./common.yaml#/parameters/Locale"
+        - $ref: "./common.yaml#/parameters/ListId"
+        - $ref: "./common.yaml#/parameters/Csrf"
+        - $ref: "./common.yaml#/parameters/IfMatch"
+      responses:
+        "200":
+          description: Authorized operation result
+          content:
+            application/json:
+              schema:
+                $ref: "./common.yaml#/schemas/MutationResult"
+        default:
+          $ref: "./common.yaml#/responses/Problem"
+    get:
+      operationId: getPackingHeader
+      x-surveyor-command: {retryPolicy: read, precondition: none}
+      summary: Read the authorized packing header image
+      parameters:
+        - $ref: "./common.yaml#/parameters/Context"
+        - $ref: "./common.yaml#/parameters/Locale"
+        - $ref: "./common.yaml#/parameters/ListId"
+      responses:
+        "200":
+          description: Stored JPEG, PNG or GIF bytes; media policy is enforced by the file endpoint
+          content:
+            application/octet-stream:
+              schema:
+                $ref: "./packing.yaml#/schemas/PackingHeaderBinary"
+        default:
+          $ref: "./common.yaml#/responses/Problem"
+  /packing-lists/{listId}/archive:
+    post:
+      operationId: archivePackingList
+      x-surveyor-command: {retryPolicy: reconcile-only, precondition: none}
+      summary: archive Packing List
+      parameters:
+        - $ref: "./common.yaml#/parameters/Context"
+        - $ref: "./common.yaml#/parameters/Locale"
+        - $ref: "./common.yaml#/parameters/ListId"
+        - $ref: "./common.yaml#/parameters/Csrf"
+      responses:
+        "200":
+          description: Authorized operation result
+          content:
+            application/json:
+              schema:
+                $ref: "./common.yaml#/schemas/MutationResult"
+        default:
+          $ref: "./common.yaml#/responses/Problem"
+  /packing-lists/{listId}/restore:
+    post:
+      operationId: restorePackingList
+      x-surveyor-command: {retryPolicy: reconcile-only, precondition: none}
+      summary: restore Packing List
+      parameters:
+        - $ref: "./common.yaml#/parameters/Context"
+        - $ref: "./common.yaml#/parameters/Locale"
+        - $ref: "./common.yaml#/parameters/ListId"
+        - $ref: "./common.yaml#/parameters/Csrf"
+      responses:
+        "200":
+          description: Authorized operation result
+          content:
+            application/json:
+              schema:
+                $ref: "./common.yaml#/schemas/MutationResult"
+        default:
+          $ref: "./common.yaml#/responses/Problem"

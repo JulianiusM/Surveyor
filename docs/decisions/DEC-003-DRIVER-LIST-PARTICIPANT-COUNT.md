@@ -8,8 +8,8 @@ status: current
 last-verified: 2026-09-05
 verification-baseline: docs-baseline-2026-09-05-d00
 verification-scope: feature-specific-static-behavior
-source-anchors: src/controller/driversController.ts; src/modules/database/services/DriverService.ts; src/modules/database/entities/drivers/DriversAssignment.ts; src/modules/database/entities/drivers/DriversItem.ts; src/views/drivers/drivers-view.pug; tests/integration/controller-smoke-workflows.spec.ts; docs/user-guide/DRIVERS_LISTS.md; docs/documentation-remediation.yml
-next-review: D11
+source-anchors: src/backend/controller/driversController.ts; src/backend/modules/database/services/DriverService.ts; src/backend/modules/database/entities/drivers/DriversAssignment.ts; src/backend/modules/database/entities/drivers/DriversItem.ts; tests/integration/entity-overview.spec.ts; docs/backlog/documentation-remediation-history.yml; src/frontend/; src/backend/routes/api/v1/
+next-review: drivers-participant-count-semantics-change
 -->
 
 ## Decision status
@@ -27,16 +27,16 @@ A driver who is also assigned to a row is counted once because of that assignmen
 
 The computation and presentation establish one consistent meaning:
 
-- `src/controller/driversController.ts` obtains the assignees for every driver item, inserts an assignee identity into a
+- `src/backend/controller/driversController.ts` obtains the assignees for every driver item, inserts an assignee identity into a
   set, and exposes the set size as `counters.participants`.
 - The set key is based on `profileId`, so multiple assignments belonging to the same profile are deduplicated. The
   controller contains a defensive name fallback, although current persisted assignments are profile-backed.
-- `src/modules/database/services/DriverService.ts` builds the assignee lists from `DriversAssignment` records joined to
+- `src/backend/modules/database/services/DriverService.ts` builds the assignee lists from `DriversAssignment` records joined to
   profiles. Driver identity is loaded separately from the profile that owns each `DriversItem` and is returned as
   `driverName`; it is never added to the participant set by virtue of owning the item.
-- `src/views/drivers/drivers-view.pug` displays `data.counters.participants` under **Participants** and separately displays
+- `drivers-view.pug` (the retired native owner) displays `data.counters.participants` under **Participants** and separately displays
   **Drivers** as the number of driver rows. The two figures intentionally describe different sets.
-- `tests/integration/controller-smoke-workflows.spec.ts` confirms that one assignment produces a participant count of
+- `tests/integration/entity-overview.spec.ts` confirms that one assignment produces a participant count of
   one. The set-based source establishes the multi-row deduplication and driver-exclusion behavior that the current test
   does not exercise directly.
 
@@ -81,3 +81,9 @@ No runtime, test, view, or in-app guide change is part of this decision package.
 Changing the counter to include drivers, to count raw assignments, or to represent total capacity would be a product
 behavior change. Such a change would require coordinated controller, test, UI-label, D11, and D14 updates. Until then,
 “unique assigned people across the list” is the authoritative meaning.
+
+## P11 evidence reconciliation (2026-10-25)
+
+The explicitly requested cutover retires the native template/route owners identified in the original implementation
+evidence. Their source remains in Git history. The decision itself is unchanged; current component and versioned
+adapter consumers reuse the same controller/domain policy. Source anchors above identify retained owners.

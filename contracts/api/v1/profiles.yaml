@@ -1,0 +1,211 @@
+# Identity administration exposes deliberate projections rather than ORM/session rows.
+# Read-only preview is separate from inherited transfer/deletion document commands.
+# Owns Profile API creation, editing, management and migration-preview contracts for identity workflows.
+# Backend adapters and browser forms generate the same submitted fields and admitted projection shapes.
+# Actual account/Profile control, transfer validation and completion persistence remain with shared identity owners.
+# A valid payload or preview representation supplies no authority to mutate another identity or reuse stale context.
+schemas:
+  ProfileSettings:
+    type: object
+    additionalProperties: false
+    required: [id, name, isDefault]
+    properties:
+      id: {$ref: './common.yaml#/schemas/Uuid'}
+      name: {type: string}
+      isDefault: {type: boolean}
+  ProfileManagement:
+    type: object
+    additionalProperties: false
+    required: [profiles, activeProfileId]
+    properties:
+      profiles:
+        type: array
+        items: {$ref: '#/schemas/ProfileSettings'}
+      activeProfileId: {$ref: './common.yaml#/schemas/NullableUuid'}
+  ProfileCreateInput:
+    type: object
+    additionalProperties: false
+    required: [name]
+    properties:
+      name: {$ref: './auth.yaml#/schemas/IdentityName'}
+  ProfileUpdateInput:
+    type: object
+    additionalProperties: false
+    required: [name, isDefault]
+    properties:
+      name: {$ref: './auth.yaml#/schemas/IdentityName'}
+      isDefault: {type: boolean}
+  ProfileMigrationInput:
+    type: object
+    additionalProperties: false
+    required: [token]
+    properties:
+      token: {type: string}
+  ReviewedProfileMigrationInput:
+    type: object
+    additionalProperties: false
+    required: [token, acknowledgement]
+    properties:
+      token: {type: string}
+      acknowledgement: {$ref: './permission-review.yaml#/schemas/NormalizedPermissionReviewAcknowledgement'}
+  ProfileMigrationPreview:
+    type: object
+    additionalProperties: false
+    required: [kind, token, profile, consequences]
+    properties:
+      kind: {type: string, const: preview}
+      token: {type: string}
+      consequences: {$ref: './permission-review.yaml#/schemas/NormalizedPermissionChangeReview'}
+      profile:
+        type: object
+        additionalProperties: false
+        required: [id, name, owner]
+        properties:
+          id: {$ref: './common.yaml#/schemas/Uuid'}
+          name: {type: string}
+          owner:
+            oneOf:
+              - type: object
+                additionalProperties: false
+                required: [kind, name, username, email]
+                properties:
+                  kind: {type: string, const: account}
+                  name: {type: string}
+                  username: {type: string}
+                  email: {type: string}
+              - type: object
+                additionalProperties: false
+                required: [kind, username, email]
+                properties:
+                  kind: {type: string, const: guest}
+                  username: {type: string}
+                  email:
+                    type:
+                      - string
+                      - "null"
+              - type: 'null'
+  ProfileMigrationPreviewOutcome:
+    oneOf:
+      - {$ref: '#/schemas/ProfileMigrationPreview'}
+      - type: object
+        additionalProperties: false
+        required: [kind, status, messageKey]
+        properties:
+          kind: {type: string, const: denied}
+          status: {type: integer, const: 401}
+          messageKey: {type: string, const: profile.invalidMigrationToken}
+paths:
+  migrationPreview:
+    post:
+      operationId: previewIdentityProfileMigration
+      x-surveyor-command: {retryPolicy: natural-idempotent, precondition: none}
+      summary: Preview a submitted transfer token without changing ownership or consuming it
+      parameters:
+        - {$ref: "./common.yaml#/parameters/Context"}
+        - {$ref: "./common.yaml#/parameters/Locale"}
+        - {$ref: "./common.yaml#/parameters/Csrf"}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/schemas/ProfileMigrationInput'}
+      responses:
+        '200':
+          description: Private preview or invalid-capability presentation, independently of session admission
+          content:
+            application/json:
+              schema: {$ref: '#/schemas/ProfileMigrationPreviewOutcome'}
+        default: {$ref: "./common.yaml#/responses/Problem"}
+  entry:
+    get:
+      operationId: getProfileAdministrationEntry
+      x-surveyor-command: {retryPolicy: read, precondition: none}
+      summary: Read account or guest page admission without disclosing profile data
+      security: []
+      parameters:
+        - {$ref: "./common.yaml#/parameters/Context"}
+        - {$ref: "./common.yaml#/parameters/Locale"}
+        - name: view
+          in: query
+          required: true
+          schema: {type: string, enum: [edit, manage, create]}
+        - name: returnTo
+          in: query
+          schema: {type: string, maxLength: 2048}
+      responses:
+        '200':
+          description: Canonical page admission
+          content:
+            application/json:
+              schema: {$ref: './common.yaml#/schemas/PageEntryOutcome'}
+        default: {$ref: "./common.yaml#/responses/Problem"}
+  profiles:
+    get:
+      operationId: getIdentityProfiles
+      x-surveyor-command: {retryPolicy: read, precondition: none}
+      summary: Read only the signed-in account's profiles
+      parameters:
+        - {$ref: "./common.yaml#/parameters/Context"}
+        - {$ref: "./common.yaml#/parameters/Locale"}
+      responses:
+        '200':
+          description: Account-owned profile management
+          content:
+            application/json:
+              schema: {$ref: '#/schemas/ProfileManagement'}
+        default: {$ref: "./common.yaml#/responses/Problem"}
+    post:
+      operationId: createIdentityProfile
+      x-surveyor-command: {retryPolicy: reconcile-only, precondition: none}
+      summary: Create an account profile without selecting it
+      parameters:
+        - {$ref: "./common.yaml#/parameters/Context"}
+        - {$ref: "./common.yaml#/parameters/Locale"}
+        - {$ref: "./common.yaml#/parameters/Csrf"}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/schemas/ProfileCreateInput'}
+      responses:
+        '200':
+          description: Confirmed profile creation; display data is refreshed separately
+          content:
+            application/json:
+              schema: {$ref: './common.yaml#/schemas/MutationResult'}
+        default: {$ref: "./common.yaml#/responses/Problem"}
+  current:
+    get:
+      operationId: getIdentityProfile
+      x-surveyor-command: {retryPolicy: read, precondition: none}
+      summary: Read the active account or guest profile's editable fields
+      parameters:
+        - {$ref: "./common.yaml#/parameters/Context"}
+        - {$ref: "./common.yaml#/parameters/Locale"}
+      responses:
+        '200':
+          description: Active-profile settings
+          content:
+            application/json:
+              schema: {$ref: '#/schemas/ProfileSettings'}
+        default: {$ref: "./common.yaml#/responses/Problem"}
+    patch:
+      operationId: updateIdentityProfile
+      x-surveyor-command: {retryPolicy: reconcile-only, precondition: none}
+      summary: Save active-profile fields through the shared controller operation
+      parameters:
+        - {$ref: "./common.yaml#/parameters/Context"}
+        - {$ref: "./common.yaml#/parameters/Locale"}
+        - {$ref: "./common.yaml#/parameters/Csrf"}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/schemas/ProfileUpdateInput'}
+      responses:
+        '200':
+          description: Confirmed profile update; display data is refreshed separately
+          content:
+            application/json:
+              schema: {$ref: './common.yaml#/schemas/MutationResult'}
+        default: {$ref: "./common.yaml#/responses/Problem"}

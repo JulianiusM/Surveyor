@@ -1,4 +1,12 @@
 <?xml version="1.0" encoding="UTF-8"?>
+
+<!--
+  Retains this project's WebStorm Prettier integration preferences.
+  Automatic configuration and run-on-save are enabled, while code-style-settings modification
+  is disabled. These editor options do not add a repository Prettier dependency or npm task;
+  the integration determines whether an available formatter can actually run.
+-->
+
 <project version="4">
   <component name="PrettierConfiguration">
     <option name="myConfigurationMode" value="AUTOMATIC" />

@@ -1,4 +1,12 @@
 <?xml version="1.0" encoding="UTF-8"?>
+
+<!--
+  Maps the project to its existing IDE JavaScript libraries and Node.js Core declarations.
+  The mobile-drag-drop and select2 entries are application-level IDE library references.
+  They assist editor resolution independently of package.json dependency installation and
+  the TypeScript/Vite graphs, and this mapping does not introduce runtime imports.
+-->
+
 <project version="4">
   <component name="JavaScriptLibraryMappings">
     <file url="PROJECT" libraries="{mobile-drag-drop, select2}" />

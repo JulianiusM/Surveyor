@@ -1,3 +1,7 @@
+# Owns preparation of the hosted coding-agent workspace with locked dependencies, disposable test configuration and a build.
+# The recognized job identity lets the hosting service run these steps before agent work; source changes also permit manual
+# validation of this setup. The MariaDB service/config files describe test targets, while this workflow itself does not run
+# the destructive E2E initializer, verify database-account scope or grant authorization for later agent/test commands.
 name: "Copilot Setup Steps"
 
 # Automatically run the setup steps when they are changed to allow for easy validation, and
@@ -12,6 +16,7 @@ on:
       - .github/workflows/copilot-setup-steps.yml
 
 jobs:
+
   # The job MUST be called `copilot-setup-steps` or it will not be picked up by Copilot.
   copilot-setup-steps:
     runs-on: ubuntu-latest
@@ -35,6 +40,7 @@ jobs:
     # Set the permissions to the lowest permissions possible needed for your steps.
     # Copilot will be given its own token for its operations.
     permissions:
+
       # If you want to clone the repository as part of your setup steps, for example to install dependencies, you'll need the `contents: read` permission. If you don't clone the repository in your setup steps, Copilot will do this for you automatically after the steps complete.
       contents: read
 
@@ -42,10 +48,10 @@ jobs:
     # If you do not check out your code, Copilot will do this for you.
     steps:
       - name: Checkout code
-        uses: actions/checkout@v5
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "24.15.0"
           cache: "npm"

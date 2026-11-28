@@ -1,5 +1,20 @@
-import type {StructuredEmailContent} from '../../src/types/EmailTypes';
+/**
+ * Builds structured message content for production email-renderer tests.
+ * The default exercises headings, preheader, paragraphs, labelled details, sections, action links and a privacy notice
+ * in one complete value.
+ * Overrides replace selected fields without rendering or delivering the email, allowing escaping/absence/layout
+ * assertions to remain independent.
+ * This module creates no SMTP transport and contains only fictitious public example addresses.
+ */
 
+import type {StructuredEmailContent} from '../../src/types/server/EmailTypes';
+
+/**
+ * Build a fresh structured email input exercising each supported rendering section.
+ * Optional overrides replace complete selected fields rather than merging nested sections or invoking the renderer
+ * under test.
+ * The returned content uses fictitious examples and causes no SMTP delivery, account lookup or saved notification.
+ */
 export function createStructuredEmailContent(
     overrides: Partial<StructuredEmailContent> = {},
 ): StructuredEmailContent {
