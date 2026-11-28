@@ -18,69 +18,71 @@ Use **Access** to decide who can open an Event, Activity plan, Packing list, or 
 
 ## Open Access
 
-Activity plans, Packing lists, and Drivers lists show their own permissions and the shared permissions they use. After creation, these editors show settings you can inspect without changing as values. Events keep their full permission list and existing controls.
+Events, Activity plans, Packing lists, and Drivers lists use the same task and action picker in **Access**. Which actions appear depends on the tool. You can also see saved choices that you cannot change.
 
 ### While creating or duplicating
 
-1. Expand **Access** in the form. Choose an audience from the **Access** list.
-2. Open **Use** to set what that audience can do. For each permission you want to change, choose **Allowed**, **Deny**, or **Inherit**.
+1. Expand **Access** in the form and choose who the setting is for.
+2. Choose a task, such as **Open and see** or **Take part**, then pick the action. For example, choose **Open this page** to set who can open it. Answer **Can they do this themselves?** for that action.
 3. Submit the creation or duplication form to save the new resource and its permissions together. Closing **Access** keeps your draft. For a duplicate, review the starting settings for the new resource before sharing it.
 
-Use **Search profiles**, **Select a profile**, and **Add person** to include someone from a full account. You can also use **Create group**, enter a **Name**, and use **Add member** to prepare a group before creating the resource.
+Use **Find a person**, **Choose a person**, and **Add person** to include someone with an account. To prepare a group before creating the page, use **Create group**, enter a **Name**, and use **Add member**.
 
 ### After creation
 
-1. Open the resource and select **Entity settings** → **Access**.
-2. Choose an audience, person, or group from the **Access** list. Edit the available **Local setting** values.
-3. Select **Review changes**, check the effects, then select **Save**. If the settings changed since you opened the form, resolve the conflict and review your changes again.
+1. Open the resource and select **Entity settings**. If the dialog shows several sections, choose **Access**.
+2. Open **Audiences**, **Groups**, or **People** and choose who the setting is for. Choose a task and select the specific action you want to change.
+3. Select **Review changes** at the bottom of Settings, check the effects, then select **Save**. Use **Back to changes** to return to your draft. If the settings changed since you opened the form, resolve the conflict and review your changes again.
 
 You need permission to open the resource before you can manage its Access settings.
 
 ## Change an audience setting
 
-Choose one audience in **Access**, then select a value for the permission under the relevant heading, usually **Use**.
+Open **Audiences** and choose who you want to reach. Choose a task and pick an action. Under **Can they do this themselves?**, set what those people can do. To give them a say in someone else’s access, open **Let them change other people’s access to this** for the same action.
 
 | Choice | What the selected policy says |
 |---|---|
 | **Allowed** | It gives the permission. |
 | **Deny** | It explicitly refuses the permission. |
-| **Inherit** | It leaves the decision to other applicable policies. |
+| **No choice here** | It leaves the decision to other applicable settings. |
 
-The **Local setting** belongs to the policy you selected. **Your effective permission** tells you the result for your active profile after all applicable settings are considered. It may differ from the setting you are editing.
+Open **Settings saved here** to see every saved Allow or Deny for the selected audience, group, or person. Other settings can affect an individual’s access. **Check my own access** shows the current results for your active profile together, with the source where available.
 
-Switching policies keeps unsaved changes. **Review changes** shows the effects of the current draft before you save. Changing an audience setting leaves saved registrations, assignments, and invoices in place.
+Switching policies keeps unsaved changes. Open **Draft changes** and use the recipient or action button to return to its settings. Changing an audience setting leaves saved registrations, assignments, and invoices in place.
 
-Use **Permission task** to prepare a set of action permissions for a specific task, or **Bulk change** to stage one setting for the editable permissions in the section you choose. Check the preview before applying it to the draft, then review and save the draft as usual.
+Open **Change several settings together**. Use **Edit specific choices together** to change individual rows in the table. To give all editable rows for the selected ability or responsibility the same value, choose a setting under **Set all editable choices below to** and select **Set all below**. View-only rows keep their values. **Choose a common setup** previews a fixed set before you apply it. Review and save when your draft is ready.
 
 ## Give a person or a group specific permissions
 
-Select **Add person**, type under **Search profiles**, choose the intended profile under **Select a profile**, then select **Add person** below the results. Edit the person’s settings, select **Review changes**, and then **Save**. For an existing person, choose their name in **Access**. **Effective permissions for this profile** shows the results you are allowed to inspect.
+Open **People** and use **Find someone with settings here** to find someone who already has settings. To add someone, select **Add person**, type under **Find a person**, and choose the matching result. Check the name and username. If the results look the same, use the ID shown next to the name to tell them apart. Choose what the person can do, select **Review changes**, then select **Save**. **Check what this person can do** checks their saved access and shows the results together. Select the button again to collapse the result.
 
-To share the same settings with several people, use **Create group** and **Add member**. Give the group a name and set its permissions before reviewing and saving. Use **Remove person** to remove that person’s local settings, or **Remove member** to take someone out of a group. Review the effects because other policies may still apply.
+Open **Groups** to choose a group and see its policy and member count. Select **Edit group** to open the roster if you have permission to manage the group. Use **Add member** and select the intended profile from the search results, or use **Remove member** to take someone out. To start a new group, select **Create group**, enter a **Name**, then add members and set permissions. Review and save the changes. To remove an individual policy, open **People** and use **Remove person**. Other policies can still grant access.
+
+To share an offer the recipient can accept, open **Permission links** and select **Create link**. Choose an action and check what the recipient should be able to do with it, then select **Add permission**. Added choices stay in the draft as you switch actions. Set the use limit and expiry as needed, then select **Create link**. Use **Discard draft** to clear your pending offer. Use **Copy link** on the saved offer. The recipient reviews the offer and confirms with their chosen profile. To stop new claims, select **Edit link settings**, choose **Discontinue link**, then confirm. Permissions already accepted remain in place.
 
 ## Which policy applies?
 
 | Policy in **Access** | Who it applies to |
 |---|---|
-| **Everyone** | Everyone who visits, including people without a profile. |
-| **People with a profile** | People using a guest profile or a profile associated with a full account. |
-| **Guests** | People using a guest profile. |
-| **People with an account** | People using a profile associated with a full account. |
-| **Participants** | Profiles with the applicable event registration. For a linked plan or list, this can depend on the linked event. |
+| **Everyone** | Everyone who visits, whether or not they have signed in. |
+| **Anyone signed in** | Everyone who signs in as a guest or with an account. |
+| **Signed in as a guest** | People who sign in as guests. |
+| **Signed in with an account** | People who use an account to sign in. |
+| **Registered participants** | People registered for the event. For a linked plan or list, the linked event can determine who qualifies. |
 | A named person or group | The selected profile or the actual members of the group. |
 
 The active profile matters. Even within the same account, another profile may have different rights as owner, group member, or registered participant.
 
 ## How the effective result is decided
 
-1. A more specific explicit setting generally takes precedence over a broader one. A setting for a named profile can override an audience setting.
+1. A more specific explicit setting generally takes precedence over a broader one. **Everyone** is the broadest choice. **Anyone signed in** is next. Guest and account sign-ins are two choices at the same level. **Registered participants** is more specific still. A matching group or personal choice can take priority.
 2. If two applicable groups on the same resource disagree, **Deny** wins at that level. Linked resources can also receive settings from the event.
-3. **Inherit** leaves other sources in effect. If no applicable setting allows the permission, it is unavailable. Choosing **Inherit** after a **Deny** can restore access from another source.
+3. **No choice here** leaves other settings in effect. Access is unavailable if none allows it. Removing a **Deny** can restore access given somewhere else.
 4. The resource owner keeps protected access. Sharing permissions leaves ownership with that profile.
 
 ### Example of a more specific choice
 
-You allow the people with profiles to open a Packing list. You then set **Read resource** under **Use** to **Deny** for Alex’s profile. Alex cannot open it with that profile. If **Everyone** also has **Read resource**, however, the anonymous page remains public. To restrict anonymous access, change the **Everyone** setting.
+You let **Anyone signed in** open a Packing list. You then choose **Deny** for Alex under **Open this page**. Alex cannot open the list while using that profile. If **Everyone** can open the page, it stays public for signed-out visitors. To restrict public access, change the **Everyone** setting.
 
 ## Choose a sharing goal
 
@@ -95,48 +97,48 @@ You allow the people with profiles to open a Packing list. You then set **Read r
 
 ### Open collaboration
 
-In **Everyone**, open **Use** and set **Read resource** to **Allowed** if you want an anonymous visitor to open the page. Set the actions that require a profile in the intended audience and check the result with a visitor who does not own the resource.
+Choose **Open and see**, then allow **Open this page** for **Everyone** if you want signed-out visitors to open the page. Set the actions that require a sign-in for the intended audience and check the result with a visitor who does not own the resource.
 
 ### Full-account profiles only
 
-Set **Read resource** under **Use** to **Allowed** for **People with an account**. Choose **Deny** for **Everyone** to close anonymous access and for **Guests** to close guest access at the audience level. Then check any more specific settings or inherited permissions that could still let a guest open the page. Test while signed out, with a guest profile, and with a profile from a full account.
+Allow **Open this page** for **Signed in with an account**. Choose **Deny** for **Everyone** to close public access and for **Signed in as a guest** to close guest access at the audience level. Then check any more specific settings or inherited permissions that could still let a guest open the page. Test while signed out, as a guest, and with an account.
 
 ### Registered event participants
 
-Link the plan or list to the event, then set **Read resource** under **Use** to **Allowed** for **Participants**. Check broader audiences for unwanted **Allowed** settings and check whether another policy allows other people to open it. Test with a registered profile and a profile that is not registered for that event.
+Link the plan or list to the event, then allow **Open this page** for **Registered participants**. Check broader audiences and any settings that could let others open it. Test with someone registered for the event and someone who has not registered.
 
 ### Read-only participation
 
-Allow **Read resource** for the intended audience and check any separate information permissions you want to share. Review permissions to contribute, add, edit, or remove items for the same recipients. Existing settings for a person or a group may still permit those actions.
+Allow **Open this page** for the intended audience and check which separate information you want people to see. Review what those people can add, edit, or remove. Existing settings for a person or group may still allow those actions.
 
 ### Let participants add entries
 
-In a tool that shows **Add items**, allow **Read resource** and **Add items** under **Use** for the intended audience. Grant editing or coordination separately when needed. Adding an item requires using a profile.
+Allow **Open this page**, then choose **Take part** and allow **Add items** if offered by the tool. Allow editing or coordination separately when needed. People must sign in to add items.
 
 ### Delegate a limited organizer
 
-Give the person **Read resource** and only the actions or information needed for their work. For example, **Manage other people's assignments** is the coordination permission used by the Event administration dashboard. Participant, attendance, contact, and dietary information each have their own permissions. **Configure Event** can also allow access to organizer Finance for that event. See [Invoice Pools](INVOICE_POOLS.md) before sharing that responsibility.
+Allow the person to **Open this page** and choose the actions and information they need. For example, **Manage other people's assignments** is the coordination permission used by the Event administration dashboard. Participant, attendance, contact, and dietary information each have their own permissions. **Configure Event** can also allow access to organizer Finance for that event. See [Invoice Pools](INVOICE_POOLS.md) before sharing that responsibility.
 
 ### Delegate editing or event linking
 
-For title changes, grant **Edit resource title** and **Read resource** under **Use**. Changing the general description also requires the separate permission to read that description.
+For title changes, allow **Open this page**, then choose **Change settings** and **Change the title**. To change the description, a person also needs to be able to see it.
 
 For linking, use **Read Event connections** and **Manage Event connections**. The resource and event have their own checks for the proposed change. Open **Linked event**, choose the event, select **Review access changes**, and finish with **Save event link**. See [Choose an event](EVENTS.md#choose-an-event) for the selection controls.
 
 ### Delegate several responsibilities safely
 
-Start with the person’s tasks. Grant **Use** for those tasks, then add management responsibilities only where the person needs to change someone else’s access. The resource owner retains protected access, including owner-only actions.
+Start with what the person needs to do themselves. For each action they need to manage for others, open **Let them change other people’s access to this** and choose which decisions they can make. The owner keeps protected access, including owner-only actions.
 
 ## Use, Share, Appoint, and Pass
 
-| Heading | What the permission enables |
+| Choice in Access | What Allow enables |
 |---|---|
-| **Use** | Perform the action or read the information if its other requirements are met. |
-| **Share** | Change someone else’s **Use** for the same permission. |
-| **Appoint** | Change someone else’s **Share** for that permission. |
-| **Pass** | Change someone else’s **Appoint** and, where permitted, give them **Pass**. |
+| **Can they do this themselves?** | Do the chosen action or see the information when its other requirements are met. This is **Use**. |
+| **Can they give this ability to other people?** | Allow or block someone else from doing it. This is **Share**. |
+| **Can they choose who gets to give this ability?** | Pick which people may allow or block others from doing it. This is **Appoint**. |
+| **Can they choose who appoints those decision-makers?** | Pick who appoints decision-makers, and be able to pass that same power along. This is **Pass**. |
 
-To change a setting for others, a person who is not the owner needs their own current **Use** and the corresponding management responsibility. Giving someone a setting for one permission leaves all other permissions separate.
+People who change access on the owner’s behalf need to be able to do the action themselves and be allowed to make that kind of decision. The choice applies to the particular action you selected.
 
 ## Starting settings
 
@@ -146,7 +148,7 @@ New resources show the applicable starting values in **Access**. If a choice sho
 
 ## Permissions from a linked event
 
-An Activity plan, Packing list, or Drivers list can receive selected permissions from its current event. Open **Permissions inherited from the selected event** to see the available choices. Some connection permissions follow the event automatically when the active profile has them there. Event settings, the resource’s own settings, and actual event registration can all affect the result.
+An Activity plan, Packing list, or Drivers list can receive selected permissions from its linked event. In **Access**, open **From a linked event** and choose an action. Set what can carry over, review the changes, then save. Some connection permissions follow the event automatically. Event registration and other access settings can still affect what a person can do.
 
 Changing or removing a link can change who has access through that event. Review the effects before confirming. Opening the event or inspecting the connection leaves ordinary access to the linked resource subject to its own **Read resource** result.
 
@@ -160,23 +162,23 @@ Someone can be allowed to archive a resource without being able to restore an ev
 
 ### Access remains after I chose Inherit
 
-**Inherit** removes the selected policy’s explicit decision. Another applicable audience, group, personal setting, or inherited event setting can still allow access. Use the effective result to check what is still allowed.
+**No choice here** clears that one setting. An audience, group, personal setting, or inherited Event choice can still allow access. Check the saved result to see what is allowed.
 
 ### Find the source of access that remains
 
-Check the active profile first. In **Access**, compare the **Local setting** with **Your effective permission**. For a named person, use **Effective permissions for this profile** when it is available. Check the audiences, groups, and linked event that apply to that person. If anonymous access is the concern, check **Everyone** and test the link in a signed-out browser.
+Check which profile you are using first. In **Access**, compare the choice under the action with the saved result under **Check my own access**. To inspect someone else’s saved access, choose them under **People** and use **Check what this person can do** when available. Check their audiences, groups, and linked event. For public access, check **Everyone** and test the link in a signed-out browser.
 
 ### A full-account profile seems to have a guest permission
 
-**Guests** applies to guest profiles. Check **People with a profile** and **Everyone**, which also apply to profiles from full accounts, then check any more specific settings.
+**Signed in as a guest** applies to people signed in as guests. Check **Anyone signed in** and **Everyone**, which also apply to people with accounts, then check any more specific settings.
 
 ### A participant cannot use an action on a linked list or plan
 
-Check the active profile’s registration for the linked event. Check **Read resource** and the relevant action on the plan or list. If you are relying on inheritance, check the choices for the current link and any more specific settings.
+Check the active profile’s registration for the linked event. Check **Open this page** and the relevant action on the plan or list. If you are relying on inheritance, check the choices for the current link and any more specific settings.
 
 ### An organizer cannot open the Event administration dashboard
 
-Check **Read resource** and **Manage other people's assignments** under **Use**. Sharing access or allowing an event property edit leaves dashboard entry subject to its own permission.
+Check **Open this page**. Under **Organize the work**, check **Manage other people's assignments**. Giving access or allowing changes to Event details leaves the dashboard subject to its own check.
 
 ### A person appears in Access but cannot perform the task
 
@@ -184,7 +186,7 @@ Selecting a person or adding a group member is separate from setting permissions
 
 ### I cannot find a guest in profile search
 
-**Search profiles** finds profiles connected to full accounts. You can manage an existing guest policy when the guest already appears in **Access** and you have permission to edit it. For a general guest audience use **Guests**. If the **Permission links** section is available, you can offer specific permissions that a recipient can review and explicitly accept using their intended profile.
+**Find a person** searches people with accounts. You can change a guest’s settings under **People** when the guest already appears there and you have permission to edit. For guests in general, choose **Signed in as a guest** under **Audiences**. With **Permission links**, you can offer access for someone to review and accept.
 
 ---
 

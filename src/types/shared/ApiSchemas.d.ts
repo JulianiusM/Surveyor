@@ -838,6 +838,9 @@ export type NormalizedPermissionReviewRegistrationRemedyContract = ApiSchemaMap[
 export type NormalizedPermissionReviewInvoiceRemedyContract = ApiSchemaMap['NormalizedPermissionReviewInvoiceRemedy'];
 export type NormalizedPermissionReviewRemedyContract = ApiSchemaMap['NormalizedPermissionReviewRemedy'];
 export type NormalizedPermissionReviewContributionContract = ApiSchemaMap['NormalizedPermissionReviewContribution'];
+
+/** The qualified availability of a particular action on a saved contribution before and after a change. */
+export type NormalizedPermissionReviewContributionActionContract = ApiSchemaMap['NormalizedPermissionReviewContributionAction'];
 export type NormalizedPermissionChangeReviewContract = ApiSchemaMap['NormalizedPermissionChangeReview'];
 
 /** Retained-own display and current proof selection reuse existing contribution and finance wire fields. */

@@ -28,6 +28,7 @@ import {useReadRetry, useReadRetryAt} from '../../composables/commands/feedback'
 import {useCommand} from '../../composables/commands/command';
 import {observeQueryReads, refetchFreshQuery, useQueryAdmission} from '../../app/queries/queryCache';
 import ActionButton from '../feedback/ActionButton.vue';
+import SettingsFooterActions from './SettingsFooterActions.vue';
 import StatusNotice from '../feedback/StatusNotice.vue';
 import CommandFeedback from '../feedback/CommandFeedback.vue';
 import LoadingSkeleton from '../feedback/LoadingSkeleton.vue';
@@ -543,15 +544,16 @@ defineExpose({mayLeave, pending, refreshing, unknown, dirty, awaitingAuthority, 
                     {{ messages.t('draft.review') }}
                 </ActionButton>
             </section>
-            <div class="text-end">
+            <SettingsFooterActions :target="footerTarget" :locked="busy" class="justify-content-end">
                 <ActionButton
                     type="submit"
+                    :form="formId"
                     :pending="pending"
                     :disabled="!currentMetadata || disabled || busy || refreshing || unknown || awaitingAuthority || lostAuthority || fieldAccessChanged || requiresReview"
                 >
                     {{ messages.t('packing.saveProperties') }}
                 </ActionButton>
-            </div>
+            </SettingsFooterActions>
         </form>
     </section>
 </template>

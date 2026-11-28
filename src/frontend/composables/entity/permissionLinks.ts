@@ -16,6 +16,7 @@ import {permissionPairKey} from '../../../common/lib/permissionIdentifiers';
 import {isPermissionEditorChoiceVisible, retainsFullPermissionEditor} from '../../../common/localization/permissionLabels';
 import {useFrontend} from '../../app/context';
 import {InvalidInputError, ObsoleteRequestError} from '../../app/transport/errors';
+import {isReadDenial} from '../../app/transport/transport';
 import {useCommand, useCommandReview} from '../commands/command';
 import {MetadataDraft} from './metadataDraft';
 import {validateNormalizedPermissionLinkBudget} from '../../../../.generated/api/v1/browser/validateNormalizedPermissionLinkBudget.mjs';
@@ -81,15 +82,17 @@ export function usePermissionLinks(source: PermissionLinksSource) {
         && source.resource.resourceType === resource.resourceType && sameUuid(source.resource.resourceId, resource.resourceId));
     watch(() => [source.resource.resourceType, source.resource.resourceId], () => { if (!current.value) retire(); }, {flush: 'sync'});
     const page = ref<NormalizedPermissionLinkPageContract>(source.page);
+    const readDenied = ref(false);
     const offset = ref(0);
     const pairs = ref(source.pairs.map(pair => ({...pair})));
     const rows = reactive<Record<string, PermissionLinkRowDraft>>({});
+    const unavailableRows = new Set<string>();
     const creation = reactive(new MetadataDraft<PermissionLinkMetadataValues, PermissionLinkMetadataSnapshot, undefined>(metadata(), undefined));
     const selection = reactive(new MetadataDraft<PermissionLinkSelectionValues, PermissionLinkSelectionSnapshot, undefined>(selectionSnapshot(source.pairs), undefined));
     const fullEditor = retainsFullPermissionEditor(resource.resourceType);
     const presentedChoices = computed(() => pairs.value.filter(pair => isPermissionEditorChoiceVisible(resource.resourceType, pair.capability)
         && (fullEditor || pair.editable || selection.values[permissionPairKey(pair.capability, pair.responsibility)])));
-    const mayCreate = computed(() => fullEditor || presentedChoices.value.some(pair => pair.editable));
+    const mayCreate = computed(() => !readDenied.value && (fullEditor || presentedChoices.value.some(pair => pair.editable)));
     let resetCreationAfterRead = false;
     let releaseReviewedCreation = false;
     const dirty = computed(() => creation.dirty || selection.dirty || Object.values(rows).some(row => row.draft.dirty));
@@ -117,18 +120,22 @@ export function usePermissionLinks(source: PermissionLinksSource) {
         if (releaseReviewedCreation) resetCreation();
     }
 
+    /** Withdraw one saved row's presentation while retaining its unsent or unsettled local draft. */
+    function withdrawRow(id: string): void {
+        const row = rows[id];
+        if (!row) return;
+        row.present = false;
+        if (!row.draft.dirty && !row.draft.awaitingAuthority) delete rows[id];
+    }
+
     /** Reconcile one qualified page while preserving dirty off-page values without a current-row/action claim. */
     function publish(value: NormalizedPermissionLinkPageContract): void {
         page.value = value;
-
-        // A page is not the whole private source set. Preserve changed off-page inputs, but withdraw their actions.
-        for (const [id, row] of Object.entries(rows)) {
-            row.present = false;
-            if (!row.draft.dirty && !row.draft.awaitingAuthority) delete rows[id];
-        }
+        for (const id of Object.keys(rows)) withdrawRow(id);
 
         // Only this fresh qualified page can reconcile current rows. Unknown writes still require deliberate review.
         for (const view of value.links) {
+            if (unavailableRows.has(view.id)) continue;
             const existing = rows[view.id];
             if (!existing) rows[view.id] = rowDraft(view);
             else {
@@ -150,7 +157,7 @@ export function usePermissionLinks(source: PermissionLinksSource) {
             && !choices.some(choice => choice.capability === pair.capability && choice.responsibility === pair.responsibility));
         pairs.value = [...choices.map(pair => ({...pair})), ...retained.map(pair => ({...pair, editable: false}))];
         selection.receiveIndependent(selectionSnapshot(pairs.value), undefined);
-        publish(value);
+        if (!readDenied.value) publish(value);
     }
 
     /** Read on the supplied recovery lifetime and reject obsolete publication rather than presenting it as successful inspection. */
@@ -168,10 +175,17 @@ export function usePermissionLinks(source: PermissionLinksSource) {
 
             // Unknown-outcome inspection must not renew feedback or become inspected after an obsolete rejection.
             if (!ownsPage()) throw new ObsoleteRequestError();
+            if (isReadDenial(failure)) {
+                readDenied.value = true;
+                page.value = {links: [], manageableCount: 0, insufficientAccessCount: 0};
+                for (const id of Object.keys(rows)) withdrawRow(id);
+            }
             throw failure;
         }
 
         if (!ownsPage()) throw new ObsoleteRequestError();
+        readDenied.value = false;
+        unavailableRows.clear();
         publish(value);
     }
 
@@ -278,8 +292,15 @@ export function usePermissionLinks(source: PermissionLinksSource) {
                 return source.copy(id, scope, ownsRead);
             }, false);
         } catch (failure) {
-            if (!(failure instanceof ObsoleteRequestError) && ownsRead()
-                && command.errorRenewal.value === previousError && command.noticeRenewal.value === previousNotice) {
+            if (!ownsRead() || failure instanceof ObsoleteRequestError) return;
+
+            // A confirmed Copy 404 concerns this exact offer. Keep the separately qualified list receipt,
+            // but do not let an older observer or pending draft restore this row's display and actions.
+            if (isReadDenial(failure) && failure.status === 404) {
+                unavailableRows.add(id);
+                withdrawRow(id);
+            }
+            if (command.errorRenewal.value === previousError && command.noticeRenewal.value === previousNotice) {
                 command.setReadError('state.loadFailed', failure);
             }
         }
@@ -301,7 +322,7 @@ export function usePermissionLinks(source: PermissionLinksSource) {
     }
 
     publish(source.page);
-    return {resource, current, page, offset, pairs, rows, creation, selection, command, reviewUnknown, blocked, localBlocked,
+    return {resource, current, page, readDenied, offset, pairs, rows, creation, selection, command, reviewUnknown, blocked, localBlocked,
         fullEditor, presentedChoices, mayCreate, dirty, awaiting, retire, budgetMode, receive, refresh, create, save, discontinue, copy,
         changePage, discard, discardCreation};
 }

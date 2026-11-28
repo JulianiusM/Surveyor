@@ -331,6 +331,11 @@
     .frontend-action-row > .frontend-dropdown > summary { width: 100%; }
     .frontend-dialog .modal-footer { flex-direction: column; align-items: stretch; }
     .frontend-dialog .modal-footer > * { width: auto; }
+
+    /* Keep the scrolling Settings content usable when a task offers multiple secondary actions. */
+    .frontend-dialog .entity-settings-footer-actions { flex-direction: row; }
+    .frontend-dialog .entity-settings-footer-actions > .btn { width: auto; flex: 1 1 8rem; white-space: normal; }
+    .frontend-dialog .entity-settings-footer-actions > .btn-primary { flex-basis: 100%; }
     .frontend-notice-with-action { flex-direction: column; align-items: stretch; }
     .frontend-notice-actions { width: 100%; max-width: 100%; flex-direction: column; }
     .frontend-notice-actions > .btn { width: 100%; }

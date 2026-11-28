@@ -13,8 +13,9 @@ import type {PermissionItemRemedyOperations, PreparedAccessResource} from '../..
 import type {FrontendRequestScope} from '../../../types/browser/FrontendUiTypes';
 import type {FrontendApi} from '../../app/transport/api';
 import {createFeatureApiResolver} from '../../app/transport/api';
-import {ObsoleteRequestError} from '../../app/transport/errors';
+import {ObsoleteRequestError, UnconfirmedResponseError} from '../../app/transport/errors';
 import {sameUuid} from '../../../common/lib/uuid';
+import {permissionAccessTargetKey} from '../../composables/entity/permissionAccessDraft';
 import {validateEntityAdministratorProfileOptions} from '../../../../.generated/api/v1/browser/validateEntityAdministratorProfileOptions.mjs';
 import {validateNormalizedPermissionAccessEditor} from '../../../../.generated/api/v1/browser/validateNormalizedPermissionAccessEditor.mjs';
 import {validateNormalizedPermissionAccessSaveResult} from '../../../../.generated/api/v1/browser/validateNormalizedPermissionAccessSaveResult.mjs';
@@ -136,20 +137,27 @@ class PreparedAccessApi {
     }
 
     /** Read a current policy baseline for the editor's deliberate selection. */
-    policy(resource: PreparedAccessResource, target: NormalizedPermissionPolicyBaselineContract['target'],
+    async policy(resource: PreparedAccessResource, target: NormalizedPermissionPolicyBaselineContract['target'],
         scope: FrontendRequestScope): Promise<NormalizedPermissionPolicyBaselineContract> {
-        return this.read(resource, scope, validateNormalizedPermissionPolicyBaseline, JSON.stringify({kind: 'policy', target}));
+        const expectedTarget = permissionAccessTargetKey(target);
+        const baseline = await this.read(resource, scope, validateNormalizedPermissionPolicyBaseline, JSON.stringify({kind: 'policy', target}));
+        if (permissionAccessTargetKey(baseline.target) !== expectedTarget) throw new UnconfirmedResponseError();
+        return baseline;
     }
 
     /** Request the independently authorized current Group and member baseline. */
-    group(resource: PreparedAccessResource, groupId: string, scope: FrontendRequestScope): Promise<NormalizedPermissionGroupEditorContract> {
-        return this.read(resource, scope, validateNormalizedPermissionGroupEditor, JSON.stringify({kind: 'group', groupId}));
+    async group(resource: PreparedAccessResource, groupId: string, scope: FrontendRequestScope): Promise<NormalizedPermissionGroupEditorContract> {
+        const baseline = await this.read(resource, scope, validateNormalizedPermissionGroupEditor, JSON.stringify({kind: 'group', groupId}));
+        if (!sameUuid(baseline.groupId, groupId)) throw new UnconfirmedResponseError();
+        return baseline;
     }
 
     /** Request the qualified effective values for the actual selected personal entry. */
-    recipient(resource: PreparedAccessResource, profileId: string,
+    async recipient(resource: PreparedAccessResource, profileId: string,
         scope: FrontendRequestScope): Promise<NormalizedPermissionRecipientEditorContract> {
-        return this.read(resource, scope, validateNormalizedPermissionRecipientEditor, JSON.stringify({kind: 'recipient', profileId}));
+        const result = await this.read(resource, scope, validateNormalizedPermissionRecipientEditor, JSON.stringify({kind: 'recipient', profileId}));
+        if (!sameUuid(result.profile.id, profileId)) throw new UnconfirmedResponseError();
+        return result;
     }
 
     /** Read one selected existing projection with captured identity and its exact generated decoder. */

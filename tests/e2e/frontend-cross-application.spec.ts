@@ -123,6 +123,15 @@ async function holdOverviewRead(page: Page, collection = 'participant', defaultO
     });
 }
 
+/** Check unfiltered membership against the real projection while the toolbar omits a match caption. */
+async function expectUnfilteredOwnerTotal(page: Page, owner: Locator, total: number): Promise<void> {
+    await expect(owner.locator('[data-overview-matches]')).toHaveText('');
+    const response = await page.request.get('/api/v1/overview?collection=owner&region=main', {headers: await frontendEventHeaders(page.request)});
+    expect(response.status()).toBe(200);
+    const projection = await response.json() as OverviewRegionContract;
+    expect(projection.matchingEntities).toBe(total);
+}
+
 /** Hold one matching backend response and drain its delivery before removing the route. */
 async function holdBrowserRead(page: Page, pattern: string, matches: TestValueCallback<Request, boolean>) {
     const received = createBrowserReadGate();
@@ -174,8 +183,10 @@ for (const width of [390]) {
         await waitForFrontendHydration(page);
         const owner = page.locator('[data-collection="owner"][data-region="main"]');
         await expect(owner.locator('.js-item')).toHaveCount(5);
-        await expect(owner).toContainText('6 matching entities');
+        await expectUnfilteredOwnerTotal(page, owner, 6);
         await expect(owner.locator(`[data-id="${fixture.child.id}"]`)).toHaveCount(0);
+        await expect(owner.locator(`[data-id="${fixture.event.id}"]`).getByRole('link', {name: `Show linked entities for ${fixture.event.title}`, exact: true}))
+            .toHaveText('Show linked entities (1)');
         const emptyParticipation = page.locator('[data-collection="participant"][data-region="main"]');
         await expect(emptyParticipation).toContainText('You are not participating anywhere');
         await expect(emptyParticipation.getByRole('searchbox')).toHaveCount(0);
@@ -258,6 +269,8 @@ for (const width of [390]) {
                 await page.getByRole('button', {name: 'Entity settings', exact: true}).click();
                 await expect(settings).toBeVisible();
                 if (heldLinks) {
+                    await settings.getByRole('tab', {name: 'Access', exact: true}).click();
+                    await settings.getByRole('tab', {name: 'Permission links', exact: true}).click();
                     await heldLinks.received;
                     await expect(closeButtons).toHaveCount(2);
                     await expect(closeButtons.first()).toBeDisabled();
@@ -411,7 +424,7 @@ test('reconciles confirmed root deletion at the same Overview URL and from a fil
     await expect(page).toHaveURL('/users/dashboard');
     const owner = page.locator('[data-collection="owner"][data-region="main"]');
     await expect(owner.locator('.js-item')).toHaveCount(3);
-    await expect(owner).toContainText('4 matching entities');
+    await expectUnfilteredOwnerTotal(page, owner, 4);
     await expect(owner).toHaveAttribute('aria-busy', 'false');
     const documentOrigin = await page.evaluate(() => performance.timeOrigin);
     const deletes: string[] = [];
@@ -457,7 +470,7 @@ test('reconciles confirmed root deletion at the same Overview URL and from a fil
         await expect(page).toHaveURL('/users/dashboard');
         await expect(owner.locator(`.js-item[data-id="${resource.id}"]`)).toHaveCount(0);
         await expect(owner.locator('.js-item')).toHaveCount(2 - index);
-        await expect(owner).toContainText(`${3 - index} matching entities`);
+        await expect(owner.locator('[data-overview-matches]')).toHaveText('');
         await expect(owner).toHaveAttribute('aria-busy', 'false');
         expect(projection.q).toBe('');
         expect(projection.type).toBe('all');

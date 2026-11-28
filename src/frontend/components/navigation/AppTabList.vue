@@ -77,7 +77,7 @@ function moveFocus(event: KeyboardEvent): void {
                         :aria-controls="tab.controls"
                         :disabled="disabled"
                         @click="selectTab(tab.key)"
-                        @focus="selectTab(tab.key)"
+                        @focus="!manualActivation && selectTab(tab.key)"
                     >
                         <i v-if="tab.icon" class="bi me-1" :class="tab.icon" aria-hidden="true"></i>{{ tab.label }}
                     </button>

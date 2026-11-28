@@ -5,9 +5,9 @@ documentation-metadata
 audience: maintainers investigating prior decisions, defects and verification
 owner: permission rework maintainers
 status: historical
-last-verified: 2026-11-27
+last-verified: 2026-11-28
 verification-baseline: docs-baseline-2026-09-06-d14
-verification-scope: retained decisions and source reviews, frozen V6 verdict and exact repair evidence
+verification-scope: retained decisions and source reviews, V6 through V8, full frontend verification and browser timing evidence
 source-anchors: docs/permission-rework/AUTHORIZATION.md; docs/permission-rework/HANDOVER_AUDIT.md; docs/permission-rework/CONCEPT_ADAPTATION_HANDOFF.md; docs/permission-rework/FUTURE_PHASE_CONTRACTS.md; docs/permission-rework/IMPLEMENTATION_PLAN.md
 next-review: material-new-history-or-correction
 -->
@@ -17,6 +17,117 @@ This is the single consolidated evidence record for the permission rework. Curre
 [concept](../SURVEYOR_PERMISSION_CONCEPT.md) and [phase contracts](../FUTURE_PHASE_CONTRACTS.md), and actual decision
 scope in [authorization](../AUTHORIZATION.md). Historical execution and review do not grant implementation authority.
 The current repair request rejects earlier blanket compliance claims; nothing here restores them.
+
+## 28 November V8 Chromium closeout
+
+The approved seventh invocation passed the same My commitments Chromium client case in 14.6 seconds, 15.9
+seconds overall. The optional in-test screenshots were off to match the full runner. The case kept its
+30-second timeout and verified less than five pixels of movement while the refresh response was held and
+after its publication. The native report is under `artifacts/frontend-commitments-review/final/v8/`.
+The maintainer declined another full batch. The last full application verdict remains failed.
+
+## 28 November V7 viewport diagnosis and further full verification
+
+A native Chromium comparison served the same production bundle with and without its By event viewport
+correction. A larger preceding group moved the same open, focused invoice down 180 pixels with the correction
+disabled. With the correction active, it stayed at the same viewport position. Trusted wheel input during the
+update moved the viewport 117 pixels and canceled the scripted adjustment. The approved sixth exact V7 case
+then passed in 16.8 seconds overall, using the byte-identical case from the preceding full failure and its
+original under-5-pixel assertion. See `artifacts/frontend-closeout-full/anchor-native-ab/` and
+`artifacts/frontend-commitments-review/final/v7/`.
+
+The further approved full batch ran for 1,953,723 ms of active command time. It passed 2,184 database-free
+tests, 1,193 cases in the three MariaDB integration lanes, all 167 built-app browser cases, the source-browser
+suite, and 74 MySQL compatibility cases. The Chromium client suite passed 73 of 74. The same named case was
+the sole failure, measuring an upward shift of 119 pixels. A controller seal interrupted the transition to
+MySQL when two IDE metadata files changed. After independent verification of identical application, test,
+and build inputs, the originally declared MySQL phase ran once on its separate disposable fixture. Both
+fixtures drained and were removed. The controller and native verdicts are in `artifacts/frontend-closeout-v7-full/`.
+
+The second native diagnostic observed upward movement of 29 and 48 pixels from the desktop-to-mobile and
+programmatic scroll setup before the held response reached the component. The presenter retained the actual
+pre-publication position in both measurements. Replacing compact spans with ordinary single-column rows in
+the diagnostic reduced the setup movement without eliminating it. The historical 119-pixel result lacked a
+pre-publication position. The fixture now waits for stable geometry before issuing Refresh, checks the position
+while the response is still held, and retains the original tolerance and assertions after delivery. Its next
+exact invocation and the full verdict on the revised fixture were unverified at that point. The timing measurements are
+in `artifacts/frontend-closeout-v7-full/anchor-timing/`.
+
+## 28 November additional full frontend closeout verification
+
+The frozen MariaDB and prepared MySQL batch finished in 1,985,008 ms of active execution, and both disposable
+fixtures drained and were removed. The isolated MariaDB runner passed the build, test contracts, all three database
+integration lanes, and the documentation advisory. The original overall application verdict failed. Its failures were
+nine database-free cases, eight built application browser cases (159 of 167 passed), one source browser case,
+and one built Chromium client case. The separate prepared MySQL phase passed all 74 cases in nine files.
+
+All 18 exact fixture failures passed targeted reruns, with the original timeout and the original journey checks
+for draft retention, native form ownership, and the lifecycle action locks during a Permission links read.
+The built Chromium client case found a 51-pixel viewport shift after a By event refresh despite preserving the
+focused Invoice and its open details. A targeted fix preserves the visible anchor through the update and yields to
+reader scrolling. The mounted regression passed, including a simultaneous reflow and scroll, with native Chromium
+verification of the corrected anchor still pending. The original batch receipts and focused logs are in
+`artifacts/frontend-closeout-full/`.
+
+## 28 November Settings Chromium closeout
+
+The approved fifth execution passed the single Settings Chromium case with its existing timeout. The run
+confirmed the all-action access result, visible Keep and Discard controls, retained Link choices, pending creation,
+and returning from review to the same unsaved draft. The report and nine state screenshots are under
+`artifacts/frontend-commitments-review/final/v6/`.
+
+## 28 November final frontend follow-up
+
+V3 passed the approved fifth My commitments Chromium run. It verified Schedule on entry, named Event and
+Finance grouping, the shared filters and pagination, and that the reading position, focus, and expanded invoice
+survive a same-page refresh that adds content above the invoice. The new mounted and database fixtures prove
+that a cursor for a partly paged resource is retired if it leaves its admitted Event.
+
+V4 completed in 128,933 ms. It passed all three Packing cases, 91 of 93 mounted cases, 42 of 43 MariaDB cases,
+and 41 of 43 MySQL cases. Both contribution specs passed. The remaining cases failed on older fixture assertions
+for the grouped Link markup and the qualified explicit Deny marker, plus a MySQL readback issued by the audience
+test's own fixture insertion. Each affected case passed its targeted rerun after the fixture was corrected.
+
+V5 reached the compact all-action result and the retained Link draft. It stopped on an assertion that used the
+pre-draft accessible name of the Create link button. The corrected fixture uses the name with its Draft badge.
+Separate focused Chromium cases passed for mobile Draft changes navigation and for receiving, reviewing and
+applying a Link, including recovering after an unconfirmed response. The complete corrected Settings journey
+still has no browser verdict. Current evidence is under `artifacts/frontend-commitments-review/final/`.
+
+## 27 November frontend V2 follow-up
+
+The approved fourth My commitments Chromium attempt exercised the archive filter, grouped paging, packed cards
+at three widths, and focus and viewport stability through a changed background response. It stopped in the
+Finance view, where the share and invoice both contained the same pool description. The grouped card now owns
+the common pool facts. The final review also restored the maintainer's closed-by-default instruction. The same
+mounted Overview case now verifies that reads begin on opening, including after a Profile change, and retains its
+earlier focused attempt history. The corrected browser case has not run.
+
+The second focused Settings Chromium attempt passed. The third showed the compact Delete result with its personal
+setting source, then failed because its assertion expected the wording to be the only text in the result. The
+fixture now checks the complete result and still covers keeping or discarding a draft and returning from review.
+The focused mounted Link case passed for keeping the draft, reopening with the saved choices, and discarding it.
+The revised phone footer and corrected browser case have not run together to completion.
+
+Focused MariaDB cases passed for personal placement and unscheduled paging, Finance inclusion and Event grouping,
+and exact registration changes and cancellation. The registration fixture exercised more than one saved row and
+verified the row selected by the actual writer. The third mounted review attempt reached and passed the new loss,
+preserved cancellation and date assertions, then stopped at assertions for the previous Finance text structure.
+The mounted fixture now checks the actual terms, values and status elements. Reports are under
+`artifacts/frontend-commitments-review/v2/` and `artifacts/frontend-commitments-review/refinement/`.
+
+## 27 November frontend V1 follow-up
+
+The approved V1 batch ran for 102,037 ms. All 90 mounted cases and the Chromium Entity Settings case passed.
+The Chromium Commitments case stopped on an assertion that expected a status element inside an empty managed
+collection. The assertion now checks that no match count is shown. The case had already used its three focused
+attempts, so the corrected browser case still has no verdict.
+
+MariaDB and MySQL each passed 12 of 13 retained-contribution cases in V1. The link-only Event case expected
+an absent Event context where the native Overview contract returns null. After correcting that assertion, the
+same case passed independently on both engines. The focused Personal Delete review also passed on both engines,
+and the mixed named, Group and audience review passed on MariaDB. V1 results are under
+`artifacts/frontend-commitments-review/v1/`. The disposable database fixtures were removed after their runs.
 
 ## 27 November independent production-readiness repair verification
 

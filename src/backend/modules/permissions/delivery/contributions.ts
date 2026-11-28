@@ -8,13 +8,16 @@
  */
 
 import type {EntityManager} from 'typeorm';
+import {createHash} from 'node:crypto';
 import type {ApiSessionAdmissionEvidence} from '../../../../types/server/ApiServerTypes';
 import type {NormalizedPermissionContributionRecordContract, NormalizedPermissionOwnContributionPageContract,
     NormalizedPermissionOwnContributionQueryContract, NormalizedPermissionParticipantContributionsContract,
     NormalizedPermissionReviewContributionContentContract} from '../../../../types/shared/ApiSchemas';
 import type {BaseEntity} from '../../database/entities/abstract/resources';
-import type {ProfileContributionSources} from '../../../../types/server/UserTypes';
-import type {ContributionPagePosition, PermissionOwnContributionWindow, PermissionOwnContributions, SelectedFinanceContribution} from '../../../../types/server/FinanceContributionTypes';
+import type {ProfileContributionEventCandidate, ProfileContributionPageFilter, ProfileContributionPosition, ProfileContributionSources, ProfileGroupedDriversPosition, ProfileScheduledContributionPosition,
+    ProfileScheduledCommitmentPagePosition, ProfileScheduledContributionRow, ProfileScheduledContributionWindow} from '../../../../types/server/UserTypes';
+import type {ContributionEventPagePosition, ContributionPagePosition, PermissionOwnContributionWindow, PermissionOwnContributions, PreparedCommitmentGroup,
+    SelectedFinanceContribution} from '../../../../types/server/FinanceContributionTypes';
 import type {PermissionContributionReviewVisibility} from '../../../../types/server/PermissionReviewTypes';
 import type {
     PermissionOwnContribution, PermissionOwnContributionComponent, PermissionOwnContributionContext,
@@ -23,8 +26,11 @@ import type {
 } from '../../../../types/server/PermissionTypes';
 
 import {canonicalUuid, isUuidIdentity, sameUuid, uuidKey} from '../../../../common/lib/uuid';
-import {getProfileContributionResourceReferences, getProfileContributionSourceIds, getProfileContributionSources} from '../../database/services/UserService';
+import {parseCivilDate} from '../../../../common/lib/civilDate';
+import {getProfileContributionEventCandidates, getProfileContributionResourceReferences, getProfileContributionSourceKeys, getProfileContributionSources,
+    getProfileScheduledContributionRows, hasProfileContributionEventContinuation, profileContributionEventPlacement} from '../../database/services/UserService';
 import {getEventContributionRegistration} from '../../database/services/EventService';
+import {getFinanceContributionEventCandidates} from '../../database/services/EventInvoiceService';
 import {getActivityPlanTextFields} from '../../database/services/ActivityService';
 import {APIError} from '../../lib/errors';
 import {
@@ -33,9 +39,11 @@ import {
 } from '../reading/reading';
 import {getPreparedPermissionBatchOnManager} from '../evaluation/evaluator';
 import {preparedPermissionsAllow} from '../evaluation/compilation';
-import {readPermissionContributionInvoicePage, readPermissionContributionSettlementPage, readPermissionFinanceContributions} from '../../invoice/reading/contributions';
+import {readPermissionContributionInvoicePage, readPermissionContributionSettlementPage, readPermissionFinanceContributions,
+    readPermissionGroupedFinancePage} from '../../invoice/reading/contributions';
 import {normalizePermissionResource} from '../../database/services/PermissionStorageService';
 import {projectPermissionParticipants} from './information';
+import {overviewParticipationEventRead, overviewParticipationPlacement} from './discovery';
 import {permissionDriversCounterparts} from '../../lists/reading';
 import {getPermissionPairs} from '../catalogue/catalogue';
 import {permissionEventFinanceOrganizerAllowed} from '../../invoice/authority';
@@ -230,7 +238,12 @@ export function readPermissionOwnContributions(session: SessionLike | ApiSession
 }
 
 const contributionFamilies = ['packing', 'drivers-offer', 'drivers-passenger', 'activity', 'registrations', 'invoices', 'settlement'] as const;
+const groupedContributionFamilies = ['packing', 'drivers', 'activity', 'registrations', 'finance'] as const;
 const contributionPageSize = 20;
+const contributionFamilyTypes = {
+    packing: 'packing', 'drivers-offer': 'drivers', 'drivers-passenger': 'drivers', activity: 'activity',
+    registrations: 'event', invoices: 'finance', settlement: 'finance', drivers: 'drivers', finance: 'finance',
+} as const;
 
 /**
  * Read a bounded page of this stored Session's live own sources. Accepted cursor positions bind
@@ -241,6 +254,14 @@ export function readPermissionOwnContributionPage(admission: ApiSessionAdmission
     input: NormalizedPermissionOwnContributionQueryContract, locale?: string): Promise<NormalizedPermissionOwnContributionPageContract> {
     const event = input.eventId === undefined ? undefined : canonicalUuid(input.eventId);
     const cursor = input.cursor;
+    const scheduledFrom = input.scheduledFrom;
+    const q = input.q?.trim() || undefined;
+    const filter: ProfileContributionPageFilter = {q, groupBy: scheduledFrom === undefined && input.groupBy ? 'entity' : undefined,
+        archived: input.archived, time: input.time};
+    const families: ContributionPagePosition['kind'][] = (filter.groupBy ? groupedContributionFamilies : contributionFamilies)
+        .filter(family => !input.type || contributionFamilyTypes[family] === input.type);
+    if (scheduledFrom !== undefined && !parseCivilDate(scheduledFrom)) throw new ApiProblem('VALIDATION_FAILED');
+    if (scheduledFrom === undefined && input.time) throw new ApiProblem('VALIDATION_FAILED');
     const sessionId = admission.sessionId;
     const generation = admission.identity.frontendContext;
 
@@ -249,61 +270,369 @@ export function readPermissionOwnContributionPage(admission: ApiSessionAdmission
         if (!recipient.profileId) throw new ApiProblem('AUTH_REQUIRED');
 
         // Cache-independent identity and exact Event scope bind every private continuation.
-        const scope = JSON.stringify(['own-contribution-v1', sessionId, generation, recipient.accountKind, recipient.profileId, event]);
-        let position: ContributionPagePosition = {kind: 'packing'};
+        const eventOrder = input.archived ? 'event-commitment-first' : 'event-start-first';
+        const groupedOrder = input.groupBy === 'event' ? eventOrder : 'entity-root-first';
+        const criteria = q || input.type || input.groupBy || input.archived || input.time ? [q && createHash('sha256').update(q).digest('base64url'),
+            input.type, filter.groupBy ? groupedOrder : input.groupBy] : undefined;
+        const scope = JSON.stringify(['own-contribution-v1', sessionId, generation, recipient.accountKind, recipient.profileId, event, ...(criteria ?? [])]);
+        const filteredScope = input.archived || input.time ? JSON.stringify([scope, input.archived, input.time,
+            ...(input.archived ? ['overview-placement'] : [])]) : scope;
+        if (scheduledFrom === undefined && input.groupBy === 'event')
+            return readEventGroupedCommitmentPage(manager, recipient, event, families, filter, filteredScope, cursor, locale);
+        const pageFilter = filter.archived === 'exclude' && input.type !== 'finance' && input.type !== 'event'
+            ? {...filter, archiveEventRead: await overviewParticipationEventRead(manager, recipient)} : filter;
+        if (scheduledFrom !== undefined)
+            return readScheduledOwnContributionPage(manager, recipient, event, scheduledFrom, filteredScope, cursor, {...pageFilter, type: input.type}, locale);
+
+        let position: ContributionPagePosition = {kind: families[0]!};
         if (cursor) {
-            try { position = decodeEventCursor<ContributionPagePosition>(cursor, scope); }
+            try { position = decodeEventCursor<ContributionPagePosition>(cursor, filteredScope); }
             catch { throw new ApiProblem('VALIDATION_FAILED'); }
+            if (!families.includes(position.kind)) throw new ApiProblem('VALIDATION_FAILED');
+        }
+
+        if (filter.groupBy) {
+            const {records, next} = await groupedCommitmentWindow(manager, recipient, event, position, families, pageFilter, contributionPageSize, locale);
+            return presentCommitmentGroups(records, next ? encodeEventCursor(next, filteredScope) : null);
         }
 
         // Skip empty families without hydrating a second populated source window on this read.
         while (true) {
-            const {records, next} = await readContributionWindow(manager, recipient, event, position, locale);
-            const family = contributionFamilies[contributionFamilies.indexOf(position.kind) + 1];
+            const {records, next} = await readContributionWindow(manager, recipient, event, position, pageFilter, locale);
+            const family = families[families.indexOf(position.kind) + 1];
             const continuation = next ?? (family ? {kind: family} as ContributionPagePosition : undefined);
             if (records.length || next || !continuation) {
-                return {scope: 'own-current-sources', records: records.map(record => presentPermissionContributionRecord(record, true)),
-                    nextCursor: continuation ? encodeEventCursor(continuation, scope) : null};
+                const nextCursor = continuation ? encodeEventCursor(continuation, filteredScope) : null;
+                return {scope: 'own-current-sources', records: records.map(record => presentPermissionContributionRecord(record, true)), nextCursor};
             }
             position = continuation;
         }
     }, 'snapshot');
 }
 
+/** Fill one bounded grouped window, looking ahead for an actual next record when crossing a family boundary. */
+async function groupedCommitmentWindow(manager: EntityManager, recipient: PermissionRecipient, event: string | undefined,
+    first: ContributionPagePosition, families: readonly ContributionPagePosition['kind'][], filter: ProfileContributionPageFilter,
+    limit: number, locale?: string): Promise<PermissionOwnContributionWindow> {
+    const records: PermissionOwnContributions['records'][number][] = [];
+    let current: ContributionPagePosition | undefined = first;
+    while (current) {
+        const remaining = limit - records.length;
+        const window = await readContributionWindow(manager, recipient, event, current, filter, locale, Math.max(remaining, 1));
+        if (!remaining && window.records.length) break;
+        records.push(...window.records);
+        const nextFamily: ContributionPagePosition['kind'] | undefined = families[families.indexOf(current.kind) + 1];
+        current = window.next ?? (nextFamily ? {kind: nextFamily} as ContributionPagePosition : undefined);
+        if (window.next && records.length === limit) break;
+    }
+    return {records, next: current};
+}
+
+/** Order the admitted Events before paging and retain other commitments under their own entities. */
+async function readEventGroupedCommitmentPage(manager: EntityManager, recipient: PermissionRecipient, event: string | undefined,
+    families: readonly ContributionPagePosition['kind'][], filter: ProfileContributionPageFilter, scope: string,
+    cursor: string | undefined, locale?: string): Promise<NormalizedPermissionOwnContributionPageContract> {
+    let initial: ContributionEventPagePosition | undefined;
+    if (cursor) {
+        try { initial = decodeEventCursor<ContributionEventPagePosition>(cursor, scope); }
+        catch { throw new ApiProblem('VALIDATION_FAILED'); }
+        if (!families.includes(initial.position.kind) || initial.event !== null
+            && (!isUuidIdentity(initial.event.id) || !parseCivilDate(initial.event.startDate)))
+            throw new ApiProblem('VALIDATION_FAILED');
+    }
+    const subject = recipient.profileId!;
+    const eventLegs = contributionFamilies.filter((kind): kind is ProfileContributionPosition['kind'] =>
+        kind !== 'invoices' && kind !== 'settlement' && families.includes(groupedFamily(kind)));
+    const participationTypes = eventLegs.map(kind => contributionFamilyTypes[kind]);
+    const includesFinance = !!filter.archived && families.includes('finance');
+    const relations = eventLegs.length || includesFinance ? await overviewParticipationPlacement(manager, recipient, participationTypes) : undefined;
+    const placement = relations && profileContributionEventPlacement(manager, subject, relations);
+
+    if (initial?.event && placement) {
+        const position = initial.position;
+        const kind = position.kind === 'drivers' ? position.after?.kind : position.kind;
+        const root = position.kind === 'drivers' ? position.after?.rootId
+            : position.kind === 'finance' ? position.after?.poolId : 'root' in position ? position.root : undefined;
+        if (root && kind && kind !== 'invoices' && kind !== 'settlement'
+            && !await hasProfileContributionEventContinuation(manager, placement, kind, root, initial.event)) {
+
+            // The former root can now be in Other commitments, whose fresh seek would replay rows already presented.
+            throw new ApiProblem('PRECONDITION_FAILED');
+        }
+    }
+
+    // Reserve space for the resumed Event, which can have lost its remaining rows, and one actual successor.
+    const candidates: ProfileContributionEventCandidate[] = [];
+    if (initial?.event !== null && placement) {
+        const limit = contributionPageSize + 2;
+        const at = initial?.event ?? undefined;
+        candidates.push(...await getProfileContributionEventCandidates(manager, subject, event, eventLegs, limit, filter, placement, at));
+        if (includesFinance) candidates.push(...await getFinanceContributionEventCandidates(manager, subject, event, limit, filter, placement, at));
+    }
+    const sections: NonNullable<NormalizedPermissionOwnContributionPageContract['sections']> = [];
+    const groups: NonNullable<NormalizedPermissionOwnContributionPageContract['groups']> = [];
+    const records: NormalizedPermissionOwnContributionPageContract['records'] = [];
+
+    /** Append one presentation partition so identical titles cannot merge distinct actual Events. */
+    function append(window: PermissionOwnContributionWindow, event?: ProfileContributionEventCandidate): void {
+        if (!window.records.length) return;
+        const presented = presentCommitmentGroups(window.records, null);
+        const selected = presented.groups!;
+        sections.push({count: selected.length, ...(event ? {title: event.title, startDate: event.startDate} : {})});
+        groups.push(...selected);
+        records.push(...presented.records);
+    }
+
+    /** Seal only the exact next position after all retained and admitted sections have been composed. */
+    function page(next?: ContributionEventPagePosition): NormalizedPermissionOwnContributionPageContract {
+        return {scope: 'own-current-sources', sections, groups, records, nextCursor: next ? encodeEventCursor(next, scope) : null};
+    }
+
+    if (placement) {
+        const byEvent = new Map<string, ProfileContributionEventCandidate[]>();
+        for (const candidate of candidates) {
+            requireSource(isUuidIdentity(candidate.id) && typeof candidate.title === 'string' && parseCivilDate(candidate.startDate));
+            const id = uuidKey(candidate.id);
+            const existing = byEvent.get(id);
+            if (existing) existing.push(candidate);
+            else byEvent.set(id, [candidate]);
+        }
+        const ordered = [...byEvent].sort(([leftId, [left]], [rightId, [right]]) =>
+            left!.startDate.localeCompare(right!.startDate) || leftId.localeCompare(rightId));
+        for (const [id, matches] of ordered) {
+            const exactFamilies = families.filter(kind => matches.some(candidate =>
+                (candidate.kind === 'finance' ? candidate.kind : groupedFamily(candidate.kind)) === kind));
+            const continuing = sameUuid(initial?.event?.id, id) ? initial?.position : undefined;
+            const remainingFamilies = continuing ? exactFamilies.filter(kind => families.indexOf(kind) >= families.indexOf(continuing.kind)) : exactFamilies;
+            if (!remainingFamilies.length) continue;
+            const position = continuing && remainingFamilies.includes(continuing.kind) ? continuing : {kind: remainingFamilies[0]!};
+            const selected = matches[0]!;
+            const anchor = {id, startDate: selected.startDate};
+            if (records.length === contributionPageSize) return page({event: anchor, position});
+            const window = await groupedCommitmentWindow(manager, recipient, event, position, remainingFamilies,
+                {...filter, eventPlacement: {source: placement, eventId: id}}, contributionPageSize - records.length, locale);
+            append(window, selected);
+            if (window.next) return page({event: anchor, position: window.next});
+        }
+    }
+    const fallback = await groupedCommitmentWindow(manager, recipient, event, initial?.event === null ? initial.position : {kind: families[0]!},
+        families, placement ? {...filter, eventPlacement: {source: placement, eventId: null}} : filter,
+        contributionPageSize - records.length, locale);
+    append(fallback);
+    return page(fallback.next ? {event: null, position: fallback.next} : undefined);
+}
+
+/** Merge offer and passenger source keys into their existing Drivers entity family. */
+function groupedFamily(kind: ProfileContributionPosition['kind']): ContributionPagePosition['kind'] {
+    return kind === 'drivers-offer' || kind === 'drivers-passenger' ? 'drivers' : kind;
+}
+
+/** Group by an actual containing entity before redacting its protected navigation and owner context. */
+function presentCommitmentGroups(records: PermissionOwnContributions['records'], nextCursor: string | null): NormalizedPermissionOwnContributionPageContract {
+    const groups = new Map<string, PreparedCommitmentGroup>();
+    for (const record of records) {
+        const finance = 'pool' in record;
+        const type = finance ? 'finance' : contributionFamilyTypes[record.kind === 'event-registration' ? 'registrations'
+            : record.kind === 'activity-assignment' ? 'activity' : record.kind === 'packing-assignment' ? 'packing' : record.kind];
+        const key = finance ? `finance:${uuidKey(record.pool.id)}` : contributionResourceKey(record.resource.resourceType, record.resource.resourceId);
+        let collection = groups.get(key);
+        if (!collection) {
+            collection = {group: {title: finance ? record.pool.name : record.title, type, count: 0,
+                ...(finance ? {eventTitle: record.title} : {})}, records: []};
+            groups.set(key, collection);
+        }
+        const retained = presentPermissionContributionRecord(record, true);
+        const {description: _description, ...context} = retained.context;
+        collection.records.push({...retained, context: {...context, ownerName: null}});
+        collection.group.count++;
+    }
+    const collections = [...groups.values()];
+    return {scope: 'own-current-sources', groups: collections.map(row => row.group), records: collections.flatMap(row => row.records), nextCursor};
+}
+
+/** Continue from real dated commitments into bounded unscheduled entity groups on the same private Schedule. */
+async function readScheduledOwnContributionPage(manager: EntityManager, recipient: PermissionRecipient, event: string | undefined,
+    scheduledFrom: string, allRecordsScope: string, cursor: string | undefined,
+    filter: ProfileContributionPageFilter & Pick<NormalizedPermissionOwnContributionQueryContract, 'type'>,
+    locale?: string): Promise<NormalizedPermissionOwnContributionPageContract> {
+    const scope = JSON.stringify(['scheduled-own-contributions', allRecordsScope, scheduledFrom]);
+    const undatedFamilies = (['packing', 'drivers', 'finance'] as const).filter(kind => !filter.type || kind === filter.type);
+    const includeUndated = filter.archived !== undefined && filter.time !== 'timed' && undatedFamilies.length > 0;
+    let current: ProfileScheduledCommitmentPagePosition | undefined;
+    if (cursor) {
+        try {
+            current = filter.archived ? decodeEventCursor<ProfileScheduledCommitmentPagePosition>(cursor, scope)
+                : {phase: 'dated', after: decodeEventCursor<ProfileScheduledContributionPosition>(cursor, scope)};
+        }
+        catch { throw new ApiProblem('VALIDATION_FAILED'); }
+        if (current.phase === 'undated') {
+            const source = current.position.kind;
+            if (!includeUndated || !undatedFamilies.some(kind => kind === source)) throw new ApiProblem('VALIDATION_FAILED');
+        }
+    }
+
+    // Fill the page with valid dates first. Do not seek undated sources while a later dated record remains.
+    const dated: ProfileScheduledContributionWindow = current?.phase === 'undated' ? {records: []}
+        : await readDatedOwnCommitments(manager, recipient, event, scheduledFrom, current?.after, filter);
+    const result: NormalizedPermissionOwnContributionPageContract = {scope: 'own-current-sources', records: dated.records, nextCursor: null};
+    if (dated.next) {
+        result.nextCursor = encodeEventCursor(filter.archived ? {phase: 'dated', after: dated.next} : dated.next, scope);
+        return result;
+    }
+    if (!includeUndated) return result;
+
+    // Ask for only the unfilled page capacity. At an exact dated boundary the grouped seek probes one actual successor.
+    const first = current?.phase === 'undated' ? current.position : {kind: undatedFamilies[0]!};
+    const window = await groupedCommitmentWindow(manager, recipient, event, first, undatedFamilies,
+        {...filter, groupBy: 'entity'}, contributionPageSize - dated.records.length, locale);
+    const undated = presentCommitmentGroups(window.records, null);
+    return {...result, records: [...result.records, ...undated.records], unscheduledGroups: undated.groups,
+        nextCursor: window.next ? encodeEventCursor({phase: 'undated', position: window.next}, scope) : null};
+}
+
+/** Merge the bounded chronological keys and hydrate only their exact records on the same actor snapshot. */
+async function readDatedOwnCommitments(manager: EntityManager, recipient: PermissionRecipient, event: string | undefined,
+    scheduledFrom: string, after: ProfileScheduledContributionPosition | undefined,
+    filter: ProfileContributionPageFilter & Pick<NormalizedPermissionOwnContributionQueryContract, 'type'>): Promise<ProfileScheduledContributionWindow> {
+    const subject = recipient.profileId!;
+
+    // Read at most one page plus a lookahead from each family before hydrating any details.
+    const registrations = !filter.type || filter.type === 'event' ? await getProfileScheduledContributionRows(manager, subject, event, 'registrations',
+        scheduledFrom, after, contributionPageSize + 1, filter) : [];
+    const activity = !filter.type || filter.type === 'activity' ? await getProfileScheduledContributionRows(manager, subject, event, 'activity',
+        scheduledFrom, after, contributionPageSize + 1, filter) : [];
+    const candidates = [...scheduledPositions(registrations, 'registrations'), ...scheduledPositions(activity, 'activity')]
+        .sort(compareScheduledPositions);
+    const selected = candidates.slice(0, contributionPageSize);
+
+    // Reuse the existing precise graph reads and qualification on just the merged page's identities.
+    const activitySources = await getProfileContributionSources(manager, subject, event, undefined,
+        {kind: 'activity', ids: selected.filter(row => row.kind === 'activity').map(row => row.id)});
+    const registrationSources = await getProfileContributionSources(manager, subject, event, undefined,
+        {kind: 'registrations', ids: selected.filter(row => row.kind === 'registrations').map(row => row.id)});
+    const {records} = await preparePermissionContributionRecords(manager, subject,
+        {...activitySources, registrations: registrationSources.registrations}, recipient);
+    const lookup = new Map(records.map(record => [record.kind + ':' + record.sourceId, record]));
+
+    /** Return the actual qualified record in the original bounded schedule order. */
+    function presentSelected(row: ProfileScheduledContributionPosition): NormalizedPermissionContributionRecordContract {
+        const kind = row.kind === 'activity' ? 'activity-assignment' : 'event-registration';
+        const record = lookup.get(kind + ':' + row.id);
+        requireSource(record);
+        return presentPermissionContributionRecord(record, true);
+    }
+
+    return {records: selected.map(presentSelected), next: candidates.length > contributionPageSize ? selected.at(-1) : undefined};
+}
+
+/** Refuse unusable source facts before producing a filtered window or cursor. */
+function scheduledPositions(rows: readonly ProfileScheduledContributionRow[], kind: ProfileScheduledContributionPosition['kind']):
+    ProfileScheduledContributionPosition[] {
+    return rows.map(function position(row) {
+        const id = Number(row.id);
+        const timeOrder = Number(row.timeOrder);
+        requireSource(row.day && parseCivilDate(row.day) && Number.isSafeInteger(id) && id > 0 && Number.isSafeInteger(timeOrder));
+        return {kind, day: row.day, timeOrder, id};
+    });
+}
+
+/** Match both SQL seeks: by day, attendance before Activity, then time and exact source. */
+function compareScheduledPositions(first: ProfileScheduledContributionPosition, second: ProfileScheduledContributionPosition): number {
+    return first.day.localeCompare(second.day) || Number(first.kind === 'activity') - Number(second.kind === 'activity')
+        || first.timeOrder - second.timeOrder || first.id - second.id;
+}
+
 /** Select a single exact family window on the admitted snapshot before composing its fields. */
 async function readContributionWindow(manager: EntityManager, recipient: PermissionRecipient, event: string | undefined,
-    position: ContributionPagePosition, locale?: string): Promise<PermissionOwnContributionWindow> {
+    position: ContributionPagePosition, filter: ProfileContributionPageFilter, locale?: string,
+    maximum = contributionPageSize): Promise<PermissionOwnContributionWindow> {
     const subject = recipient.profileId!;
-    if (position.kind === 'invoices') {
-        const page = await readPermissionContributionInvoicePage(manager, subject, event, position.after ?? 0, contributionPageSize);
+    if (position.kind === 'drivers') return readGroupedDriversWindow(manager, recipient, event, position.after, maximum, filter);
+    if (position.kind === 'finance') {
+        const page = await readPermissionGroupedFinancePage(manager, subject, event, position.after, maximum, filter, locale);
         return {records: await contextualizeFinancePage(manager, recipient, page.records),
-            next: page.next === null ? undefined : {kind: 'invoices', after: page.next}};
+            next: page.next ? {kind: 'finance', after: page.next} : undefined};
+    }
+    if (position.kind === 'invoices') {
+        const page = await readPermissionContributionInvoicePage(manager, subject, event, position.after ?? 0, maximum, filter, position.root);
+        return {records: await contextualizeFinancePage(manager, recipient, page.records),
+            next: page.next === null ? undefined : {kind: 'invoices', after: page.next, root: filter.groupBy ? page.records.at(-1)?.record.pool.id : undefined}};
     }
     if (position.kind === 'settlement') {
-        const page = await readPermissionContributionSettlementPage(manager, subject, event, position.after, contributionPageSize, locale);
+        const page = await readPermissionContributionSettlementPage(manager, subject, event, position.after, maximum, filter, locale);
         return {records: await contextualizeFinancePage(manager, recipient, page.records),
             next: page.next === null ? undefined : {kind: 'settlement', after: page.next}};
     }
 
     // Seek by contribution identity before hydrating details; saved passenger rows need their own numeric page keys.
-    const maximum = contributionPageSize;
-    const ids = await getProfileContributionSourceIds(manager, subject, event, position, maximum + 1);
-    const selected = ids.slice(0, maximum);
-    if (!selected.length) return {records: []};
-    const sources = await getProfileContributionSources(manager, subject, event, undefined, {kind: position.kind, ids: selected});
+    const keys = await getProfileContributionSourceKeys(manager, subject, event, position, maximum + 1, filter);
+    const selected = keys.slice(0, maximum).map(key => key.id);
+    const records = await hydrateContributionFamily(manager, recipient, event, position.kind, selected);
+    const last = selected.at(-1);
+    const root = filter.groupBy ? keys[maximum - 1]?.rootId : undefined;
+    const next = keys.length <= maximum ? undefined : position.kind === 'drivers-offer' ? {kind: position.kind, after: String(last), root} as const
+        : {kind: position.kind, after: Number(last), root} as const;
+    return {records, next};
+}
+
+/** Hydrate only the merged page's exact keys, preserving the selected source order. */
+async function hydrateContributionFamily(manager: EntityManager, recipient: PermissionRecipient, event: string | undefined,
+    family: ProfileContributionPosition['kind'], selected: readonly (string | number)[]): Promise<PermissionOwnContributionComponent['records']> {
+    if (!selected.length) return [];
+    const subject = recipient.profileId!;
+    const sources = await getProfileContributionSources(manager, subject, event, undefined, {kind: family, ids: selected});
     const {records} = await preparePermissionContributionRecords(manager, subject, sources, recipient);
-    const driverFamily = position.kind === 'drivers-offer' || position.kind === 'drivers-passenger';
-    const drivers = driverFamily ? new Map(records.filter(record => record.kind === position.kind)
-        .map(record => [position.kind === 'drivers-offer' ? uuidKey(String(record.sourceId)) : String(record.sourceId), record])) : undefined;
-    const ordered = drivers ? selected.map(id => {
-        const record = drivers.get(String(id));
+    const kind = family === 'registrations' ? 'event-registration' : family === 'activity' ? 'activity-assignment'
+        : family === 'packing' ? 'packing-assignment' : family;
+    const byId = new Map(records.filter(record => record.kind === kind)
+        .map(record => [contributionSourceKey(record.kind, record.sourceId), record]));
+    return selected.map(id => {
+        const record = byId.get(contributionSourceKey(kind, id));
         requireSource(record);
         return record;
-    }) : records;
-    const last = selected.at(-1);
-    const next = ids.length <= maximum ? undefined : position.kind === 'drivers-offer' ? {kind: position.kind, after: String(last)} as const
-        : {kind: position.kind, after: Number(last)} as const;
-    return {records: ordered, next};
+    });
+}
+
+/** Join the two Drivers source streams by exact list before hydrating the bounded page. */
+async function readGroupedDriversWindow(manager: EntityManager, recipient: PermissionRecipient, event: string | undefined,
+    after: ProfileGroupedDriversPosition | undefined, maximum: number, filter: ProfileContributionPageFilter): Promise<PermissionOwnContributionWindow> {
+    const subject = recipient.profileId!;
+    const offers = await getProfileContributionSourceKeys(manager, subject, event, {kind: 'drivers-offer',
+        ...(after?.kind === 'drivers-offer' ? {root: after.rootId, after: after.id} : {})}, maximum + 1, filter,
+    after?.kind === 'drivers-passenger' ? {rootId: after.rootId, inclusive: false} : undefined);
+    const places = await getProfileContributionSourceKeys(manager, subject, event, {kind: 'drivers-passenger',
+        ...(after?.kind === 'drivers-passenger' ? {root: after.rootId, after: after.id} : {})}, maximum + 1, filter,
+    after?.kind === 'drivers-offer' ? {rootId: after.rootId, inclusive: true} : undefined);
+    const candidates: ProfileGroupedDriversPosition[] = [
+        ...offers.map(row => ({kind: 'drivers-offer' as const, rootId: uuidKey(row.rootId!), id: String(row.id)})),
+        ...places.map(row => ({kind: 'drivers-passenger' as const, rootId: uuidKey(row.rootId!), id: Number(row.id)})),
+    ];
+    candidates.sort(compareDriversPositions);
+    const selected = candidates.slice(0, maximum);
+    const offered = await hydrateContributionFamily(manager, recipient, event, 'drivers-offer',
+        selected.filter(row => row.kind === 'drivers-offer').map(row => row.id));
+    const joined = await hydrateContributionFamily(manager, recipient, event, 'drivers-passenger',
+        selected.filter(row => row.kind === 'drivers-passenger').map(row => row.id));
+    const records = new Map([...offered, ...joined].map(record => [contributionSourceKey(record.kind, record.sourceId), record]));
+    return {records: selected.map(row => {
+        const record = records.get(contributionSourceKey(row.kind, row.id));
+        requireSource(record && sameUuid(record.resource.resourceId, row.rootId));
+        return record;
+    }), next: candidates.length > maximum ? {kind: 'drivers', after: selected.at(-1)!} : undefined};
+}
+
+/** Compare Drivers offer UUID aliases by their logical identity and numeric row keys exactly. */
+function contributionSourceKey(kind: PermissionOwnContribution['kind'], id: string | number): string {
+    return `${kind}:${kind === 'drivers-offer' ? uuidKey(String(id)) : id}`;
+}
+
+/** Preserve the two SQL seek orders within the combined containing Drivers list order. */
+function compareDriversPositions(first: ProfileGroupedDriversPosition, second: ProfileGroupedDriversPosition): number {
+    const root = first.rootId.localeCompare(second.rootId);
+    if (root) return root;
+    if (first.kind === 'drivers-offer' && second.kind === 'drivers-offer') return first.id.localeCompare(second.id);
+    if (first.kind === 'drivers-passenger' && second.kind === 'drivers-passenger') return first.id - second.id;
+    return first.kind === 'drivers-offer' ? -1 : 1;
 }
 
 /** Attach the selected finance records to the same independent Event context used by the own reader. */
@@ -338,7 +667,7 @@ export function presentPermissionContributionContent(record: PermissionOwnContri
         item: {itemTitle: record.itemTitle, itemDescription: record.itemDescription}, driver: record.driver};
     if (record.kind === 'activity-assignment') return {kind: record.kind,
         item: {itemTitle: record.itemTitle, itemDescription: record.itemDescription}, day: record.day, startTime: record.startTime,
-        endTime: record.endTime, roles: record.roles.map(role => ({...role})),
+        endTime: record.endTime, roles: record.roles.filter(({title}) => title !== 'default').map(role => ({...role})),
         ...(record.sharedText ? {sharedText: record.sharedText.map(field => ({...field}))} : {})};
 
     // A registration's retained own details survive independently denied attendance or dietary information.

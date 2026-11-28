@@ -45,7 +45,7 @@ export type EventBypassLinksProps = {eventId: string; active?: boolean; prepared
 
 export type EventFieldsProps = {values: EntityMetadataValues; fields?: readonly string[]; prefix: string; disabled?: boolean; pending?: boolean};
 
-export type EventMetadataFieldsProps = {eventId: string; eventTitle?: string; disabled?: boolean; busy?: boolean; active?: boolean};
+export type EventMetadataFieldsProps = {eventId: string; eventTitle?: string; disabled?: boolean; busy?: boolean; active?: boolean; footerTarget?: HTMLElement | null};
 
 /** Supply the staged one-row inspector only from the admitted organizer host. */
 export interface PreparedEventContributionHost {
@@ -96,15 +96,20 @@ export type EventThingsToDoProps = {eventId: string; admin?: boolean; active?: b
 
 export type EventThingsToDoDeletingChildTypeId = {type: FrontendEventChildType; id: string};
 
-export type EventThingsToDoPendingMenuTypeId = {type: FrontendEventCard['type']; id: string};
-
-/** Exact child and controlling visit of the Event-side unlink confirmation. */
-export interface EventThingsToDoUnlinkReview {
+/** Exact child and controlling visit of the Event-side unlink workflow. */
+export interface EventThingsToDoUnlinkVisit {
     target: ApiOperationMap['getEventConnectionUnlink']['parameters']['path'];
-    editToken: string;
     scope: FrontendRequestScope;
+}
+
+/** Current comparison and report presented during organizer confirmation. */
+export interface EventThingsToDoUnlinkReview extends EventThingsToDoUnlinkVisit {
+    editToken: string;
     report: NormalizedPermissionChangeReviewContract;
 }
+
+/** Minimal child presentation retained while the confirmed command settles. */
+export interface EventThingsToDoUnlinkPending extends EventThingsToDoUnlinkVisit {title: string;}
 
 export type EventTotalsProps = {entries: NonNullable<EventParticipantsContract['totals']>; dates?: boolean};
 

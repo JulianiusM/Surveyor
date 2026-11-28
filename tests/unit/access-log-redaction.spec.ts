@@ -34,6 +34,8 @@ describe('full access URL with in-place secret redaction', () => {
             '/api/v1/auth/reset-password?token=[REDACTED]&&locale=de&token=[REDACTED]'],
         ['/event/public-id?regToken=secret&view=all#anchor', '/event/public-id?regToken=[REDACTED]&view=all#anchor'],
         ['/api/v1/events/public-id/entry?view=guest&regToken=secret', '/api/v1/events/public-id/entry?view=guest&regToken=[REDACTED]'],
+        ['/api/v1/overview/contributions?q=private+shift&type=activity&q=other',
+            '/api/v1/overview/contributions?q=[REDACTED]&type=activity&q=[REDACTED]'],
     ])('redacts current capability positions in %s', (original, expected) => {
         expect(redactAccessLogUrl(original)).toBe(expected);
     });
@@ -63,7 +65,7 @@ describe('full access URL with in-place secret redaction', () => {
     it('retains harmless query names, punctuation, encoding and malformed URL diagnostics', () => {
 
         // Compare each nonsecret example directly with its untouched original spelling.
-        for (const original of ['/help?code=404&state=visible&token=ordinary-label',
+        for (const original of ['/help?code=404&state=visible&token=ordinary-label', '/api/v1/overview?q=visible+title',
             '/missing?empty=&q=caf%c3%a9&&next=%2Fusers%2Flogin%3Fq%3Da%2520b', '/malformed/%ZZ?q=kept+as+typed']) {
             expect(redactAccessLogUrl(original)).toBe(original);
         }

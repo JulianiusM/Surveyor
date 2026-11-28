@@ -73,7 +73,7 @@ export type ActivityApiMetadata = ActivityMetadataContract;
  * Identify the plan/title and mounted admission/busy state of Activity's metadata field adapter.
  * The enclosing metadata editor owns draft collection and persistence; these props do not copy the admitted metadata payload.
  */
-export type ActivityMetadataFieldsProps = {planId: string; planTitle?: string; disabled?: boolean; busy?: boolean; active?: boolean};
+export type ActivityMetadataFieldsProps = {planId: string; planTitle?: string; disabled?: boolean; busy?: boolean; active?: boolean; footerTarget?: HTMLElement | null};
 
 /**
  * Select the day and optional saved slot identity for one open Activity slot editor.

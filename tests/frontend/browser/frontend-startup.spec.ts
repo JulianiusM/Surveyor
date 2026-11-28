@@ -3,7 +3,14 @@
  * projections and selected HTTP handlers establish no controller admission, persistence or full-server timing. */
 
 import type {
+    NormalizedPermissionAccessEditorContract,
+    NormalizedPermissionChangeReviewContract,
     NormalizedPermissionCreationContextContract,
+    NormalizedPermissionGroupEditorContract,
+    NormalizedPermissionLinkClaimPreviewContract,
+    NormalizedPermissionLinkClaimResultContract,
+    NormalizedPermissionLinkViewContract,
+    NormalizedPermissionOwnContributionPageContract,
     EventPickerOptionContract,
     EventResourceEntryContract,
     FinanceBreakdownContract,
@@ -25,6 +32,7 @@ import type {Response} from 'express';
 import type {FrontendBootstrap} from '../../../src/types/shared/FrontendTypes';
 import type {Locale} from '../../../src/types/shared/LocalizationTypes';
 import {apiCompatibility} from '../../../.generated/api/v1/policy.mjs';
+import {permissionLinkClaimPath} from '../../../src/common/lib/permissionIdentifiers';
 import {validatePackingListView} from '../../../.generated/api/v1/browser/validatePackingListView.mjs';
 import {expect, test, type Dialog, type Locator, type Page, type Route} from '@playwright/test';
 import fs, {readFileSync} from 'node:fs';
@@ -290,6 +298,121 @@ test('local styles and icon fonts render before entry execution and survive hydr
     } finally { entry.restore(); }
 });
 
+test('keeps administrative actions off Event cards and confirms organizer unlink in a dialog', async ({page}, info) => {
+    await page.setViewportSize({width: 390, height: 850});
+    const activityId = '33333333-3333-4333-8333-333333333333';
+    const child: OverviewRegionContract['items'][number] = {id: activityId, type: 'activity', title: 'Shared volunteer shifts',
+        description: null, url: '/activity/' + activityId, headerUrl: null, headerVersion: null, eventContext: null, visibility: 'default',
+        overviewHidden: false, archived: true, inheritedArchived: false, capabilities: {archive: false, restore: true,
+            duplicate: true, remove: true}, children: null, automation: {paused: true, canManage: true}};
+    const packingId = '44444444-4444-4444-8444-444444444444';
+    const driversId = '55555555-5555-4555-8555-555555555555';
+    const cards: OverviewRegionContract['items'] = [child,
+        {...child, id: packingId, type: 'packing', url: '/packing/' + packingId, title: 'Packing list'},
+        {...child, id: driversId, type: 'drivers', url: '/drivers/' + driversId, title: 'Driver offers'}];
+    const editToken = '"edit-Y29ubmVjdGlvbg"';
+    const reviewToken = '"edit-Y29uc2VxdWVuY2Vz"';
+
+    // Exercise both real routes with the same deliberately overqualified projection. The participant view
+    // must suppress every administrative control even if an older response supplies the hints.
+    for (const admin of [false, true]) {
+        const {delivery, event, information, session} = await startupEventDocument(page, 'en', admin, 'Volunteers', false);
+        information.attachments = true;
+        let linked = true;
+        const commands: string[] = [];
+        const preview = readGate();
+        const save = readGate();
+        await page.route(`**/api/v1/events/${event.id}/things-to-do?**`, deliverChildren);
+        await page.route(`**/api/v1/access/events/${event.id}/connections/activity/${activityId}`, deliverUnlink);
+        try {
+            await page.goto(delivery.url);
+            await waitForFrontendHydration(page);
+            const activityGroup = page.getByRole('button', {name: /Event activity plans/u});
+            if (admin) await activityGroup.click();
+            const title = page.getByRole('link', {name: child.title, exact: true});
+            await expect(title).toBeVisible();
+            const unlink = page.getByRole('button', {name: 'Unlink from event', exact: true});
+            if (!admin) {
+                for (const card of cards) await expect(page.getByRole('link', {name: card.title, exact: true})).toBeVisible();
+                await expect(unlink).toHaveCount(0);
+                await expect(page.getByRole('button', {name: /Restore for everyone|Resume automatic archival|Delete/u})).toHaveCount(0);
+                await expect(page.getByRole('link', {name: 'Duplicate', exact: true})).toHaveCount(0);
+                expect(commands).toEqual([]);
+                if (captureStateScreenshots) await page.screenshot({path: info.outputPath('event-participant-cards.png'), animations: 'disabled'});
+            } else {
+                await expect(unlink).toBeVisible();
+                await expect(unlink).not.toHaveClass(/(?:^| )btn-primary(?: |$)/u);
+                const row = page.locator('.dashboard-list .list-group-item').filter({has: title});
+                await expect(row.getByRole('link', {name: 'Duplicate', exact: true})).toBeVisible();
+                await expect(row.getByRole('button', {name: 'Delete', exact: true})).toBeVisible();
+                expect(await row.evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
+                await unlink.press('Enter');
+                const dialog = page.getByRole('dialog', {name: 'Unlink from event'});
+                await expect(dialog.getByText(child.title, {exact: true})).toBeVisible();
+                await expect.poll(() => commands).toEqual(['GET', 'POST']);
+                const confirmUnlink = dialog.getByRole('button', {name: 'Unlink from event', exact: true});
+                await expect(confirmUnlink).toHaveCount(0);
+                preview.release();
+                await expect(confirmUnlink).toBeEnabled();
+                expect(commands).toEqual(['GET', 'POST']);
+                if (captureStateScreenshots) await page.screenshot({path: info.outputPath('event-organizer-unlink.png'), animations: 'disabled'});
+                await dialog.getByRole('button', {name: 'Cancel', exact: true}).click();
+                await expect(dialog).toBeHidden();
+                await expect(unlink).toBeFocused();
+                expect(commands).toEqual(['GET', 'POST']);
+
+                // Reopening obtains a fresh comparison and only the dialog confirmation submits it.
+                await unlink.press('Enter');
+                await confirmUnlink.click();
+                await expect.poll(() => commands).toEqual(['GET', 'POST', 'GET', 'POST', 'PATCH']);
+                await expect(dialog).toBeVisible();
+                await dialog.press('Escape');
+                await expect(dialog).toBeVisible();
+                save.release();
+                await expect(dialog).toBeHidden();
+                await expect(title).toHaveCount(0);
+                await expect(activityGroup).toBeFocused();
+                expect(commands).toEqual(['GET', 'POST', 'GET', 'POST', 'PATCH']);
+            }
+            expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
+        } finally {
+            preview.release();
+            save.release();
+            await page.unrouteAll({behavior: 'wait'});
+        }
+
+        /** Return the boundary-compatible cards for the exact page intent. */
+        async function deliverChildren(route: Route): Promise<void> {
+            expect(new URL(route.request().url()).searchParams.get('view')).toBe(admin ? 'admin' : 'detail');
+            await route.fulfill({json: {items: linked ? cards : cards.filter(card => card.id !== activityId), mayUnlink: true},
+                headers: {'X-Surveyor-Context': session.context!}});
+        }
+
+        /** Supply an exact comparison and capture confirmation without writing any application data. */
+        async function deliverUnlink(route: Route): Promise<void> {
+            const method = route.request().method();
+            commands.push(method);
+            const headers = {'X-Surveyor-Context': session.context!};
+            if (method === 'GET') {
+                await route.fulfill({headers, json: {eventId: null, expectedEventId: event.id, side: 'event', editToken}});
+                return;
+            }
+            if (method === 'POST') {
+                expect(route.request().postDataJSON()).toEqual({editToken});
+                await preview.promise;
+                await route.fulfill({headers, json: {reviewToken, prospectiveGroupIds: [], status: 'no-affected-contributions',
+                    disclosure: 'complete', accessChanges: [], contributions: [], warnings: []}});
+                return;
+            }
+            expect(method).toBe('PATCH');
+            expect(route.request().postDataJSON()).toEqual({editToken, acknowledgement: {reviewToken, prospectiveGroupIds: []}});
+            await save.promise;
+            linked = false;
+            await route.fulfill({headers, json: {changed: true}});
+        }
+    }
+});
+
 /** Both real Event intents share one bounded actor/read fixture. Capabilities
  * retain their independent page adoption, and no Finance projection is admitted. */
 async function startupEventDocument(page: Page, locale: Session['locale'], admin: boolean, title = 'P2 Event 09fe4b5b', settings = admin) {
@@ -348,11 +471,9 @@ async function failStartupModule(page: Page, pattern: RegExp) {
     }
 }
 
-/** Let already queued browser/router work settle before asserting that a failed
- * document did not schedule another automatic replacement. No polling timer or
- * artificial product delay is introduced by these two rendering turns. */
-async function settleStartup(page: Page): Promise<void> {
-    await page.evaluate(async function settleBrowserStartup(): Promise<void> {
+/** Let queued layout and browser work advance through two rendering turns. */
+async function settleBrowserRendering(page: Page): Promise<void> {
+    await page.evaluate(async function settleBrowser(): Promise<void> {
         await new Promise<number>(resolve => requestAnimationFrame(resolve));
         await new Promise<number>(resolve => requestAnimationFrame(resolve));
     });
@@ -506,6 +627,575 @@ for (const {locale, width} of [{locale: 'en', width: 1280}, {locale: 'de', width
         } finally { released.release(); }
     });
 }
+
+test.describe('Overview commitment views', () => {
+    test.use({timezoneId: 'Europe/Berlin'});
+
+    test('opens the local schedule and pages the native grouped commitment views without leaking private filters', async ({page}, info) => {
+        await page.setViewportSize({width: 1280, height: 900});
+
+        // The UTC date is November 27 and the local schedule starts on November 28.
+        // Let time advance so Vue can distinguish click invocations from listener attachment.
+        await page.clock.install({time: '2026-11-27T23:15:00Z'});
+        const profile = {id: '11111111-1111-4111-8111-111111111111', name: 'Schedule fixture'};
+        const session: Session = {...startupSession(), kind: 'account', activeProfile: profile, profiles: [profile],
+            context: 'commitment-browser-context-1234567890', csrfToken: 'commitment-browser-csrf-1234567890'};
+        const delivery = await startupDocument(page, '/users/dashboard', {session, pageEntry: {kind: 'render'}});
+        const activityId = '22222222-2222-4222-8222-222222222222';
+        const eventId = '33333333-3333-4333-8333-333333333333';
+        const overviewActivity: OverviewRegionContract['items'][number] = {id: activityId, type: 'activity', title: 'Linked volunteer plan',
+            description: null, url: '/activity/' + activityId, headerUrl: null, headerVersion: null, eventContext: null, visibility: 'default',
+            overviewHidden: false, archived: false, inheritedArchived: false, capabilities: {archive: false, restore: false,
+                duplicate: false, remove: false}, children: null};
+        const overviewEvent: OverviewRegionContract['items'][number] = {...overviewActivity, id: eventId, type: 'event', title: 'Linked Event',
+            url: '/events/' + eventId, children: {total: 4, matching: 1}};
+        const schedule: NormalizedPermissionOwnContributionPageContract['records'] = [
+            {
+                context: {title: 'Weekend workshop', ownerName: 'Workshop organizer', mayOpen: false},
+                content: {kind: 'event-registration', startDate: '2026-11-25', endDate: '2026-11-30',
+                    arrivalDate: '2026-11-26', departureDate: '2026-11-28', location: 'Community hall'},
+            },
+            {
+                context: {title: 'Winter planning', ownerName: null, mayOpen: false},
+                content: {kind: 'event-registration', startDate: '2026-11-28', endDate: '2026-11-30',
+                    arrivalDate: '2026-11-29', departureDate: '2026-11-30', location: null},
+            },
+            {
+                context: {title: 'Volunteer plan', ownerName: null, mayOpen: true,
+                    resource: {resourceType: 'activity', resourceId: activityId}},
+                content: {kind: 'activity-assignment', item: {itemTitle: 'Set out registration materials', itemDescription: null},
+                    day: '2026-11-29', startTime: '09:00:00', endTime: '10:00:00', roles: []},
+            },
+            {
+                context: {title: 'Volunteer plan', ownerName: null, mayOpen: false},
+                content: {kind: 'activity-assignment', item: {itemTitle: 'Close the desk', itemDescription: null},
+                    day: '2026-11-29', startTime: null, endTime: '18:00:00', roles: []},
+            },
+            {
+                context: {title: 'Volunteer plan', ownerName: null, mayOpen: false},
+                content: {kind: 'activity-assignment', item: {itemTitle: 'Return the signs', itemDescription: null},
+                    day: '2026-12-02', startTime: null, endTime: null, roles: []},
+            },
+        ];
+        const saved: NormalizedPermissionOwnContributionPageContract['records'] = [{
+            context: {title: 'Workshop packing', ownerName: 'Private planning owner', description: 'Private general description', mayOpen: false},
+            content: {kind: 'packing-assignment', item: {itemTitle: 'Bring extension cords', itemDescription: 'Use the labeled crate.'}},
+        }, {
+            context: {title: 'Workshop packing', ownerName: 'Private planning owner', mayOpen: false},
+            content: {kind: 'packing-assignment', item: {itemTitle: 'Bring tape', itemDescription: null}},
+        }];
+        const namedAssignment: NormalizedPermissionOwnContributionPageContract['records'][number] = {
+            context: {title: 'Equipment shifts', ownerName: null, mayOpen: false},
+            content: {kind: 'activity-assignment', item: {itemTitle: 'Check the hall', itemDescription: null}, day: '2026-11-29',
+                startTime: null, endTime: null, roles: [{title: 'Hall lead', description: 'Check the doors and coordinate setup. '.repeat(12)}]},
+        };
+        const other = [namedAssignment, ...Array.from({length: 5}, (_, index) => packingRecord('Supply list ' + (index + 1), 'Bring a cable'))];
+        const archive = packingRecord('Archived list', 'Bring the spare battery');
+        const later = packingRecord('Later list', 'Bring the spare labels');
+        const unscheduledPacking = packingRecord('Travel supplies', 'Bring the charger');
+        const unscheduledDrivers: NormalizedPermissionOwnContributionPageContract['records'][number] = {
+            context: {title: 'Rides to the workshop', ownerName: null, mayOpen: false},
+            content: {kind: 'drivers-passenger', item: {itemTitle: 'Meet at the station', itemDescription: 'Wait by the east exit.'}, driver: 'Workshop driver'},
+        };
+        const pool = {id: '44444444-4444-4444-8444-444444444444', name: 'Winter expenses', description: 'Venue and supplies',
+            status: 'CLOSED' as const, needsRecalculation: true};
+        const financeContext = {title: 'Winter planning', ownerName: 'Private finance organizer', mayOpen: false};
+        const share: NormalizedPermissionOwnContributionPageContract['records'][number] = {context: financeContext,
+            content: {kind: 'financial-participation', pool, membership: {basis: 'saved', factor: 1.5, isExempt: false},
+                allocation: {amount: '12.50', factor: 1.5, isExempt: false},
+                adjustments: [{amount: '-2.50', note: 'Venue reimbursement', subtractFromPool: true},
+                    {amount: '15.75', note: 'Materials surcharge', subtractFromPool: false}],
+                coverageKnown: true, coveredBy: null, settledShareNotice: {label: 'Saved settlement', description: 'The recorded transfer stays in place.'},
+                payer: {share: {id: '41', poolId: pool.id, poolName: pool.name, payerName: profile.name, notes: ['Carry forward receipt credit'],
+                    needsRecalculation: true, amount: '25.75', status: 'due', statusLabel: 'Due', isPaid: false, caption: 'Amount to pay',
+                    settledShareNotice: null, coveredNames: ['Covered attendee'], coverageKnown: true},
+                components: [{key: 'baseShareAmount', label: 'Base share', amount: 12.5}]}},
+        };
+        const invoice: NormalizedPermissionOwnContributionPageContract['records'][number] = {context: financeContext,
+            content: {kind: 'own-invoice', pool, invoice: {id: '42', poolId: pool.id, poolName: pool.name, revision: 1, status: 'APPROVED',
+                amount: '8.00', description: 'Printed schedules', correctedAmount: '7.50', correctedDescription: 'Printing receipt',
+                rejectionReason: null, createdAt: '2026-11-25T12:00:00.000Z', organizerRecorded: false, recordedByName: null,
+                participantName: profile.name, proofOriginalName: 'printing.pdf', hasProof: true}},
+        };
+        const pageRequested = readGate();
+        const pageReleased = readGate();
+        const eventReadRequested = readGate();
+        const eventReadReleased = readGate();
+        const pollRelease = readGate();
+        let holdEventRead = false;
+        let eventReadChanged = false;
+        let savedContinuation = 'saved-later';
+        let holdOverviewPoll = false;
+        let overviewPolls = 0;
+        const reads: URLSearchParams[] = [];
+        await page.route('**/api/v1/overview?**', deliverOverviewRead);
+        await page.route('**/api/v1/overview/contributions**', deliverContributionRead);
+
+        await page.goto(delivery.url);
+        await waitForFrontendHydration(page);
+        const participation = page.locator('#overview-participant-main');
+        const participantMatch = participation.locator('[data-overview-matches]');
+        await expect(participation.getByRole('heading', {name: 'Linked Event', exact: true})).toBeVisible();
+        await expect(participantMatch).toBeEmpty();
+        const managed = page.locator('#overview-owner-main');
+        await expect(managed.getByText("You don't have any administrable entities yet", {exact: true})).toBeVisible();
+        await expect(managed.locator('[data-overview-matches]').filter({hasText: /\S/u})).toHaveCount(0);
+        const participantSearch = participation.getByRole('searchbox');
+        await participantSearch.fill('linked');
+        await participantSearch.press('Enter');
+        await expect(participantMatch).toHaveText('7 matching entities');
+        await expect(participation.getByRole('button', {name: 'Search', exact: true})).toHaveAttribute('name', 'participant_main_type');
+        await participation.getByRole('link', {name: 'Show linked entities for Linked Event', exact: true}).click();
+        await expect(participation.getByRole('heading', {name: 'Linked volunteer plan', exact: true})).toBeVisible();
+        await expect(participantMatch).toHaveText('1 matching entity');
+        expect(new URL(page.url()).searchParams.get('participant_main_q')).toBe('linked');
+        const disclosure = page.locator('[data-permission-own-toggle]');
+        await expect(disclosure).toHaveAttribute('aria-expanded', 'true');
+        await expect(disclosure).toHaveAccessibleName('My commitments');
+        await expect(page.locator('h2.text-center').filter({hasText: 'My commitments'})).toBeVisible();
+        const contributions = page.locator('[data-permission-contribution-panel]');
+        const scheduleTab = contributions.getByRole('tab', {name: 'Schedule', exact: true});
+        const savedTab = contributions.getByRole('tab', {name: 'All saved', exact: true});
+        const savedPanel = contributions.getByRole('tabpanel', {name: 'All saved', exact: true});
+        const agenda = contributions.getByRole('tabpanel', {name: 'Schedule', exact: true});
+        await expect(scheduleTab).toHaveAttribute('aria-selected', 'true');
+        await expect(agenda.getByRole('heading', {name: 'Weekend workshop', exact: true})).toBeVisible();
+        expect(reads[0]?.get('scheduledFrom')).toBe('2026-11-28');
+        expect(reads[0]?.get('archived')).toBe('exclude');
+        const undated = agenda.getByRole('heading', {name: 'No scheduled date', exact: true}).locator('xpath=../..');
+        await expect(undated.getByRole('heading', {name: 'Travel supplies', exact: true})).toBeVisible();
+        await expect(undated.getByRole('heading', {name: 'Rides to the workshop', exact: true})).toBeVisible();
+        await expect(undated.getByText('Wait by the east exit.')).toBeVisible();
+        await expect(undated.getByRole('link')).toHaveCount(0);
+        await expect(undated.getByRole('heading', {name: pool.name, exact: true})).toBeVisible();
+        await expect(undated.getByText('25.75', {exact: true})).toBeVisible();
+        const match = contributions.locator('[data-overview-matches]');
+        const activeFilters = contributions.locator('[data-overview-active-filters]');
+        const filter = contributions.getByRole('button', {name: 'Filter', exact: true});
+        await expect(match).toBeEmpty();
+        const beforeTime = reads.length;
+        await chooseFilter('With a time');
+        await expect(agenda.locator('article')).toHaveText([/Set out registration materials.*09:00–10:00/su, /Close the desk.*Ends at 18:00/su]);
+        await expect(activeFilters).toHaveText('With a time');
+        await expect(match).toHaveText('2 matching commitments');
+        await expect(undated).toHaveCount(0);
+        expect(reads.length).toBe(beforeTime + 1);
+        expect(reads.at(-1)?.get('time')).toBe('timed');
+        await chooseFilter('Any time');
+        await expect(agenda.getByRole('heading', {name: 'Weekend workshop', exact: true})).toBeVisible();
+        await expect(match).toBeEmpty();
+        await chooseFilter('Include archived and hidden');
+        await expect(undated.getByRole('heading', {name: 'Archived list', exact: true})).toBeVisible();
+        expect(reads.at(-1)?.get('archived')).toBe('include');
+        await chooseFilter('Exclude archived and hidden');
+        await expect(undated.getByRole('heading', {name: 'Archived list', exact: true})).toHaveCount(0);
+        await scheduleTab.press('ArrowRight');
+        await expect(savedTab).toBeFocused();
+        const packing = savedPanel.getByRole('heading', {name: /Workshop packing/u});
+        await expect(packing).toHaveCount(1);
+        await expect(packing.locator('xpath=../..').locator('article')).toHaveText([/Bring extension cords/, /Bring tape/]);
+        await expect(savedPanel.getByText('Use the labeled crate.', {exact: true})).toBeVisible();
+        expect(reads.at(-1)?.get('groupBy')).toBe('entity');
+        expect(reads.at(-1)?.get('archived')).toBe('exclude');
+        expect(reads.at(-1)?.has('scheduledFrom')).toBe(false);
+        const readsBeforeReload = reads.length;
+        await disclosure.locator('..').getByRole('button', {name: 'Refresh', exact: true}).click();
+        await expect.poll(() => reads.length).toBe(readsBeforeReload + 1);
+        await expect(packing).toBeVisible();
+        await expect(savedPanel.getByRole('heading', {name: 'Archived list'})).toHaveCount(0);
+        const collectionCards = savedPanel.locator('[data-collection-packed] .card');
+        await expect(collectionCards).toHaveCount(7);
+        await expectPacked(4, true);
+        await page.setViewportSize({width: 768, height: 900});
+        await expectPacked(2, true);
+        await page.setViewportSize({width: 390, height: 850});
+        await expectPacked(1, false);
+        await page.setViewportSize({width: 1280, height: 900});
+        const role = savedPanel.getByText('Hall lead', {exact: true});
+        const details = savedPanel.locator('summary').filter({hasText: 'Check the hall'});
+        await details.press('Enter');
+        await expect(role).toBeVisible();
+        await expect(details).toBeFocused();
+        await expectPacked(4, true);
+        const participantRefresh = page.locator('button[aria-controls="overview-participant"] + button[aria-label="Refresh"]');
+        const ownRefresh = disclosure.locator('..').getByRole('button', {name: 'Refresh', exact: true});
+        const originalDetails = await details.elementHandle();
+        const beforeEqualRefresh = reads.length;
+        savedContinuation = 'saved-later-rotated';
+        await ownRefresh.click();
+        await expect.poll(() => reads.length).toBe(beforeEqualRefresh + 1);
+        await expect(ownRefresh).toBeEnabled();
+        await expect(role).toBeVisible();
+        expect(await originalDetails?.evaluate(node => node.isConnected)).toBe(true);
+        await details.press('Enter');
+        await expect(role).toBeHidden();
+        if (captureStateScreenshots) await page.screenshot({path: info.outputPath('commitments-overview-entry.png'),
+            animations: 'disabled'});
+
+        // The same native Overview page controls keep the prior content while admitting the exact private continuation.
+        const pager = savedPanel.getByRole('navigation', {name: 'Contribution pages'});
+        const next = pager.getByRole('button', {name: 'Next', exact: true});
+        const previous = pager.getByRole('button', {name: 'Previous', exact: true});
+        try {
+            await next.focus();
+            await next.press('Enter');
+            await pageRequested.promise;
+            await expect(next).toHaveAttribute('aria-busy', 'true');
+            await expect(packing).toBeVisible();
+            await expect(savedPanel.getByText('Page 1', {exact: true})).toBeVisible();
+        } finally { pageReleased.release(); }
+        await expect(savedPanel.getByRole('heading', {name: 'Later list'})).toBeVisible();
+        await expect(savedPanel.getByText('Page 2', {exact: true})).toBeVisible();
+        await expect(savedPanel).toBeFocused();
+        expect(reads.at(-1)?.get('cursor')).toBe('saved-later-rotated');
+        expect(new URL(page.url()).searchParams.has('cursor')).toBe(false);
+        await previous.click();
+        await expect(packing).toBeVisible();
+        await expect(savedPanel.getByText('Page 1', {exact: true})).toBeVisible();
+
+        await chooseFilter('Include archived and hidden');
+        await expect(savedPanel.getByRole('heading', {name: 'Archived list'})).toBeVisible();
+        await expect(activeFilters).toHaveText('Include archived and hidden');
+        await expect(match).toHaveText('9 matching commitments on this page');
+        expect(reads.at(-1)?.get('archived')).toBe('include');
+        await chooseFilter('Exclude archived and hidden');
+        await expect(savedPanel.getByRole('heading', {name: 'Archived list'})).toHaveCount(0);
+        await expect(match).toBeEmpty();
+
+        // The optional Event view nests the same entity card under a separately admitted title.
+        const eventTab = contributions.getByRole('tab', {name: 'By Event', exact: true});
+        const eventPanel = contributions.getByRole('tabpanel', {name: 'By Event', exact: true});
+        await savedTab.press('ArrowRight');
+        await expect(eventTab).toBeFocused();
+        const winter = eventPanel.getByRole('heading', {name: 'Winter planning', level: 3});
+        const winterSection = winter.locator('xpath=../..');
+        await expect(winterSection.getByRole('heading', {name: 'Workshop packing', level: 4})).toBeVisible();
+        await expect(winterSection.getByRole('heading', {name: 'Equipment shifts', level: 4})).toBeVisible();
+        await expect(winterSection.locator('time')).toHaveAttribute('datetime', '2026-11-28');
+        await expect(eventPanel.getByRole('heading', {name: 'Other commitments', level: 3})).toBeVisible();
+        const poolCard = winterSection.getByRole('heading', {name: pool.name, level: 4}).locator('xpath=../..');
+        await expect(poolCard.getByText('25.75', {exact: true})).toBeVisible();
+        await expect(poolCard.getByText('Amount to pay', {exact: true})).toBeVisible();
+        await expect(poolCard.getByText('Due', {exact: true})).toBeVisible();
+        await expect(poolCard.getByText('The recorded transfer stays in place.')).toBeVisible();
+        const poolHeader = poolCard.locator('header.card-header');
+        await expect(poolHeader.getByText('Venue and supplies', {exact: true})).toBeVisible();
+        await expect(poolHeader.getByText('Closed', {exact: true})).toBeVisible();
+        const participationShare = poolCard.locator('article').filter({has: page.getByRole('heading', {name: 'Financial participation', exact: true})});
+        await participationShare.locator('summary').press('Enter');
+        for (const title of ['Saved pool membership', 'Saved allocation', 'Venue reimbursement', 'Materials surcharge',
+            'Base share', 'Covered attendee', 'Carry forward receipt credit']) {
+            await expect(participationShare.getByText(title, {exact: true})).toBeVisible();
+        }
+        await expect(poolCard.getByText('Private finance organizer')).toHaveCount(0);
+        const invoiceCard = poolCard.locator('article').filter({has: page.getByRole('heading', {name: 'Invoice', exact: true})});
+        const financeProof = invoiceCard.locator(`a[href="/users/dashboard/contributions/pools/${pool.id}/invoices/42/proof"]`);
+        const invoiceSummary = invoiceCard.locator('summary');
+        const readInvoiceAnchor = () => invoiceSummary.evaluate(node => ({scroll: window.scrollY, top: node.getBoundingClientRect().top}));
+        await invoiceSummary.press('Enter');
+        await expect(financeProof).toBeVisible();
+        await expect(invoiceCard.getByText('Printing receipt', {exact: true})).toBeVisible();
+        await expect(poolCard.getByText('Venue and supplies', {exact: true})).toHaveCount(1);
+        await expect(poolCard.getByText('Recalculation required', {exact: true})).toHaveCount(1);
+        await expect(poolCard.getByRole('link')).toHaveCount(1);
+        if (captureStateScreenshots) await poolCard.screenshot({path: info.outputPath('commitments-finance-detail.png'), animations: 'disabled'});
+        expect(reads.at(-1)?.get('groupBy')).toBe('event');
+
+        const eventCards = winterSection.locator('[data-collection-packed] > .col > .card');
+        await expect(eventCards).toHaveCount(4);
+        await expectPacked(4, undefined, eventCards);
+        await page.setViewportSize({width: 390, height: 850});
+        await expectPacked(1, false, eventCards);
+        await invoiceSummary.focus();
+        const originalInvoice = await invoiceSummary.elementHandle();
+        await invoiceSummary.evaluate(async node => {
+            await document.fonts.ready;
+            window.scrollBy({top: node.getBoundingClientRect().top - 230, behavior: 'instant'});
+        });
+        let anchor = await readInvoiceAnchor();
+        let stableSamples = 0;
+
+        // The mobile resize and scripted scroll can leave a browser anchor adjustment queued before Refresh begins.
+        await expect.poll(async () => {
+            await settleBrowserRendering(page);
+            const current = await readInvoiceAnchor();
+            const stable = current.top === anchor.top && current.scroll === anchor.scroll;
+            anchor = current;
+            stableSamples = stable ? stableSamples + 1 : 0;
+            return stableSamples;
+        }, {message: 'The focused invoice settles after the mobile resize and scroll'}).toBe(2);
+        expect(anchor.top).toBeGreaterThan(0);
+        expect(anchor.top).toBeLessThan(850);
+        await expect(ownRefresh).toBeEnabled();
+        holdEventRead = true;
+        try {
+            // Dispatch the live Refresh control without moving focus or the viewport to that button.
+            await ownRefresh.evaluate(button => (button as HTMLButtonElement).click());
+            await eventReadRequested.promise;
+            await expect(ownRefresh).toHaveAttribute('aria-busy', 'true');
+            await expect(invoiceSummary).toBeFocused();
+            await expect(financeProof).toBeVisible();
+            expect(Math.abs((await readInvoiceAnchor()).top - anchor.top), 'The invoice stays in place while the response is held')
+                .toBeLessThan(5);
+        } finally {
+            holdEventRead = false;
+            eventReadReleased.release();
+        }
+        await expect(winterSection.getByRole('heading', {name: 'Bring the equipment checklist', exact: true})).toBeVisible();
+        await expect(invoiceSummary).toBeFocused();
+        await expect(financeProof).toBeVisible();
+        expect(await originalInvoice?.evaluate(node => node.isConnected)).toBe(true);
+        await expect.poll(async () => Math.abs((await readInvoiceAnchor()).top - anchor.top)).toBeLessThan(5);
+        const settledAnchor = await readInvoiceAnchor();
+        expect(settledAnchor.scroll).toBeGreaterThan(anchor.scroll + 80);
+
+        // The actual periodic reads belong to the ordinary region and leave the active By Event view steady.
+        const width = await participantRefresh.evaluate(node => node.getBoundingClientRect().width);
+        holdOverviewPoll = true;
+        try {
+            await page.clock.fastForward(34_000);
+            await expect.poll(() => overviewPolls).toBeGreaterThan(0);
+            await expect(participantRefresh).toHaveAttribute('aria-busy', 'true');
+            expect(await participantRefresh.evaluate(node => node.getBoundingClientRect().width)).toBe(width);
+            await expect(invoiceSummary).toBeFocused();
+            expect(await readInvoiceAnchor()).toEqual(settledAnchor);
+        } finally {
+            holdOverviewPoll = false;
+            pollRelease.release();
+        }
+        await expect(participantRefresh).toHaveAttribute('aria-busy', 'false');
+        await expect(participation.getByText('Updated instructions from the background read.', {exact: true})).toBeVisible();
+        await expect(invoiceSummary).toBeFocused();
+        expect(await readInvoiceAnchor()).toEqual(settledAnchor);
+        await page.setViewportSize({width: 1280, height: 900});
+        await expectPacked(4, undefined, eventCards);
+        await expect(invoiceSummary).toBeFocused();
+
+        await chooseFilter('event');
+        await expect(activeFilters).toHaveText('event');
+        await expect(winterSection.getByRole('heading', {name: 'Workshop packing', level: 4})).toHaveCount(0);
+        await expect(winterSection.getByRole('heading', {name: 'Winter planning', level: 4})).toBeVisible();
+        await expect(match).toHaveText('1 matching commitment');
+        await eventTab.press('ArrowLeft');
+        await expect(savedPanel.getByRole('heading', {name: 'Winter planning', level: 3})).toBeVisible();
+        await expect(activeFilters).toHaveText('event');
+        await savedTab.press('ArrowRight');
+        await expect(winterSection.getByRole('heading', {name: 'Winter planning', level: 4})).toBeVisible();
+        await chooseFilter('activity');
+        await expect(winterSection.getByRole('heading', {name: 'Equipment shifts', level: 4})).toBeVisible();
+        await expect(winterSection.getByRole('heading', {name: 'Winter planning', level: 4})).toHaveCount(0);
+        await chooseFilter('All types');
+        await expect(winterSection.getByRole('heading', {name: 'Workshop packing', level: 4})).toBeVisible();
+        if (captureStateScreenshots) await eventPanel.screenshot({path: info.outputPath('commitments-by-event.png'), animations: 'disabled'});
+        await eventTab.press('ArrowLeft');
+        await expect(savedTab).toBeFocused();
+
+        // The Overview toolbar requests a whole-collection search and type, with no Event-ID input.
+        const search = contributions.getByRole('searchbox', {name: 'Search my commitments'});
+        await search.fill('cords');
+        await search.press('Enter');
+        await expect(savedPanel.locator('article')).toHaveText([/Bring extension cords/]);
+        await expect(match).toHaveText('1 matching commitment');
+        await search.fill('Missing commitment');
+        await search.press('Enter');
+        await expect(match).toHaveText('0 matching commitments');
+        await search.fill('cords');
+        await search.press('Enter');
+        await chooseFilter('packing');
+        await expect.poll(() => reads.at(-1)?.get('type')).toBe('packing');
+        expect(reads.at(-1)?.get('q')).toBe('cords');
+        await expect(contributions.getByRole('textbox', {name: 'Event link or ID'})).toHaveCount(0);
+        expect(new URL(page.url()).searchParams.has('q')).toBe(false);
+        await search.clear();
+        await search.press('Enter');
+        await expect(packing.locator('xpath=../..').locator('article')).toHaveCount(2);
+        await expect(match).toHaveText('7 matching commitments on this page');
+
+        // The shared tabs move focus and offer the distinct chronological view on demand.
+        await savedTab.focus();
+        await savedTab.press('ArrowLeft');
+        await expect(scheduleTab).toBeFocused();
+        await expect(scheduleTab).toHaveAttribute('aria-selected', 'true');
+        await expect(undated.getByRole('heading', {name: 'Travel supplies', exact: true})).toBeVisible();
+        await expect(activeFilters).toHaveText('packing');
+        await chooseFilter('All types');
+        await expect(agenda.getByRole('heading', {name: 'Weekend workshop', exact: true})).toBeVisible();
+        expect(reads[0]?.has('eventId')).toBe(false);
+
+        // The visible groups use the actual own arrival and Activity day. An underway stay belongs to today.
+        const days = agenda.getByRole('heading', {level: 3}).filter({has: page.locator('time')});
+        await expect(days).toHaveText(['Saturday, 28 November 2026', 'Sunday, 29 November 2026', 'Wednesday, 2 December 2026']);
+        const positions = await days.evaluateAll(headings => headings.map(heading => {
+            const {left, top} = heading.getBoundingClientRect();
+            return {left, top};
+        }));
+        expect(positions).toEqual([...positions].sort((first, second) => first.top - second.top || first.left - second.left));
+        expect((await undated.boundingBox())!.y).toBeGreaterThan((await days.last().boundingBox())!.y);
+        await expect(days.first().locator('time')).toHaveAttribute('datetime', '2026-11-28');
+        const underway = days.first().locator('..');
+        await expect(underway.locator('article')).toContainText('Stay in progress · until 28 Nov 2026');
+        await expect(underway.getByRole('link')).toHaveCount(0);
+        const tomorrow = days.nth(1).locator('..');
+        await expect(tomorrow.locator('article')).toHaveText([
+            /Winter planning/, /Set out registration materials.*09:00–10:00/su, /Close the desk.*Ends at 18:00/su,
+        ]);
+        await expect(tomorrow.getByRole('link', {name: /Open.*Volunteer plan/u}))
+            .toHaveAttribute('href', '/activity/' + activityId);
+        await expect(days.last().locator('..').locator('article')).toContainText('Time not set');
+        expect(await contributions.evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
+        if (captureStateScreenshots) await contributions.screenshot({path: info.outputPath('commitments-schedule-desktop.png'),
+            animations: 'disabled'});
+
+        // The same instantiated surface wraps on a phone, and arrows switch both focus and the data source.
+        await page.setViewportSize({width: 390, height: 850});
+        expect(await contributions.evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
+        expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
+        if (captureStateScreenshots) await contributions.screenshot({path: info.outputPath('commitments-schedule-mobile.png'),
+            animations: 'disabled'});
+        await scheduleTab.press('ArrowRight');
+        await expect(savedTab).toBeFocused();
+        await expect(savedTab).toHaveAttribute('aria-selected', 'true');
+        const cords = savedPanel.locator('article').filter({hasText: 'Bring extension cords'});
+        await expect(cords).toBeVisible();
+        await expect(agenda).toBeHidden();
+
+        // The saved view may already have a current page in its own cache. Refresh confirms the active request.
+        const readsBeforeSavedReload = reads.length;
+        await disclosure.locator('..').getByRole('button', {name: 'Refresh', exact: true}).click();
+        await expect.poll(() => reads.length).toBe(readsBeforeSavedReload + 1);
+        expect(reads.at(-1)?.get('groupBy')).toBe('entity');
+        expect(reads.at(-1)?.has('scheduledFrom')).toBe(false);
+        await expect(cords).toBeVisible();
+        await expect(savedPanel.getByText('Use the labeled crate.', {exact: true})).toBeVisible();
+        await expect(savedPanel.getByText('Private planning owner')).toHaveCount(0);
+        await expect(savedPanel.getByText('Private general description')).toHaveCount(0);
+        await expect(savedPanel.getByRole('link')).toHaveCount(0);
+        expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
+        if (captureStateScreenshots) await contributions.screenshot({path: info.outputPath('commitments-all-saved-mobile.png'),
+            animations: 'disabled'});
+        await savedTab.press('ArrowLeft');
+        await expect(scheduleTab).toBeFocused();
+        await expect(agenda.getByRole('heading', {name: 'Weekend workshop', exact: true})).toBeVisible();
+
+        /** Choose through the same disclosure and keep its keyboard focus after the option retires. */
+        async function chooseFilter(label: string): Promise<void> {
+            await filter.press('Enter');
+            const option = contributions.getByRole('button', {name: label, exact: true});
+            await expect(option).toBeVisible();
+            await option.press('Enter');
+            await expect(filter).toBeFocused();
+            await expect(option).toBeHidden();
+        }
+
+        /** Compare the actual card geometry with DOM order and require useful compaction within each row sequence. */
+        async function expectPacked(columns: number, fillsGap?: boolean, cards = collectionCards): Promise<void> {
+            await expect.poll(() => cards.evaluateAll(elements => {
+                const rectangles = elements.map(card => card.getBoundingClientRect());
+                const [first, ...remainder] = rectangles;
+                if (!first) return null;
+                const ordered = remainder.every((card, index) => {
+                    const previous = rectangles[index]!;
+                    return card.top > previous.top || card.top === previous.top && card.left > previous.left;
+                });
+                const overlaps = rectangles.some((card, index) => rectangles.slice(index + 1).some(other =>
+                    card.left < other.right - 1 && other.left < card.right - 1 && card.top < other.bottom - 1 && other.top < card.bottom - 1));
+                return {ordered, overlaps, columns: new Set(rectangles.map(card => card.left)).size,
+                    fillsGap: remainder.some(card => card.top > first.top && card.top < first.bottom)};
+            })).toMatchObject({ordered: true, overlaps: false, columns, ...(fillsGap === undefined ? {} : {fillsGap})});
+            expect(await contributions.evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
+        }
+
+        /** Keep the outer and selected Event count intentionally different under the same ordinary search. */
+        async function deliverOverviewRead(route: Route): Promise<void> {
+            if (route.request().method() !== 'GET') return route.fallback();
+            const query = new URL(route.request().url()).searchParams;
+            const collection = query.get('collection') as OverviewCollection;
+            const participant = collection === 'participant' && query.get('region') !== 'hidden';
+            const selected = participant && query.get('eventId') === eventId;
+            if (holdOverviewPoll && participant) {
+                overviewPolls++;
+                await pollRelease.promise;
+            }
+            const child = overviewPolls ? {...overviewActivity, description: 'Updated instructions from the background read.'} : overviewActivity;
+            const projection: OverviewRegionContract = {collection, region: query.get('region') === 'hidden' ? 'hidden' : 'main',
+                q: query.get('q') ?? '', type: 'all', availableTypes: participant ? ['activity', 'event'] : [],
+                page: 1, childPage: 1, eventId: selected ? eventId : null, pageSize: 24, totalEntities: participant ? 12 : 0,
+                hiddenEntities: 0, regionEntities: participant ? 12 : 0, matchingEntities: participant ? 7 : 0, totalCards: participant ? 1 : 0,
+                totalChildren: selected ? 4 : 0, hasPrevious: false, hasNext: false,
+                parent: selected ? overviewEvent : null, items: participant ? selected ? [child] : [overviewEvent] : []};
+            await route.fulfill({json: projection, headers: {'X-Surveyor-Context': session.context!}});
+        }
+
+        /** Dispatch the supported fixture projection for the requested browser lane and retain query evidence. */
+        async function deliverContributionRead(route: Route): Promise<void> {
+            if (route.request().method() !== 'GET') return route.fallback();
+            const query = new URL(route.request().url()).searchParams;
+            reads.push(query);
+            const grouped = query.has('groupBy');
+            const cursor = query.get('cursor');
+            const search = query.get('q');
+            const searched = Boolean(search);
+            const selectedType = query.get('type');
+            const byEvent = query.get('groupBy') === 'event';
+            if (byEvent && holdEventRead) {
+                eventReadRequested.release();
+                await eventReadReleased.promise;
+                eventReadChanged = true;
+            }
+            const addedPacking: NormalizedPermissionOwnContributionPageContract['records'][number] = {
+                context: {title: 'Workshop packing', ownerName: null, mayOpen: false},
+                content: {kind: 'packing-assignment', item: {itemTitle: 'Bring the equipment checklist',
+                    itemDescription: 'Pack the clips separately.\nCheck the tags on the large crates.\nBring the spare clipboard.\nUse the south entrance.'}},
+            };
+            const related = search === 'cords' ? saved.slice(0, 1) : searched ? [] : byEvent && eventReadChanged ? [addedPacking, ...saved] : saved;
+            const includeArchived = query.get('archived') === 'include';
+            const remaining = cursor ? [later] : searched ? [] : includeArchived ? [...other, archive] : other;
+            const candidates = [
+                {type: 'packing' as const, records: cursor ? [] : related, linked: true},
+                ...((byEvent || selectedType === 'event') && !searched ? [{type: 'event' as const, records: [schedule[1]!], linked: true}] : []),
+                ...((byEvent || selectedType === 'finance') && !searched ? [{type: 'finance' as const, records: [share, invoice], linked: true}] : []),
+                ...remaining.map(record => ({type: record.content.kind === 'activity-assignment' ? 'activity' as const : 'packing' as const,
+                    records: [record], linked: byEvent && record === namedAssignment})),
+            ];
+            const admitted = candidates.filter(candidate => candidate.records.length && (!selectedType || candidate.type === selectedType));
+            const named = byEvent ? admitted.filter(candidate => candidate.linked) : [];
+            const fallback = byEvent ? admitted.filter(candidate => !candidate.linked) : admitted;
+            if (cursor) { pageRequested.release(); await pageReleased.promise; }
+            const timed = query.get('time') === 'timed';
+            const untimed = query.get('time') === 'untimed';
+            const dated = schedule.filter(({content}) => {
+                const type = content.kind === 'event-registration' ? 'event' : 'activity';
+                const hasTime = content.kind === 'activity-assignment' && (content.startTime || content.endTime);
+                return (!selectedType || type === selectedType) && (!timed || hasTime) && (!untimed || !hasTime);
+            });
+            const unscheduled = grouped || timed ? [] : [
+                {type: 'packing' as const, title: unscheduledPacking.context.title, records: [unscheduledPacking]},
+                {type: 'drivers' as const, title: unscheduledDrivers.context.title, records: [unscheduledDrivers]},
+                {type: 'finance' as const, title: pool.name, records: [share, invoice]},
+                ...(includeArchived ? [{type: 'packing' as const, title: archive.context.title, records: [archive]}] : []),
+            ].filter(group => !selectedType || group.type === selectedType);
+            const projection: NormalizedPermissionOwnContributionPageContract = {
+                scope: 'own-current-sources', records: grouped ? [...named, ...fallback].flatMap(candidate => candidate.records)
+                    : [...dated, ...unscheduled.flatMap(group => group.records)],
+                nextCursor: grouped && !byEvent && !cursor && !searched && (!selectedType || selectedType === 'packing') ? savedContinuation : null,
+                groups: grouped ? [...named, ...fallback].map(candidate => ({title: candidate.type === 'finance' ? pool.name : candidate.records[0]!.context.title,
+                    type: candidate.type, count: candidate.records.length})) : undefined,
+                sections: byEvent ? [
+                    ...(named.length ? [{title: 'Winter planning', startDate: '2026-11-28', count: named.length}] : []),
+                    ...(fallback.length ? [{count: fallback.length}] : []),
+                ] : undefined,
+                unscheduledGroups: unscheduled.length ? unscheduled.map(group => ({title: group.title, type: group.type, count: group.records.length})) : undefined,
+            };
+            await route.fulfill({json: projection, headers: {'X-Surveyor-Context': session.context!}});
+        }
+
+        /** Make the surrounding short cards differ in height from the two-row saved entity. */
+        function packingRecord(title: string, itemTitle: string): NormalizedPermissionOwnContributionPageContract['records'][number] {
+            return {context: {title, ownerName: null, mayOpen: false},
+                content: {kind: 'packing-assignment', item: {itemTitle, itemDescription: null}}};
+        }
+    });
+});
 
 for (const width of [1024, 320] as const) {
     test(`German navigation disclosures fit and remain above shared feedback at ${width}px`, async ({page}, info) => {
@@ -1136,7 +1826,7 @@ for (const {locale, width, family} of [{locale: 'en', width: 1280, family: 'driv
         const profile = {id: '11111111-1111-4111-8111-111111111111', name: 'Creation fixture'};
         const session: Session = {...startupSession(locale), kind: 'account', activeProfile: profile, profiles: [profile],
             context: 'creation-permissions-context-1234567890', csrfToken: 'creation-permissions-csrf-1234567890'};
-        const pairs = ['resource.read', 'items.add', 'resource.title.edit', 'resource.archive.manage', 'resource.export']
+        const pairs = ['description.read', 'resource.read', 'items.add', 'resource.title.edit', 'resource.archive.manage', 'resource.export']
             .map(capability => ({capability, responsibility: 'use' as const, label: capability, help: ''}));
         const definitions: NormalizedPermissionCreationContextContract = {resourceType: family, completeness: 'complete',
             optionalPairs: [], mandatoryPairs: [], unresolved: [], pairs: pairs.map(pair => ({...pair, editable: true})),
@@ -1167,7 +1857,7 @@ for (const {locale, width, family} of [{locale: 'en', width: 1280, family: 'driv
             } finally { await flag.evaluate(input => {input.closest('fieldset')!.disabled = false;}); }
             await flag.setChecked(original);
         }
-        const toggle = settings.locator('button[aria-controls]');
+        const toggle = settings.locator('.accordion-header > button');
         const panel = settings.locator('[role="region"]');
         await expect(settings).toHaveCount(1);
         await expect(toggle).toHaveAttribute('aria-expanded', 'false');
@@ -1186,6 +1876,8 @@ for (const {locale, width, family} of [{locale: 'en', width: 1280, family: 'driv
         const audience = panel.locator('[data-creation-permission-audience]');
         await audience.selectOption('guest');
         const permission = panel.locator('[data-creation-capability="resource.read"][data-creation-responsibility="use"]');
+        await expect(permission).toHaveCount(0);
+        await panel.locator('[data-permission-action]').selectOption('resource.read');
         await permission.selectOption('allow');
         const original = await permission.elementHandle();
         try {
@@ -1202,6 +1894,489 @@ for (const {locale, width, family} of [{locale: 'en', width: 1280, family: 'driv
         } finally { await original!.dispose(); }
     });
 }
+
+test('reviews and applies a received permission link in the shared app layout', async ({page}, info) => {
+    await page.setViewportSize({width: 390, height: 900});
+    const profile = {id: '11111111-1111-4111-8111-111111111111', name: 'Workshop helper'};
+    const session: Session = {...startupSession(), kind: 'account', activeProfile: profile, profiles: [profile],
+        context: 'receiver-browser-context-1234567890', csrfToken: 'receiver-browser-csrf-1234567890'};
+    const delivery = await startupDocument(page, permissionLinkClaimPath, {session, pageEntry: {kind: 'render'}});
+    const token = 'a'.repeat(64);
+    const grant = {capability: 'resource.read', responsibility: 'use'} as const;
+    const protectedDeny = {capability: 'description.read', responsibility: 'use'} as const;
+    const receipt: NormalizedPermissionLinkClaimResultContract = {applied: [grant], protectedDenials: [protectedDeny]};
+    const responses = {'X-Surveyor-Context': session.context!};
+    const offered: NormalizedPermissionLinkClaimPreviewContract['selectedSettings'] = [
+        {...grant, value: 'inherit'}, {...grant, responsibility: 'share', value: 'allow'}, {...protectedDeny, value: 'deny'},
+    ];
+    const firstApply = readGate();
+    const finalReview = readGate();
+    const reviewTokens: string[] = [];
+    const commands: unknown[] = [];
+    await page.route('**/api/v1' + permissionLinkClaimPath, deliverLink);
+
+    try {
+        await page.goto(`${delivery.url}#${token}`);
+        await waitForFrontendHydration(page);
+        const claim = page.locator('[data-permission-link-claim]');
+        await expect(page.getByRole('main')).toHaveCount(1);
+        await expect(page.getByRole('heading', {level: 1, name: 'Permission link'})).toBeVisible();
+        const review = claim.getByRole('button', {name: 'Review permission link'});
+        await expect(review).toHaveClass(/btn-primary/u);
+        await expect(claim.getByRole('heading', {name: /Workshop helper/u})).toHaveCount(0);
+        expect(delivery.html).not.toContain(token);
+        if (captureStateScreenshots) await page.screenshot({path: info.outputPath('01-receiving-link.png'), animations: 'disabled'});
+
+        await review.press('Enter');
+        const heading = claim.getByRole('heading', {level: 2, name: 'Permissions offered to Workshop helper'});
+        await expect(heading).toBeFocused();
+        const form = claim.locator('form');
+        const offeredRead = form.locator(':scope > .card [data-permission-action-summary="resource.read"]');
+        await expect(offeredRead).toHaveCount(1);
+        await expect(offeredRead).toContainText('Open this page');
+        await expect(offeredRead.locator('dd')).toHaveText([
+            'Will be allowed for this profile', 'Already allowed for this profile',
+        ]);
+        await expect(form.getByText(/existing personal denial stays in effect/u)).toBeVisible();
+        const consequences = form.locator('[data-permission-consequence-review]');
+        await expect(consequences.getByRole('heading', {name: 'Workshop packing'})).toBeVisible();
+        await expect(consequences.getByRole('link')).toHaveCount(0);
+        expect(await form.evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
+        const apply = claim.getByRole('button', {name: 'Apply to Workshop helper'});
+        await expect(apply).toHaveClass(/btn-primary/u);
+        expect(commands).toHaveLength(0);
+        if (captureStateScreenshots) await page.screenshot({path: info.outputPath('02-review-offer.png'), fullPage: true, animations: 'disabled'});
+
+        await apply.click();
+        await expect(claim.getByRole('button', {name: 'Applying permissions'})).toBeDisabled();
+        await expect.poll(() => commands).toEqual([{token, reviewToken: reviewTokens[0]}]);
+        firstApply.release();
+        const inspect = claim.getByRole('button', {name: 'Check the current link'});
+        const acknowledge = claim.getByRole('button', {name: 'Finish reviewing this attempt'});
+        await expect(inspect).toHaveClass(/btn-outline-light/u);
+        await expect(acknowledge).toBeDisabled();
+        await inspect.click();
+        await expect(heading).toBeVisible();
+        await expect(apply).toBeDisabled();
+        await acknowledge.click();
+        await expect(form).toHaveCount(0);
+        expect(commands).toHaveLength(1);
+
+        await review.click();
+        await expect.poll(() => reviewTokens.length).toBe(3);
+        const outside = page.getByRole('main');
+        await outside.focus();
+        finalReview.release();
+        await expect(heading).toBeVisible();
+        await expect(outside).toBeFocused();
+        await apply.click();
+        await expect(claim.getByRole('status')).toHaveText('The permission link was applied.');
+        expect(commands).toEqual([{token, reviewToken: reviewTokens[0]}, {token, reviewToken: reviewTokens[2]}]);
+        if (captureStateScreenshots) await page.screenshot({path: info.outputPath('03-link-applied.png'), animations: 'disabled'});
+    } finally { firstApply.release(); finalReview.release(); }
+
+    /** Simulate only the admitted offer, one lost response and the next confirmed explicit save. */
+    async function deliverLink(route: Route): Promise<void> {
+        const request = route.request();
+        if (request.method() === 'POST') {
+            expect(request.postDataJSON()).toEqual({token});
+            const reviewToken = `"edit-${String(reviewTokens.length).repeat(43)}"`;
+            reviewTokens.push(reviewToken);
+            const preview: NormalizedPermissionLinkClaimPreviewContract = {receivingProfile: profile, selectedSettings: offered, reviewToken,
+                consequences: {status: 'review', disclosure: 'limited', contributions: [], warnings: ['disclosure-limited'], accessChanges: [{
+                    context: {title: 'Workshop packing', ownerName: null, mayOpen: false}, subjectName: profile.name,
+                    pairs: [{pair: grant, before: {value: 'unavailable', attribution: 'limited'}, proposed: {value: 'allow', attribution: 'limited'}}],
+                }]}};
+            if (reviewTokens.length === 3) await finalReview.promise;
+            await route.fulfill({json: preview, headers: responses});
+            return;
+        }
+        if (request.method() !== 'PATCH') return route.fallback();
+        commands.push(request.postDataJSON());
+        if (commands.length === 1) {
+            await firstApply.promise;
+            await route.abort('failed');
+        } else await route.fulfill({json: receipt, headers: responses});
+    }
+});
+
+test('returns to the exact audience and action from the mobile draft summary', async ({page}, info) => {
+    await page.setViewportSize({width: 390, height: 900});
+    const {delivery, event, session} = await startupEventDocument(page, 'en', false, 'Workshop draft', false);
+    event.preparedAccess = true;
+    const access: NormalizedPermissionAccessEditorContract = {
+        resource: {resourceType: 'event', resourceId: event.id},
+        pairs: [{capability: 'resource.read', responsibility: 'use', label: 'Read', help: '', editable: true}],
+        effective: [],
+        policies: [
+            {baseline: {target: {kind: 'audience', audience: 'everyone'}, exists: true, cells: [], editToken: '"edit-everyone"'},
+                name: null, memberCount: null},
+            {baseline: {target: {kind: 'audience', audience: 'profile'}, exists: true, cells: [], editToken: '"edit-signed-in"'},
+                name: null, memberCount: null},
+        ],
+    };
+    const writes: string[] = [];
+    await page.route(`**/api/v1/access/event/${event.id}`, async route => {
+        if (route.request().method() !== 'GET') {
+            writes.push(route.request().method());
+            return route.abort('failed');
+        }
+        await route.fulfill({json: access, headers: {'X-Surveyor-Context': session.context!}});
+    });
+    await page.goto(delivery.url);
+    await waitForFrontendHydration(page);
+    await page.getByRole('button', {name: 'Entity settings', exact: true}).click();
+    const settings = page.getByRole('dialog', {name: 'Entity settings'});
+    const recipients = settings.locator('[data-permission-recipient]');
+    const action = settings.locator('[data-permission-action-fields="resource.read"]');
+    const choice = action.getByRole('combobox', {name: 'Can they do this themselves?'});
+    await recipients.selectOption({label: 'Everyone'});
+    await choice.selectOption('allow');
+    await recipients.selectOption({label: 'Anyone signed in'});
+    await choice.selectOption('deny');
+
+    const pending = settings.locator('[data-permission-pending-changes]');
+    await pending.locator('summary').press('Enter');
+    const everyone = pending.getByRole('button', {name: 'Edit “Open this page” for Everyone · Draft', exact: true});
+    const signedIn = pending.getByRole('button', {name: 'Edit “Open this page” for Anyone signed in · Draft', exact: true});
+    await expect(everyone).toHaveClass(/btn-outline-light/u);
+    await expect(signedIn).toHaveClass(/btn-outline-light/u);
+    await expect(pending.locator('[data-permission-action-summary="resource.read"] dd')).toHaveText(['Allowed', 'Deny']);
+    expect(await pending.evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
+    await signedIn.scrollIntoViewIfNeeded();
+    if (captureStateScreenshots) await settings.screenshot({path: info.outputPath('mobile-draft-changes.png'), animations: 'disabled'});
+    await everyone.press('Enter');
+    await expect(recipients.locator('option:checked')).toHaveText('Everyone · Draft');
+    await expect(choice).toHaveValue('allow');
+    await expect(action).toBeFocused();
+    await signedIn.press('Enter');
+    await expect(recipients.locator('option:checked')).toHaveText('Anyone signed in · Draft');
+    await expect(choice).toHaveValue('deny');
+    await expect(action).toBeFocused();
+    expect(writes).toEqual([]);
+});
+
+test('keeps Event Access person and member searches focused on the selected task', async ({page}, info) => {
+    await page.setViewportSize({width: 390, height: 900});
+    const {delivery, event, session} = await startupEventDocument(page, 'en', false, 'Workshop access', false);
+    event.preparedAccess = true;
+    const groupId = '33333333-3333-4333-8333-333333333333';
+    const person = {profileId: '44444444-4444-4444-8444-444444444444', name: 'Field helper', username: 'helper', isGuest: false};
+    const otherProfile = {profileId: '66666666-6666-4666-8666-666666666666', name: 'Field coordinator', username: person.username, isGuest: false};
+    const member = {profileId: '55555555-5555-4555-8555-555555555555', name: 'Roster candidate', username: 'candidate', isGuest: false};
+    const group: NormalizedPermissionGroupEditorContract = {groupId, name: 'Workshop helpers', members: [], cells: [],
+        editToken: '"edit-group-editor"', policyEditToken: '"edit-group-rules"'};
+    const personTarget = {kind: 'personal', profileId: person.profileId} as const;
+    const personToken = '"edit-new-person-policy"';
+    const access: NormalizedPermissionAccessEditorContract = {
+        resource: {resourceType: 'event', resourceId: event.id},
+        maintenance: {personalEntries: true, createGroup: false},
+        pairs: [
+            {capability: 'resource.read', responsibility: 'use', label: 'Read', help: '', editable: true},
+            {capability: 'resource.read', responsibility: 'share', label: 'Read', help: '', editable: false},
+            {capability: 'resource.read', responsibility: 'appoint', label: 'Read', help: '', editable: false},
+            {capability: 'resource.read', responsibility: 'pass', label: 'Read', help: '', editable: false},
+        ],
+        effective: [
+            {capability: 'resource.read', responsibility: 'use', value: 'allow'},
+            {capability: 'resource.delete', responsibility: 'use', value: 'unavailable',
+                attribution: {status: 'visible', sources: [{kind: 'personal'}]}},
+        ],
+        policies: [
+            {baseline: {target: {kind: 'audience', audience: 'everyone'}, exists: true, cells: [], editToken: '"edit-everyone-rules"'},
+                name: null, memberCount: null},
+            {baseline: {target: {kind: 'group', groupId}, exists: true, cells: [], editToken: group.policyEditToken},
+                name: group.name, memberCount: 0},
+        ],
+    };
+    const accessPath = `/api/v1/access/event/${event.id}`;
+    const searches: unknown[] = [];
+    const selections: unknown[] = [];
+    const reviews: unknown[] = [];
+    const report: NormalizedPermissionChangeReviewContract = {reviewToken: '"edit-preview-access"', prospectiveGroupIds: [],
+        status: 'review', disclosure: 'complete', accessChanges: [], contributions: [], warnings: []};
+    const releasePersonal = readGate();
+    const releaseLinks = readGate();
+    const releaseLinkCreate = readGate();
+    const createdLink: NormalizedPermissionLinkViewContract = {id: '77777777-7777-4777-8777-777777777777',
+        pairs: [{capability: 'resource.read', responsibility: 'use'}], remainingUses: 1, expiresAt: null,
+        revoked: false, editToken: '"edit-now-created"'};
+    const createdLinkRequests: unknown[] = [];
+    let linkReads = 0;
+    let linkSaved = false;
+    const responseHeaders = {'X-Surveyor-Context': session.context!};
+    await page.route(`**${accessPath}**`, deliverAccess);
+
+    try {
+        await page.goto(delivery.url);
+        await waitForFrontendHydration(page);
+        await page.getByRole('button', {name: 'Entity settings', exact: true}).click();
+        const drawer = page.getByRole('dialog', {name: 'Entity settings'});
+        const policies = drawer.locator('[data-permission-recipient]');
+        const search = drawer.locator('[data-permission-search]');
+        await expect(policies).toBeVisible();
+        await expect(search).toHaveCount(0);
+        expect(searches).toEqual([]);
+        expect(selections).toEqual([]);
+
+        const audienceGuide = drawer.locator('[data-permission-audience-guide]');
+        await expect(audienceGuide).toContainText('Includes every visitor');
+        await expect(audienceGuide.getByRole('listitem')).toHaveText([
+            'Everyone', 'Anyone signed in', 'Signed in as a guest or Signed in with an account', 'Registered participants',
+        ]);
+        const action = drawer.locator('fieldset[data-permission-action-fields="resource.read"]');
+        await expect(action).toHaveCount(1);
+        await expect(action.locator('legend')).toHaveText('Open this page');
+        const management = action.locator('[data-permission-management]');
+        const managementToggle = management.locator('summary');
+        await expect(management).toHaveJSProperty('open', false);
+        await managementToggle.press('Enter');
+        await expect(management).toHaveJSProperty('open', true);
+        await expect(management.locator('[data-permission-rule]')).toHaveCount(3);
+        await managementToggle.press('Enter');
+        await expect(management).toHaveJSProperty('open', false);
+        await expect(drawer.locator('[data-permission-draft-continuity]')).toContainText('Your choices stay in this draft');
+        expect(await audienceGuide.evaluate(guide => guide.scrollWidth <= guide.clientWidth)).toBe(true);
+        const ownAccess = drawer.locator('[data-permission-viewer-result]');
+        const ownAccessSummary = ownAccess.locator('summary');
+        await ownAccessSummary.press('Enter');
+        await expect(ownAccess.getByRole('combobox')).toHaveCount(0);
+        await expect(ownAccess.locator('[data-permission-action-summary]')).toHaveCount(2);
+        const ownOpenPage = ownAccess.locator('[data-permission-action-summary="resource.read"]');
+        await expect(ownOpenPage).toBeVisible();
+        await expect(ownOpenPage.locator('dd')).toHaveText('Allowed');
+        const ownResult = ownAccess.locator('[data-permission-action-summary="resource.delete"] dd');
+        await expect(ownResult).toBeVisible();
+        await expect(ownResult).toHaveText(/Denied by a saved setting\s*Set for this person/u);
+        expect(await ownAccess.evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
+        await ownResult.scrollIntoViewIfNeeded();
+        if (captureStateScreenshots) await drawer.screenshot({path: info.outputPath('event-access-own-check-mobile.png'), animations: 'disabled'});
+        await ownAccessSummary.press('Enter');
+        await expect(ownResult).toBeHidden();
+        await expect(ownOpenPage).toBeHidden();
+
+        const accessTasks = drawer.getByRole('tablist', {name: 'Access tasks', exact: true});
+        const linksTab = accessTasks.getByRole('tab', {name: 'Permission links', exact: true});
+        await accessTasks.getByRole('tab', {name: 'Audiences', exact: true}).focus();
+        await page.keyboard.press('End');
+        await expect(linksTab).toBeFocused();
+        expect(linkReads).toBe(0);
+        await linksTab.press('Enter');
+        const links = drawer.getByRole('tabpanel', {name: 'Permission links', exact: true});
+        await expect.poll(() => linkReads).toBe(1);
+        const close = drawer.getByRole('button', {name: 'Close', exact: true});
+        const footer = drawer.locator('.modal-footer');
+        await expect(close.first()).toBeDisabled();
+        await expect(close.last()).toBeDisabled();
+        await expect(accessTasks.getByRole('tab', {name: 'People', exact: true})).toBeDisabled();
+        await expect(links).toBeFocused();
+        releaseLinks.release();
+        await expect(links.getByRole('heading', {name: 'Permission links', exact: true})).toBeVisible();
+        const createLink = links.getByRole('button', {name: 'Create link', exact: true});
+        await expect(createLink).toBeVisible();
+        await expect(close.first()).toBeEnabled();
+        await expect(policies).toBeHidden();
+        if (captureStateScreenshots) await drawer.screenshot({path: info.outputPath('event-access-permission-links-mobile.png'),
+            animations: 'disabled'});
+        await createLink.press('Enter');
+        const linkTask = links.locator('[data-link-task]');
+        await expect(page.getByRole('dialog')).toHaveCount(1);
+        await expect(linkTask.getByRole('heading', {name: 'Create link', exact: true})).toBeFocused();
+        await expect(linkTask.getByRole('heading', {name: 'Offered permissions', exact: true})).toBeVisible();
+        const linkSave = footer.getByRole('button', {name: 'Create link', exact: true});
+        const addLinkPermission = linkTask.getByRole('button', {name: 'Add permission', exact: true});
+        const offerRole = linkTask.getByRole('checkbox', {name: 'Do it themselves', exact: true});
+        const budget = linkTask.locator('input[name="remainingUses"]');
+        await expect(linkSave).toBeDisabled();
+        await expect(linkTask.locator('[data-link-draft-continuity]')).toContainText('Added choices stay in this draft');
+        await expect(offerRole).toBeChecked();
+        await addLinkPermission.click();
+        await expect(linkTask.getByRole('heading', {name: 'Open this page', exact: true})).toBeVisible();
+        await expect(offerRole).toBeVisible();
+        await expect(linkTask.getByText('Selected permissions: 1', {exact: true})).toBeVisible();
+        await budget.fill('3');
+        const keepDraft = footer.getByRole('button', {name: 'Keep draft and go back', exact: true});
+        const discardDraft = footer.getByRole('button', {name: 'Discard draft', exact: true});
+        await expect(keepDraft).toBeVisible();
+        await expect(discardDraft).toBeVisible();
+        const keepBox = await keepDraft.boundingBox();
+        const discardBox = await discardDraft.boundingBox();
+        expect(keepBox).not.toBeNull();
+        expect(discardBox).not.toBeNull();
+        expect(keepBox!.y).toEqual(discardBox!.y);
+        if (captureStateScreenshots) await drawer.screenshot({path: info.outputPath('event-access-keep-or-discard-mobile.png'), animations: 'disabled'});
+        await keepDraft.click();
+        const resumeLink = links.getByRole('button', {name: 'Create link Draft', exact: true});
+        await expect(resumeLink).toBeFocused();
+        await resumeLink.press('Enter');
+        await expect(budget).toHaveValue('3');
+        await expect(linkTask.getByText('Selected permissions: 1', {exact: true})).toBeVisible();
+        await discardDraft.click();
+        await expect(linkTask).toBeHidden();
+        await expect(createLink).toBeFocused();
+        await createLink.press('Enter');
+        await expect(budget).toHaveValue('1');
+        await expect(linkTask.getByText('Selected permissions: 0', {exact: true})).toBeVisible();
+        await addLinkPermission.click();
+        expect(createdLinkRequests).toEqual([]);
+        if (captureStateScreenshots) await drawer.screenshot({path: info.outputPath('event-access-create-permission-link-mobile.png'),
+            animations: 'disabled'});
+        await linkSave.click();
+        await expect.poll(() => createdLinkRequests).toEqual([{pairs: createdLink.pairs, remainingUses: 1, expiresAt: null}]);
+        await expect(close.first()).toBeDisabled();
+        await expect(footer.locator('[data-link-close-task]')).toBeDisabled();
+        await page.keyboard.press('Escape');
+        await expect(linkTask).toBeVisible();
+        releaseLinkCreate.release();
+        await expect(linkTask).toBeHidden();
+        await expect(createLink).toBeFocused();
+        const savedOffer = links.locator('[data-link-row]');
+        await expect(savedOffer).toContainText('Open this page');
+        await expect(savedOffer.getByRole('button', {name: 'Copy link', exact: true})).toBeVisible();
+        await expect(savedOffer.getByRole('button', {name: 'Edit link settings', exact: true})).toBeVisible();
+        if (captureStateScreenshots) await drawer.screenshot({path: info.outputPath('event-access-saved-permission-link-mobile.png'),
+            animations: 'disabled'});
+        const editLink = savedOffer.getByRole('button', {name: 'Edit link settings', exact: true});
+        await editLink.press('Enter');
+        await budget.fill('3');
+        const discontinueLink = linkTask.getByRole('button', {name: 'Discontinue link', exact: true});
+        await discontinueLink.click();
+        await expect(page.getByRole('dialog')).toHaveCount(1);
+        await expect(linkTask.getByRole('heading', {name: 'Discontinue link', exact: true})).toBeVisible();
+        const cancelLinkTask = footer.getByRole('button', {name: 'Cancel', exact: true});
+        await expect(cancelLinkTask).toBeFocused();
+        if (captureStateScreenshots) await drawer.screenshot({path: info.outputPath('event-access-discontinue-permission-link-mobile.png'),
+            animations: 'disabled'});
+        await cancelLinkTask.press('Enter');
+        await expect(discontinueLink).toBeFocused();
+        await expect(budget).toHaveValue('3');
+        await budget.fill('1');
+        await cancelLinkTask.click();
+        await expect(editLink).toBeFocused();
+
+        // The native disclosure focuses the real field and the in-flight suggestions leave it editable.
+        await drawer.getByRole('tab', {name: 'People', exact: true}).click();
+        await drawer.locator('[data-permission-open-person]').press('Enter');
+        await expect(search).toBeFocused();
+        await search.fill('Field');
+        await expect(drawer.getByText('Looking for people…', {exact: true})).toBeVisible();
+        await expect(search).toBeEditable();
+        await expect(search).toBeFocused();
+        releasePersonal.release();
+        const chosenPerson = drawer.locator(`[data-permission-candidate="${person.profileId}"]`);
+        await expect(drawer.locator(`[data-permission-candidate="${otherProfile.profileId}"]`)).toContainText(otherProfile.name);
+        await expect(chosenPerson).toContainText(person.name);
+        await search.press('Enter');
+        await expect(chosenPerson).toBeVisible();
+        expect(selections).toEqual([]);
+        if (captureStateScreenshots) await drawer.screenshot({path: info.outputPath('event-access-add-person-mobile.png'),
+            animations: 'disabled'});
+        await chosenPerson.press('Enter');
+        await expect(policies.locator('option:checked')).toContainText(person.name);
+        await expect(policies).toBeFocused();
+        await expect(search).toHaveCount(0);
+
+        // The selected Group alone loads its permitted roster. Adding a member opens a fresh focused picker.
+        await drawer.getByRole('tab', {name: 'Groups', exact: true}).click();
+        await policies.selectOption({label: group.name});
+        await drawer.getByRole('button', {name: 'Edit group', exact: true}).click();
+        const roster = drawer.locator('[data-permission-group]');
+        const groupName = roster.getByRole('textbox', {name: /^Name(?: \*)?$/u});
+        await expect(groupName).toHaveAttribute('required', '');
+        await expect(groupName).toBeFocused();
+        await expect(search).toHaveCount(0);
+        await roster.getByRole('button', {name: 'Add member', exact: true}).press('Enter');
+        await expect(search).toBeFocused();
+        await search.fill('Roster');
+        await drawer.locator(`[data-permission-candidate="${member.profileId}"]`).click();
+        await expect(roster).toContainText(member.name);
+        await expect(roster.getByRole('button', {name: 'Add member', exact: true})).toBeFocused();
+        await expect(search).toHaveCount(0);
+        expect(await drawer.evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
+        if (captureStateScreenshots) await drawer.screenshot({path: info.outputPath('event-access-group-member-mobile.png'),
+            animations: 'disabled'});
+
+        // The footer remains reachable independently of scroll, and Back restores the same staged choices.
+        const reviewAction = footer.locator('[data-permission-review-request]');
+        const footerTop = await footer.evaluate(element => element.getBoundingClientRect().top);
+        await drawer.locator('.modal-body').evaluate(element => { element.scrollTop = element.scrollHeight; });
+        expect(await footer.evaluate(element => element.getBoundingClientRect().top)).toBe(footerTop);
+        await reviewAction.click();
+        const review = drawer.getByRole('region', {name: 'Review changes', exact: true});
+        await expect(review).toBeFocused();
+        await expect(footer.locator('[data-permission-review-confirm]')).toBeVisible();
+        await expect(roster).toBeHidden();
+        await footer.getByRole('button', {name: 'Back to changes', exact: true}).press('Enter');
+        await expect(review).toHaveCount(0);
+        const pendingChanges = drawer.locator('[data-permission-pending-changes]');
+        await expect(pendingChanges.locator('summary')).toBeFocused();
+        await expect(pendingChanges).toContainText(person.name);
+        await expect(pendingChanges).toContainText('Group members changed');
+        await expect(roster).toContainText(member.name);
+        if (captureStateScreenshots) await drawer.screenshot({path: info.outputPath('event-access-pending-mobile.png'), animations: 'disabled'});
+        const pendingPerson = pendingChanges.getByRole('button', {name: `Open settings for ${person.name} · Draft`, exact: true});
+        await expect(pendingPerson).toHaveClass(/\bbtn-outline-light\b/u);
+        await pendingPerson.press('Enter');
+        await expect(policies).toBeFocused();
+        await expect(policies.locator('option').filter({hasText: person.name})).toHaveCount(1);
+
+        expect(searches).toEqual([
+            {kind: 'candidates', purpose: {kind: 'personalAdd'}, query: 'Field'},
+            {kind: 'candidates', purpose: {kind: 'group', groupId, changes: []}, query: 'Roster'},
+        ]);
+        expect(selections).toEqual([{kind: 'policy', target: personTarget}, {kind: 'group', groupId}]);
+        expect(reviews).toEqual([{
+            policies: [{profileId: person.profileId, entry: 'add', editToken: personToken, changes: []}],
+            groups: [{operation: 'update', groupId, editToken: group.editToken, members: [member.profileId]}],
+        }]);
+    } finally { releaseLinks.release(); releaseLinkCreate.release(); releasePersonal.release(); }
+
+    /** Supply the scoped Access reads, previews, and exact held Link create. */
+    async function deliverAccess(route: Route): Promise<void> {
+        const request = route.request();
+        const path = new URL(request.url()).pathname;
+        if (path === accessPath + '/links' && request.method() === 'GET') {
+            linkReads++;
+            await releaseLinks.promise;
+            await route.fulfill({json: {links: linkSaved ? [createdLink] : [], manageableCount: Number(linkSaved),
+                insufficientAccessCount: 0}, headers: responseHeaders});
+            return;
+        }
+        if (path === accessPath + '/links' && request.method() === 'POST') {
+            createdLinkRequests.push(request.postDataJSON());
+            await releaseLinkCreate.promise;
+            linkSaved = true;
+            await route.fulfill({json: createdLink, headers: responseHeaders});
+            return;
+        }
+        if (path !== accessPath) return route.fallback();
+        if (request.method() === 'POST') {
+            const body = request.postDataJSON();
+            if (body.kind !== 'candidates') {
+                reviews.push(body);
+                await route.fulfill({json: report, headers: responseHeaders});
+                return;
+            }
+            searches.push(body);
+            if (body.purpose.kind === 'personalAdd') await releasePersonal.promise;
+            await route.fulfill({json: body.purpose.kind === 'group' ? [member] : [otherProfile, person], headers: responseHeaders});
+            return;
+        }
+        if (request.method() !== 'GET') return route.fallback();
+
+        // The known target is carried in the selected read header so it never becomes a public URL filter.
+        const selection = request.headers()['x-surveyor-access-selection'];
+        if (!selection) {
+            await route.fulfill({json: access, headers: responseHeaders});
+            return;
+        }
+        const selected = JSON.parse(selection);
+        selections.push(selected);
+        const result = selected.kind === 'group' ? group
+            : {target: personTarget, exists: false, cells: [], editToken: personToken};
+        await route.fulfill({json: result, headers: responseHeaders});
+    }
+});
 
 test('reduced motion suppresses the actual pending picker spinner inside its portal dialog', async ({page}) => {
     const profile = {id: '11111111-1111-4111-8111-111111111111', name: 'Motion fixture'};
@@ -1282,7 +2457,7 @@ test('initial startup retains editable static Help search and recovers only afte
         module.fail();
         const recovery = page.locator('#surveyor-frontend-startup-recovery');
         await expect(recovery).toBeVisible();
-        await settleStartup(page);
+        await settleBrowserRendering(page);
         expect(delivery.observed.documents).toBe(1);
         expect(delivery.observed.commands).toBe(0);
         await expect(search).toHaveValue('Retained startup search');
@@ -1329,7 +2504,7 @@ test('initial startup reloads a pristine dynamic route once and permits delibera
         const recovery = page.locator('#surveyor-frontend-startup-recovery');
         await expect.poll(() => delivery.observed.documents).toBe(2);
         await expect(recovery).toBeVisible();
-        await settleStartup(page);
+        await settleBrowserRendering(page);
         expect(delivery.observed.documents).toBe(2);
         expect(delivery.observed.commands).toBe(0);
         await expect(page.locator('#surveyor-frontend')).not.toHaveAttribute('data-frontend-hydrated', 'true');
@@ -1363,7 +2538,7 @@ test('initial startup never automatically reopens token issuance and permits del
         module.fail();
         const recovery = page.locator('#surveyor-frontend-startup-recovery');
         await expect(recovery).toBeVisible();
-        await settleStartup(page);
+        await settleBrowserRendering(page);
         expect(delivery.observed.documents).toBe(1);
         expect(delivery.observed.commands).toBe(0);
         await expect(page.locator('#surveyor-frontend')).not.toHaveAttribute('data-frontend-hydrated', 'true');
@@ -1400,7 +2575,7 @@ test('a hydrated Packing denial retains its static document through a detected r
     await page.evaluate(function resumeSession(): void { window.dispatchEvent(new Event('focus')); });
     const recovery = page.locator('#surveyor-frontend').getByRole('button', {name: 'Refresh page', exact: true});
     await expect(recovery).toBeVisible();
-    await settleStartup(page);
+    await settleBrowserRendering(page);
     expect(delivery.observed.documents).toBe(1);
     await expect(denial).toBeVisible();
 
@@ -1425,7 +2600,7 @@ test('initial startup offers deliberate recovery without looping when attempt st
         module.fail();
         const recovery = page.locator('#surveyor-frontend-startup-recovery');
         await expect(recovery).toBeVisible();
-        await settleStartup(page);
+        await settleBrowserRendering(page);
         expect(delivery.observed.documents).toBe(1);
         expect(delivery.observed.commands).toBe(0);
         module.restore();
@@ -1488,7 +2663,7 @@ test('initial startup never exposes inactive creation controls when its bootstra
         await expect(recovery).toBeVisible();
         await expect(page.locator('#surveyor-frontend-javascript-required')).toContainText('Interactive features on this site require JavaScript.');
         await expect(page.locator('[data-frontend-initial-loading]')).toBeHidden();
-        await settleStartup(page);
+        await settleBrowserRendering(page);
         expect(delivery.observed.documents).toBe(1);
         expect(delivery.observed.commands).toBe(0);
         await expect(page.locator('main form, main input')).toHaveCount(0);
@@ -1514,7 +2689,7 @@ test('initial startup shows an independent notice when the module entry cannot l
         await expect(page.locator('main form, main input')).toHaveCount(0);
         await expect(page.locator('#frontend-locale')).toBeDisabled();
         await expect(page.locator('#frontend-navbar-main')).toBeVisible();
-        await settleStartup(page);
+        await settleBrowserRendering(page);
         expect(delivery.observed.documents).toBe(1);
     } finally { module.restore(); }
 });

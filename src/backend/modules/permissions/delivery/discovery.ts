@@ -9,7 +9,7 @@
 
 import type {EntityCardContract, OverviewRegionContract} from '../../../../types/shared/ApiSchemas';
 import type {EntityManager} from 'typeorm';
-import type {PermissionDiscoveryRequest, PermissionOverviewRelations, PermissionOverviewResult, PermissionRecipient} from '../../../../types/server/PermissionTypes';
+import type {PermissionDiscoveryRequest, PermissionOverviewPlacementRelations, PermissionOverviewRelations, PermissionOverviewResult, PermissionRecipient} from '../../../../types/server/PermissionTypes';
 
 import type {EntityType} from '../../../../types/shared/UtilityTypes';
 import type {Entity, OverviewCollection, OverviewQuery, OverviewReadResult} from '../../../../types/server/UserTypes';
@@ -74,13 +74,12 @@ function captureNavigation(queries: readonly OverviewQuery[]): readonly Overview
 async function readRelations(manager: EntityManager, recipient: PermissionRecipient, collections: readonly OverviewCollection[],
     type: EntityType) {
     if (!recipient.profileId) throw new TypeError('Discovery relations require an admitted Profile');
-    const requiredPairs = [{capability: 'resource.read', responsibility: 'use'}] as const;
-    const ordinary = {resourceType: type, recipient, context: 'ordinary' as const, requiredPairs};
+    const ordinary = overviewReadVariant(recipient, type);
     const managementPairs = getPermissionPairs(type).filter(pair => isPermissionManagementResponsibility(pair.responsibility));
 
     // Compile Read and management authority from the same sources. The Access query requires both.
     const result = await withPermissionQueryVariantsOnManager(manager, [ordinary,
-        {...ordinary, requiredPairs: [...requiredPairs, {capability: 'description.read', responsibility: 'use'}]},
+        {...ordinary, requiredPairs: [...ordinary.requiredPairs, {capability: 'description.read', responsibility: 'use'}]},
         {...ordinary, context: 'access', requiredPairs: managementPairs, match: 'any'}],
     permissionOverviewScope(manager, recipient.profileId, collections, type),
 
@@ -118,6 +117,35 @@ async function overviewRelations(manager: EntityManager, recipient: PermissionRe
         description: {activity: activity.description, packing: packing.description,
             drivers: drivers.description, event: event.description},
         access: {activity: activity.access, packing: packing.access, drivers: drivers.access, event: event.access}};
+}
+
+/** Select the same independently readable Event context used by the participant Overview. */
+export async function overviewParticipationEventRead(manager: EntityManager, recipient: PermissionRecipient) {
+    return overviewParticipationRead(manager, recipient, 'event');
+}
+
+/** Ordinary Overview cards and retained Event headings use the same independent page-opening requirement. */
+function overviewReadVariant(recipient: PermissionRecipient, resourceType: EntityType) {
+    return {resourceType, recipient, context: 'ordinary' as const,
+        requiredPairs: [{capability: 'resource.read', responsibility: 'use'}] as const};
+}
+
+/** Prepare only the ordinary Read relation needed to decide participation placement on this snapshot. */
+async function overviewParticipationRead(manager: EntityManager, recipient: PermissionRecipient, type: keyof PermissionOverviewRelations['read']) {
+    if (!recipient.profileId) throw new TypeError('Discovery relations require an admitted Profile');
+    const result = await withPermissionQueryVariantsOnManager(manager, [overviewReadVariant(recipient, type)],
+        permissionOverviewScope(manager, recipient.profileId, ['participant'], type),
+        async ([query]) => query!.select(`${query!.alias}.id`, 'id'));
+    if (result.status !== 'complete') throw new APIError('Overview permission source unavailable', {}, 503);
+    return result.value;
+}
+
+/** Qualify parent and selected child types before grouping the retained source keys. */
+export async function overviewParticipationPlacement(manager: EntityManager, recipient: PermissionRecipient,
+    kinds: readonly (keyof PermissionOverviewRelations['read'])[]): Promise<PermissionOverviewPlacementRelations> {
+    const relations: PermissionOverviewPlacementRelations = {};
+    for (const kind of new Set(['event' as const, ...kinds])) relations[kind] = await overviewParticipationRead(manager, recipient, kind);
+    return relations;
 }
 
 /**

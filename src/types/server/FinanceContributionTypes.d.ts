@@ -9,13 +9,15 @@ import type {
     NormalizedPermissionReviewPoolContract, NormalizedPermissionReviewInvoiceContentContract,
     NormalizedPermissionReviewMembershipContract, NormalizedPermissionReviewAllocationContract,
     NormalizedPermissionReviewAdjustmentContract, NormalizedPermissionReviewPayerContract,
-    NormalizedPermissionReviewCoverageContract,
+    NormalizedPermissionReviewCoverageContract, NormalizedPermissionCommitmentGroupContract,
+    NormalizedPermissionContributionRecordContract,
 } from '../shared/ApiSchemas';
 import type {InvoiceFinancialComponent} from './InvoicePoolTypes';
 import type {InvoiceSettledShareNoticePresentation} from './InvoicePoolTypes';
 import type {PermissionOwnContribution, PermissionOwnContributionContext} from './PermissionTypes';
-import type {ProfileContributionPosition} from './UserTypes';
+import type {ProfileContributionEventAnchor, ProfileContributionPosition, ProfileGroupedDriversPosition} from './UserTypes';
 import type {Event} from '../../backend/modules/database/entities/event/Event';
+import type {EventInvoice} from '../../backend/modules/database/entities/event/EventInvoice';
 import type {EventInvoicePool} from '../../backend/modules/database/entities/event/EventInvoicePool';
 import type {EventRegistration} from '../../backend/modules/database/entities/event/EventRegistration';
 
@@ -28,8 +30,47 @@ export interface ContributionSettlementPosition {
 
 /** Current families use their native stable source keys; encrypted browser continuations carry this position. */
 export type ContributionPagePosition = ProfileContributionPosition
-    | {readonly kind: 'invoices'; readonly after?: number}
-    | {readonly kind: 'settlement'; readonly after?: ContributionSettlementPosition};
+    | {readonly kind: 'invoices'; readonly after?: number; readonly root?: string}
+    | {readonly kind: 'settlement'; readonly after?: ContributionSettlementPosition}
+    | {readonly kind: 'drivers'; readonly after?: ProfileGroupedDriversPosition}
+    | {readonly kind: 'finance'; readonly after?: GroupedFinanceContributionPosition};
+
+/** Continue within one admitted Event or the standalone tail of the same filtered list. */
+export interface ContributionEventPagePosition {
+    readonly event: ProfileContributionEventAnchor | null;
+    readonly position: ContributionPagePosition;
+}
+
+/** Compare actual own invoices and saved responsibility within the same pool before moving to a later pool. */
+export type GroupedFinanceContributionPosition =
+    | {readonly kind: 'invoice'; readonly poolId: string; readonly invoiceId: number}
+    | GroupedSettlementContributionPosition;
+
+/** One actual registered responsibility, optionally backed by a saved share. */
+export interface GroupedSettlementContributionPosition {
+    readonly kind: 'settlement';
+    readonly poolId: string;
+    readonly registrationId: number;
+    readonly shareId: number;
+}
+
+/** Finance selects a bounded native key and hydrates the corresponding guarded record. */
+export type GroupedFinanceContributionCandidate =
+    | (Extract<GroupedFinanceContributionPosition, {kind: 'invoice'}> & {readonly invoice: EventInvoice})
+    | GroupedSettlementContributionPosition;
+
+/** Raw qualifying settlement key. A zero share marks membership without a saved share. */
+export interface GroupedSettlementSourceKey {
+    readonly poolId: string;
+    readonly registrationId: string | number;
+    readonly shareId: string | number;
+}
+
+/** Browser group metadata accompanies a contiguous segment of already admitted records. */
+export interface PreparedCommitmentGroup {
+    readonly group: NormalizedPermissionCommitmentGroupContract;
+    readonly records: NormalizedPermissionContributionRecordContract[];
+}
 
 /** Finance projects the exact selected source before the shared owner adds its own admitted Event context. */
 export interface SelectedFinanceContribution {

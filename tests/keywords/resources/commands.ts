@@ -10,6 +10,8 @@ import type {NormalizedPermissionAccessEditorContract, NormalizedPermissionAcces
 } from '../../../src/types/shared/ApiSchemas';
 import type {TestReviewedResourcePolicy} from '../../../src/types/tests/TestPermissionTypes';
 import {expect, type APIRequestContext, type Locator, type Page, type Request} from '@playwright/test';
+import {permissionPairKey} from '../../../src/common/lib/permissionIdentifiers';
+import {permissionTaskForCapability} from '../../../src/frontend/components/permissions/permissionRuleTasks';
 import {commandHeadersForE2E} from '../transport/http';
 
 /** Read the mounted editor's real policy projection for saved-state assertions. */
@@ -19,6 +21,18 @@ export async function readResourceAccessForE2E(request: APIRequestContext,
         {headers: await commandHeadersForE2E(request)});
     expect(response.status()).toBe(200);
     return response.json();
+}
+
+/** Reach the exact ordinary ability through the actual task and action controls. */
+export async function chooseResourceAbilityForE2E(surface: Locator, capability: string): Promise<Locator> {
+    const rules = surface.locator('[data-permission-rules]');
+    const task = rules.locator(`[data-permission-task="${permissionTaskForCapability(capability)}"]`);
+    if (await task.getAttribute('aria-pressed') !== 'true') await task.click();
+    const action = rules.locator('[data-permission-action]');
+    if (await action.isVisible()) await action.selectOption(capability);
+    const setting = rules.locator(`[data-permission-rule='${permissionPairKey(capability, 'use')}'] select`);
+    await expect(setting).toBeVisible();
+    return setting;
 }
 
 /** Open the real relationship review and leave its distinct confirmation to the calling browser scenario. */

@@ -7,7 +7,7 @@
  */
 
 
-import type {NormalizedPermissionAccessEditorContract, NormalizedPermissionChangeReviewContract,
+import type {NormalizedPermissionAccessEditorContract, NormalizedPermissionChangeReviewContract, NormalizedPermissionPolicyBaselineContract,
     SessionViewContract} from '../../src/types/shared/ApiSchemas';
 import type {TestSessionProof} from '../../src/types/tests/TestIdentityTypes';
 
@@ -21,7 +21,6 @@ import {VueQueryPlugin} from '@tanstack/vue-query';
 import I18NextVue from 'i18next-vue';
 import PackingSettings from '../../src/frontend/features/packing/PackingSettings.vue';
 import {createFrontendContext, frontendContextKey} from '../../src/frontend/app/context';
-import {permissionText} from '../../src/common/localization/permissionLabels';
 
 const listId = '11111111-1111-4111-8111-111111111111';
 const profileId = '22222222-2222-4222-8222-222222222222';
@@ -61,6 +60,7 @@ async function mountSettings() {
     const reviews: unknown[] = [];
     const confirmations: unknown[] = [];
     const accessPath = `/api/v1/access/packing/${listId}`;
+    let selectedRead: NormalizedPermissionPolicyBaselineContract = absent;
 
     /** Supply only generated Access responses on the fixture's admitted Session. */
     function json(data: object): Response {
@@ -79,7 +79,9 @@ async function mountSettings() {
             const selection = captured.headers.get('X-Surveyor-Access-Selection');
             if (!selection) return json(projection);
             selections.push(JSON.parse(selection));
-            return json(absent);
+            const baseline = selectedRead;
+            selectedRead = absent;
+            return json(baseline);
         }
         const body = await captured.json();
         if (captured.method === 'POST') {
@@ -108,28 +110,30 @@ async function mountSettings() {
     const wrapper = mount(defineComponent({template: '<RouterView />'}), {attachTo: document.body, global: {
             plugins: [router, [VueQueryPlugin, {queryClient: context.queryClient}], [I18NextVue, {i18next: context.i18next}]],
             provide: {[frontendContextKey as symbol]: context},
-            stubs: {AppDialog: defineComponent({template: '<section><slot name="navigation" /><slot /></section>'})},
+            stubs: {AppDialog: defineComponent({template: '<section><slot name="navigation" /><slot /><slot name="footer" /></section>'})},
         }});
     await flushPromises();
     const panel = wrapper.find('#frontend-settings-access');
+    const footer = wrapper.get('[data-settings-footer-actions]');
     const {t} = context.messages.value;
-    const caption = `${permissionText(allowed.capability, t, 'packing').label} — ${t('permissions.accessEditor.local')}`;
+    const caption = t('permissions.rules.useQuestion');
 
-    /** Find the current Personal policy picker, separate from the candidate search. */
-    function policyOptions() { return panel.get('select.form-select').findAll('option').map(option => option.text()); }
+    /** List the current Personal policy options; an empty section has no recipient picker. */
+    function policyOptions() { return panel.findAll('[data-permission-recipient] option').map(option => option.text()); }
 
-    /** Find the real Use disclosure, which can render either the editor or its retained value. */
-    function useSection() {
-        const section = panel.findAll('details').find(item => item.get('summary').text() === t('permissions.changeReview.use'));
-        expect(section).toBeDefined();
-        return section!;
+    /** Find the exact Use rule, including the retained read-only value after the policy disappears. */
+    function readRule() {
+        const rule = panel.findAll('[data-permission-rule]').find(item =>
+            item.attributes('data-permission-rule') === JSON.stringify([allowed.capability, allowed.responsibility]));
+        expect(rule, caption).toBeDefined();
+        return rule!;
     }
 
-    /** Select the real permission input inside the Use responsibility. */
+    /** Select the accessible input while the exact retained rule is still editable. */
     function readCell() {
-        const label = useSection().findAll('label').find(element => element.text().startsWith(caption));
-        expect(label, caption).toBeDefined();
-        return label!.get<HTMLSelectElement>('select');
+        const cell = readRule().get<HTMLSelectElement>('select');
+        expect(readRule().get(`label[for="${cell.element.id}"]`).text()).toBe(caption);
+        return cell;
     }
 
     /** Refetch the current Access inventory while the mounted draft still contains local edits. */
@@ -149,20 +153,22 @@ async function mountSettings() {
         await context.queryClient.cancelQueries();
         context.queryClient.clear();
     }
-    return {panel, caption, policyOptions, useSection, readCell, searches, selections, reviews, confirmations, removeRemotePersonal, dispose};
+    return {panel, footer, policyOptions, readRule, readCell, searches, selections, reviews, confirmations, removeRemotePersonal, dispose,
+        respondWithSibling: () => { selectedRead = {...absent, target: {...target, profileId: pristineAdminId}}; }};
 }
 
 describe('administrator permission drafts', () => {
     it('keeps a removed administrator draft and requires review plus an explicit save before regranting', async () => {
         const mounted = await mountSettings();
         try {
-            const {panel} = mounted;
-            const requestReview = panel.get('[data-permission-review-request]');
+            const {panel, footer} = mounted;
+            const requestReview = footer.get('[data-permission-review-request]');
             expect(mounted.policyOptions()).toEqual(['Alex', 'Pristine']);
             await mounted.readCell().setValue('allow');
             await mounted.removeRemotePersonal();
-            expect(mounted.policyOptions()).toEqual(['Alex']);
-            expect(mounted.useSection().findAll('p').find(row => row.text().startsWith(mounted.caption))?.text()).toContain('Allowed');
+            expect(mounted.policyOptions()).toEqual(['Alex · Draft']);
+            expect(mounted.readRule().text()).toContain('Allowed');
+            expect(mounted.readRule().find('select').exists()).toBe(false);
             expect(panel.text()).toContain('This permission entry is no longer available.');
             expect(requestReview.attributes('disabled')).toBeDefined();
             expect(mounted.selections).toEqual([]);
@@ -170,14 +176,25 @@ describe('administrator permission drafts', () => {
             expect(mounted.confirmations).toEqual([]);
 
             // Recover the same profile only through an actual candidate and its freshly selected absent policy.
-            const candidate = panel.get<HTMLSelectElement>('[data-permission-candidate]');
+            await panel.findAll('[role="tab"]').find(tab => tab.text() === 'People')!.trigger('click');
+            await panel.get('[data-permission-open-person]').trigger('click');
             await panel.get('[data-permission-search]').setValue('Alex');
-            await vi.waitFor(() => expect(candidate.findAll('option')).toHaveLength(2));
+            const candidate = `[data-permission-candidate="${adminId}"]`;
+            await vi.waitFor(() => expect(panel.find(candidate).exists()).toBe(true));
             expect(mounted.searches).toEqual([{kind: 'candidates', purpose: {kind: 'personalAdd'}, query: 'Alex'}]);
-            await candidate.setValue(adminId);
-            await panel.findAll('button').filter(button => button.text() === 'Add person').at(-1)!.trigger('click');
+
+            // A valid policy envelope for a different Profile cannot acquire the chosen name or stage that Profile.
+            mounted.respondWithSibling();
+            await panel.get(candidate).trigger('click');
             await flushPromises();
             expect(mounted.selections).toEqual([{kind: 'policy', target}]);
+            expect(panel.get(candidate).isVisible()).toBe(true);
+            expect(mounted.reviews).toEqual([]);
+            expect(mounted.confirmations).toEqual([]);
+
+            await panel.get(candidate).trigger('click');
+            await flushPromises();
+            expect(mounted.selections).toEqual([{kind: 'policy', target}, {kind: 'policy', target}]);
             expect(mounted.readCell().element.value).toBe('allow');
             expect(requestReview.attributes('disabled')).toBeDefined();
             expect(mounted.reviews).toEqual([]);
@@ -198,7 +215,7 @@ describe('administrator permission drafts', () => {
             const draft = {policies: [{profileId: adminId, entry: 'add', changes: [allowed], editToken: absent.editToken}], groups: []};
             expect(mounted.reviews).toEqual([draft]);
             expect(mounted.confirmations).toEqual([]);
-            await panel.get('[data-permission-review-confirm]').trigger('click');
+            await footer.get('[data-permission-review-confirm]').trigger('click');
             await flushPromises();
             expect(mounted.confirmations).toEqual([{draft, acknowledgement: {reviewToken: report.reviewToken, prospectiveGroupIds: []}}]);
             expect(mounted.policyOptions()).toEqual(['Alex']);
@@ -212,9 +229,14 @@ describe('administrator permission drafts', () => {
         try {
             await mounted.readCell().setValue('allow');
             await mounted.removeRemotePersonal();
-            expect(mounted.policyOptions()).toEqual(['Alex']);
+            expect(mounted.policyOptions()).toEqual(['Alex · Draft']);
             await mounted.panel.findAll('button').find(button => button.text() === 'Discard draft')!.trigger('click');
             expect(mounted.policyOptions()).toEqual([]);
+            expect(mounted.panel.find('[data-permission-recipient]').exists()).toBe(false);
+            const selectedTab = mounted.panel.get('[role="tab"][aria-selected="true"]');
+            expect(selectedTab.text()).toBe('People');
+            const selectedPanel = mounted.panel.get(`[id="${selectedTab.attributes('aria-controls')}"]`);
+            expect(selectedPanel.get('[role="status"]').text()).toBe('There are no settings for anyone here yet.');
             expect(mounted.panel.text()).not.toContain('This permission entry is no longer available.');
             expect(mounted.selections).toEqual([]);
             expect(mounted.reviews).toEqual([]);

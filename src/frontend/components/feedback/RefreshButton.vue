@@ -22,9 +22,12 @@ const {messages, hydrated} = useFrontend();
 </script>
 
 <template>
-    <ActionButton v-show="hydrated" class="frontend-refresh-button btn-sm flex-shrink-0" variant="outline-secondary" :state="state"
+    <ActionButton v-show="hydrated" class="frontend-refresh-button btn-sm flex-shrink-0" :variant="variant ?? 'outline-secondary'" :state="state" :show-spinner="false"
         :aria-label="messages.t('common.refresh')" :title="messages.t('common.refresh')" @click="emit('refresh')">
-        <i class="bi bi-arrow-clockwise" aria-hidden="true"></i>
+        <span class="frontend-refresh-icon" aria-hidden="true">
+            <span v-if="state.pending.value" class="spinner-border spinner-border-sm"></span>
+            <i v-else class="bi bi-arrow-clockwise"></i>
+        </span>
         <span class="ms-1" :class="{'d-md-none': !showLabel}">{{ messages.t('common.refresh') }}</span>
     </ActionButton>
 </template>
@@ -33,6 +36,8 @@ const {messages, hydrated} = useFrontend();
 
 /* Keep the compact button's normal hit area while its icon font is loading. */
 .frontend-refresh-button { min-width: 1.9375rem; min-height: 1.9375rem; }
+.frontend-refresh-icon { display: inline-grid; place-items: center; width: 1em; height: 1em; vertical-align: -.125em; }
+.frontend-refresh-icon > .spinner-border { width: 100%; height: 100%; }
 @media (max-width: 767.98px) {
 
     /* Bootstrap's normal button metrics apply even to a standalone Refresh.

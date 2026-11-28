@@ -8,6 +8,13 @@
 
 import type {ObjectLiteral, SelectQueryBuilder} from 'typeorm';
 import type {QueryParameterResolver} from '../../../../types/server/UtilTypes';
+import type {OverviewSource, ProfileContributionEventAnchor} from '../../../../types/server/UserTypes';
+
+/** Attach one prepared ordered set of native Overview CTEs and their existing generated UNION binds. */
+export function withOverviewSource<T extends ObjectLiteral>(query: SelectQueryBuilder<T>, source: OverviewSource): SelectQueryBuilder<T> {
+    for (const expression of source.expressions) query.addCommonTableExpression(expression.query, expression.alias);
+    return query.setParameters(source.parameters);
+}
 
 /**
  * Rewrite generated scalar/spread parameter tokens once using the caller's synchronous name resolver.
@@ -57,4 +64,15 @@ export function composedSubquery<T extends ObjectLiteral>(facts: SelectQueryBuil
     }
 
     return `(${bound})`;
+}
+
+/** Select bounded Event headings using the same date and identity order as the sealed commitments seek. */
+export function contributionEventHeads<T extends ObjectLiteral>(query: SelectQueryBuilder<T>, event: string, limit: number,
+    at?: ProfileContributionEventAnchor): SelectQueryBuilder<T> {
+    if (at) query.andWhere(`(${event}.start_date > CAST(:groupStartDay AS DATE) OR (${event}.start_date = CAST(:groupStartDay AS DATE)`
+        + ` AND ${event}.id >= :groupStartId))`, {groupStartDay: at.startDate, groupStartId: at.id});
+    return query.select(`${event}.id`, 'id').addSelect(`${event}.title`, 'title')
+        .addSelect(`DATE_FORMAT(${event}.start_date, '%Y-%m-%d')`, 'startDate')
+        .groupBy(`${event}.id`).addGroupBy(`${event}.title`).addGroupBy(`${event}.start_date`)
+        .orderBy(`${event}.start_date`, 'ASC').addOrderBy(`${event}.id`, 'ASC').limit(limit);
 }

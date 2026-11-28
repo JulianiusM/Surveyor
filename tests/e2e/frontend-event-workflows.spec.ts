@@ -23,7 +23,7 @@ import {randomUUID} from 'node:crypto';
 import {readFileSync} from 'node:fs';
 import {confirmFrontendEventAttendance, createFrontendEventFixture, frontendEventHeaders} from '../keywords/frontendEventE2EKeywords';
 import {dismissFrontendSuccessNotifications, expectUsableFrontendLayout} from '../keywords/presentation/layout';
-import {saveResourcePoliciesForE2E, updateEntityMetadataForE2E} from '../keywords/resources/commands';
+import {chooseResourceAbilityForE2E, saveResourcePoliciesForE2E, updateEntityMetadataForE2E} from '../keywords/resources/commands';
 import {waitForFrontendHydration} from '../keywords/frontendDynamicKeywords';
 import {createTranslator} from '../../src/common/localization/translator';
 
@@ -290,8 +290,7 @@ test('saves audience and named permissions through the shared Event access edito
     await waitForFrontendHydration(page);
     const dialog = await openSettings(page);
     await dialog.getByRole('tab', {name: 'Access', exact: true}).click();
-    const policies = dialog.getByRole('combobox', {name: 'Access', exact: true});
-    const participants = dialog.getByRole('combobox', {name: 'Read participants — Local setting', exact: true});
+    const policies = dialog.locator('[data-permission-recipient]');
     const review = dialog.locator('[data-permission-review-request]');
     const save = dialog.locator('[data-permission-review-confirm]');
 
@@ -301,7 +300,8 @@ test('saves audience and named permissions through the shared Event access edito
         return ((await response.json()) as NormalizedPermissionAccessEditorContract).policies;
     }
 
-    await policies.selectOption({label: 'People with a profile'});
+    await policies.selectOption(JSON.stringify(['audience', 'profile']));
+    const participants = await chooseResourceAbilityForE2E(dialog, 'participants.read');
     await participants.selectOption('allow');
     await review.click();
     await save.click();
@@ -319,14 +319,14 @@ test('saves audience and named permissions through the shared Event access edito
     expect(profileResponse.status()).toBe(200);
     const ownProfiles = await profileResponse.json() as ProfileManagementContract;
     const profileId = ownProfiles.profiles.find(profile => profile.name === profileName)!.id;
-    await dialog.getByRole('button', {name: 'Add person', exact: true}).first().click();
+    await dialog.getByRole('tab', {name: 'People', exact: true}).click();
+    await dialog.getByRole('button', {name: 'Add person', exact: true}).click();
     await dialog.locator('[data-permission-search]').fill(profileName);
-    const candidate = dialog.locator('[data-permission-candidate]');
-    await expect(candidate.locator('option').filter({hasText: profileName})).toHaveCount(1);
-    await candidate.selectOption(profileId);
-    await dialog.getByRole('button', {name: 'Add person', exact: true}).last().click();
-    await expect(policies.locator('option:checked')).toHaveText(profileName);
-    await dialog.getByRole('combobox', {name: 'Edit resource title — Local setting', exact: true}).selectOption('allow');
+    const candidate = dialog.locator(`[data-permission-candidate="${profileId}"]`);
+    await expect(candidate).toContainText(profileName);
+    await candidate.click();
+    await expect(dialog.locator('[data-permission-recipient] option:checked')).toHaveText(profileName + ' · Draft');
+    await (await chooseResourceAbilityForE2E(dialog, 'resource.title.edit')).selectOption('allow');
     await review.click();
     await save.click();
     await expect.poll(async () => {
@@ -355,7 +355,8 @@ test('uploads, displays and removes an image, then archives, restores, schedules
     }
     await expect(dialog.locator('input[type="file"]')).toBeVisible();
     await dialog.getByRole('tab', {name: 'Access', exact: true}).click();
-    await expect(dialog.getByRole('combobox', {name: 'Read resource — Local setting', exact: true})).toBeVisible();
+    await chooseResourceAbilityForE2E(dialog, 'resource.read');
+    await dialog.locator('[data-permission-management] > summary').press('Enter');
     for (const width of [1280, 390]) {
         await page.setViewportSize({width, height: 900});
         await expectUsableFrontendLayout(dialog);

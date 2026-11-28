@@ -284,7 +284,7 @@ describe('Drivers production frontend consumers', () => {
         expect(wrapper.get<HTMLInputElement>('#create-title').element.value).toBe('Copied journeys');
         expect(wrapper.findAll('tbody tr')).toHaveLength(0);
         const permissions = wrapper.get('[data-creation-permissions]');
-        const toggle = permissions.get('button[aria-controls]');
+        const toggle = permissions.get('.accordion-header > button');
         expect(toggle.attributes('aria-expanded')).toBe('false');
         expect(permissions.get('[role="region"]').isVisible()).toBe(false);
         await toggle.trigger('click');

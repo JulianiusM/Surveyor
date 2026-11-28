@@ -196,7 +196,7 @@ test.describe('actual frontend development runtime', () => {
 
                 await expect(owner.locator(`[data-id="${event.id}"]`)).toHaveCount(0);
                 await expect(owner.locator(`[data-id="${packing.id}"]`)).toBeVisible();
-                await expect(owner).toContainText('1 matching entities');
+                await expect(owner.locator('[data-overview-matches]')).toHaveText('1 matching entity');
                 await expect(input).toBeFocused();
                 expect(await originalInput!.evaluate(element =>
                     element === document.querySelector('input[name="owner_main_q"]'))).toBe(true);

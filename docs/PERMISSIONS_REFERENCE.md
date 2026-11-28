@@ -99,9 +99,9 @@ For the four general hosts, [Access](../contracts/api/v1/access.yaml) owns exact
 
 The Event picker publishes authorized destinations, including eligible ended or archived Events. Creating or switching an association checks the actual selected Event, the child’s operation and the expected prior association as applicable. Later changes use reviewed consequences and recheck the exact association under parent/child locks. A supported Event-side unlink checks the Event authority and the exact known child relationship. Optional inheritance editing only changes applicable optional pairs. Review, policy change, and link to an Event are distinct operations.
 
-The participant **Things to do** cards omit Duplicate and Delete. The Event administration list keeps its
-qualified Duplicate and Delete actions alongside the existing linked-tool and unlink controls. A tool's own
-**Entity settings** and Overview retain their action checks.
+Participant **Things to do** cards open available resources. Event administration lists retain qualified
+Duplicate, Delete, and unlink actions. The organizer reviews unlink consequences in a confirmation dialog.
+A tool's own **Entity settings** and Overview retain their action checks.
 
 ### Creation and permission links
 

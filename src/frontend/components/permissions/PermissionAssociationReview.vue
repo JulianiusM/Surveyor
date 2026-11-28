@@ -63,7 +63,7 @@ defineExpose({busy, canConfirm});
         </ActionButton>
     </template>
     <template v-if="report">
-        <PermissionChangeReview :report="report" :presentation="presentation" :effective-labels="effectiveLabels"
+        <PermissionChangeReview :report="report" :presentation="presentation" :current-resource="currentResource" :effective-labels="effectiveLabels"
             :responsibility-labels="responsibilityLabels">
             <template #remedies="{options}">
                 <PermissionRemedyControls :options="options" :review="remedy" :blocked="blocked" :presentation="presentation"

@@ -33,6 +33,7 @@ const source: PermissionLinksSource = {
         const url = new URL(permissionLinkClaimPath, window.location.origin);
         url.hash = token;
         await copyClipboardText(url.href);
+        if (!props.blocked && isCurrentDelivery()) links.command.setNotice('permissions.links.copied');
     },
 };
 const links = usePermissionLinks(source);
@@ -89,5 +90,5 @@ defineExpose({dirty: links.dirty, awaiting: links.awaiting, busy});
 
 <template>
     <LoadingSkeleton v-if="initialRead" variant="form" :rows="2" />
-    <PermissionLinksEditor v-else :links="links" :labels="labels" />
+    <PermissionLinksEditor v-else :links="links" :labels="labels" :footer-target="footerTarget" :navigation-locked="navigationLocked" />
 </template>

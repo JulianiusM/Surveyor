@@ -980,6 +980,11 @@ export interface PermissionOverviewRelations {
     readonly access: Readonly<Record<Exclude<EntityType, 'survey'>, SelectQueryBuilder<ObjectLiteral>>>;
 }
 
+/** Ordinary Read relations for the Event and filtered entity kinds in the main participation collection. */
+export type PermissionOverviewPlacementRelations = {
+    -readonly [Kind in keyof PermissionOverviewRelations['read']]?: PermissionOverviewRelations['read'][Kind];
+};
+
 /** Captured navigation is independent of permission identity and never supplies an authorization result. */
 export interface PermissionDiscoveryRequest {
     readonly session: SessionLike | ApiSessionAdmissionEvidence;

@@ -43,6 +43,36 @@ export type ActionButtonProps = {
     type?: 'button' | 'submit';
 };
 
+/** Present one available page edge with its visible label and optional native destination or pending state. */
+export interface CollectionPageControl {
+    label: string;
+    disabled: boolean;
+    href?: string;
+    pending?: boolean;
+}
+
+/** Select compact packing for unequal card heights within the same responsive collection. */
+export interface CollectionGridProps {
+    compact?: boolean;
+}
+
+/** Share collection paging controls while the caller owns the current page, result summary and reads. */
+export interface CollectionPaginationProps {
+    label: string;
+    summary?: string;
+    previous: CollectionPageControl;
+    next: CollectionPageControl;
+    links?: boolean;
+    state?: FrontendActionState;
+}
+
+export type CollectionPageDirection = 'previous' | 'next';
+
+/** Forward the chosen page edge and its originating control for caller-owned focus and navigation. */
+export type CollectionPaginationEmits = {
+    navigate: [direction: CollectionPageDirection, source: MouseEvent];
+};
+
 /**
  * Present the caller's current disclosure state and optional controlled region identity.
  * The shared button owns accessible trigger markup while the caller retains actual expanded state and any read lifetime.
@@ -85,12 +115,20 @@ export type AppDialogProps = {
     footerClass?: string;
     fullscreenOnSmall?: boolean;
     initialFocus?: string;
+    fallbackFocus?: () => HTMLElement | null | undefined;
 };
 
 /**
  * Reuse the presentation-only close intent handled by the feature's existing dialog workflow.
  */
 export type AppDialogEmits = FrontendCloseEmits;
+
+/** Keep one terminal action group in the active Settings footer, with an inline host fallback. */
+export interface SettingsFooterActionsProps {
+    target?: HTMLElement | null;
+    locked?: boolean;
+    hidden?: boolean;
+}
 
 /**
  * Report current locale delivery failure or recovery from the application header to the shell feedback owner.
@@ -134,6 +172,9 @@ export type AppTabListProps = {
     }[];
     linkClass?: string;
     variant?: 'pills' | 'tabs';
+
+    /** Keep moving focus separate from activation when entering a task can start a private read. */
+    manualActivation?: boolean;
     disabled?: boolean;
 };
 
@@ -416,6 +457,7 @@ export type LoadingSkeletonProps = {
 export type RefreshButtonProps = {
     state: FrontendActionState;
     showLabel?: boolean;
+    variant?: ActionButtonProps['variant'];
 };
 
 /**

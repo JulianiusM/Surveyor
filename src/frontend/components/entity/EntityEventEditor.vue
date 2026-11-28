@@ -16,6 +16,7 @@ import {useFrontend} from '../../app/context';
 import ActionButton from '../feedback/ActionButton.vue';
 import EventPicker from '../forms/EventPicker.vue';
 import StatusNotice from '../feedback/StatusNotice.vue';
+import SettingsFooterActions from './SettingsFooterActions.vue';
 
 // Relationship policy, confirmation, original/token capture and command recovery
 // stay in the feature. The repeated form receives their explicit state.
@@ -36,7 +37,7 @@ function chooseEvent(value: string | null): void {
 
 <template>
     <h3 class="fs-5">{{ title }}</h3>
-    <form @submit.prevent="emit('save', $event)">
+    <form :id="prefix + '-relationship-form'" @submit.prevent="!reviewOpen && emit('save', $event)">
         <EventPicker :model-value="modelValue" :source="source" :current="current"
             :prefix="prefix" inline :active="active" :disabled="disabled" @update:model-value="chooseEvent" />
         <p class="form-text">{{ hint }}</p>
@@ -59,6 +60,9 @@ function chooseEvent(value: string | null): void {
                 }}</ActionButton>
             </template></StatusNotice
         >
-        <ActionButton type="submit" :disabled="disabled || conflict" :pending="pending">{{ submitLabel }}</ActionButton>
+        <SettingsFooterActions v-if="!reviewOpen" :target="footerTarget" :locked="disabled">
+            <ActionButton :id="prefix + '-review-relationship'" type="submit" :form="prefix + '-relationship-form'"
+                :disabled="disabled || conflict" :pending="pending">{{ submitLabel }}</ActionButton>
+        </SettingsFooterActions>
     </form>
 </template>

@@ -14,7 +14,7 @@ import {createMemoryHistory, createRouter} from 'vue-router';
 import {VueQueryPlugin} from '@tanstack/vue-query';
 import I18NextVue from 'i18next-vue';
 import {createFrontendContext, frontendContextKey} from '../../src/frontend/app/context';
-import {UnconfirmedResponseError} from '../../src/frontend/app/transport/errors';
+import {ApiFailure, UnconfirmedResponseError} from '../../src/frontend/app/transport/errors';
 import {usePermissionLinks} from '../../src/frontend/composables/entity/permissionLinks';
 import PermissionLinksEditor from '../../src/frontend/components/entity/PermissionLinksEditor.vue';
 import PermissionLinkClaim from '../../src/frontend/components/permissions/PermissionLinkClaim.vue';
@@ -69,13 +69,123 @@ async function fixture() {
     const router = createRouter({history: createMemoryHistory(), routes: [{path: '/', component: Host}]});
     await router.push('/');
     await router.isReady();
-    const wrapper = mount(Host, {global: {plugins: [router, [VueQueryPlugin, {queryClient: context.queryClient}],
+    const wrapper = mount(Host, {attachTo: document.body, global: {plugins: [router, [VueQueryPlugin, {queryClient: context.queryClient}],
         [I18NextVue, {i18next: context.i18next}]], provide: {[frontendContextKey as symbol]: context}}});
     await flushFrontendPromises();
-    return {context, source, links, wrapper, visible, creates, edits, copies: () => copies};
+    const surface = wrapper;
+
+    /** Open the wired inline task with the exact current collection action. */
+    async function openCreate() {
+        await wrapper.get('[data-link-open-create]').trigger('click');
+        await flushFrontendPromises();
+        return surface.get('[data-link-create]');
+    }
+
+    /** Return the inline edit form for this admitted row only. */
+    async function openEdit() {
+        await wrapper.get('[data-link-row] [data-link-open-edit]').trigger('click');
+        await flushFrontendPromises();
+        return surface.get('[data-link-edit]');
+    }
+
+    /** Stage the exact Read pair via the native checkbox that offers it. */
+    async function pickRead() {
+        const action = surface.find('[data-link-offer-action]');
+        if (action.exists()) await action.setValue('resource.read');
+        await surface.get('[data-link-offer-responsibility="use"]').setValue(true);
+        await surface.get('[data-link-add-permission]').trigger('click');
+    }
+
+    return {context, source, links, wrapper, surface, visible, creates, edits, openCreate, openEdit, pickRead, copies: () => copies};
 }
 
 describe('prepared generic permission-link presentation', () => {
+    it('shows the grant before adding the only management choice for an action', async () => {
+        const f = await fixture();
+        f.links.receive(page(), [{capability: 'resource.read', responsibility: 'share', label: 'Read', help: 'Open the page', editable: true}],
+            f.context.capture());
+        try {
+            const form = await f.openCreate();
+            const choice = form.get<HTMLInputElement>('[data-link-offer-responsibility="share"]');
+            expect(choice.isVisible()).toBe(true);
+            expect(choice.element.checked).toBe(false);
+            expect(form.get(`label[for="${choice.element.id}"]`).text()).toBe('Give others this ability');
+            expect(form.get('[data-link-add-permission]').attributes('disabled')).toBeDefined();
+            await choice.setValue(true);
+            await form.get('[data-link-add-permission]').trigger('click');
+            const selected = form.get('[data-permission-action-summary="resource.read"]');
+            expect(selected.get('.permission-summary-title').text()).toBe('Open this page');
+            expect(selected.findAll('dt').map(term => term.text())).toEqual(['Give others this ability']);
+            expect(choice.isVisible()).toBe(true);
+            expect(f.creates).toEqual([]);
+        } finally { f.wrapper.unmount(); f.context.queryClient.clear(); }
+    });
+
+    it('keeps the action and its roles visible after adding them and discards only the creation draft', async () => {
+        const f = await fixture();
+        const share = {capability: 'resource.read', responsibility: 'share', label: 'Read', help: '', editable: true} as const;
+        const description = {capability: 'description.read', responsibility: 'use', label: 'Read description', help: '', editable: true} as const;
+        f.links.receive(page(), [...f.source.pairs, share, description], f.context.capture());
+        f.links.rows[linkId]!.draft.values.remainingUses = '9';
+        try {
+            const form = await f.openCreate();
+            const action = form.get<HTMLSelectElement>('[data-link-offer-action]');
+            await action.setValue('resource.read');
+            const use = form.get<HTMLInputElement>('[data-link-offer-responsibility="use"]');
+            const give = form.get<HTMLInputElement>('[data-link-offer-responsibility="share"]');
+            expect(use.element.checked).toBe(true);
+            expect(give.element.checked).toBe(false);
+            await give.setValue(true);
+            await form.get('[data-link-add-permission]').trigger('click');
+            expect(action.element.value).toBe('resource.read');
+            expect(use.isVisible()).toBe(true);
+            expect(give.isVisible()).toBe(true);
+            expect(form.text()).toContain('Selected permissions: 2');
+            await form.get('input[name="remainingUses"]').setValue('3');
+            const keepDraft = f.surface.get('[data-link-close-task]');
+            expect(keepDraft.text()).toBe('Keep draft and go back');
+            await keepDraft.trigger('click');
+            expect(document.activeElement).toBe(f.wrapper.get('[data-link-open-create]').element);
+            const retained = await f.openCreate();
+            expect(retained.text()).toContain('Selected permissions: 2');
+            expect(retained.get<HTMLInputElement>('input[name="remainingUses"]').element.value).toBe('3');
+            await f.surface.get('[data-link-discard-creation]').trigger('click');
+            expect(f.surface.find('[data-link-task]').exists()).toBe(false);
+            expect(document.activeElement).toBe(f.wrapper.get('[data-link-open-create]').element);
+            const reopened = await f.openCreate();
+            expect(reopened.text()).toContain('Selected permissions: 0');
+            expect(reopened.get<HTMLInputElement>('input[name="remainingUses"]').element.value).toBe('1');
+            expect(f.links.rows[linkId]!.draft.values.remainingUses).toBe('9');
+            expect(f.creates).toEqual([]);
+        } finally { f.wrapper.unmount(); f.context.queryClient.clear(); }
+    });
+
+    it('retains the admitted action across refreshed choices without carrying checks to a different action', async () => {
+        const f = await fixture();
+        const open = [f.source.pairs[0]!, {capability: 'resource.read', responsibility: 'share', label: 'Read', help: '', editable: true}] as const;
+        const description = [{capability: 'description.read', responsibility: 'use', label: 'Description', help: '', editable: true},
+            {capability: 'description.read', responsibility: 'share', label: 'Description', help: '', editable: true}] as const;
+        f.links.receive(page(), [...open], f.context.capture());
+        try {
+            const form = await f.openCreate();
+            const share = () => form.get<HTMLInputElement>('[data-link-offer-responsibility="share"]');
+            await share().setValue(true);
+            f.links.receive(page(), [...open, ...description], f.context.capture());
+            await flushFrontendPromises();
+            expect(form.get<HTMLSelectElement>('[data-link-offer-action]').element.value).toBe('resource.read');
+            expect(share().element.checked).toBe(true);
+
+            f.links.receive(page(), [...description], f.context.capture());
+            await flushFrontendPromises();
+            expect(share().element.checked).toBe(false);
+            expect(form.text()).toContain('Selected permissions: 0');
+            await form.get('[data-link-add-permission]').trigger('click');
+            expect(f.links.selection.values[permissionPairKey('description.read', 'use')]).toBe(true);
+            expect(f.links.selection.values[permissionPairKey('description.read', 'share')]).toBe(false);
+            expect(f.creates).toEqual([]);
+        } finally { f.wrapper.unmount(); f.context.queryClient.clear(); }
+    });
+
     /** Retain a private claim visit through confirmed guest creation and a later authority change. */
     it('keeps signed-out identity continuations on the original permission link without applying it', async () => {
         const account = createFrontendEventSession();
@@ -207,24 +317,31 @@ describe('prepared generic permission-link presentation', () => {
         function expectWording(readLabel: string, genericLabel: string, packingLabel: string): void {
             const {t} = f.context.messages.value;
             const genericHelp = t('permissions.capability.self.contribute.help');
-            const packingHelp = t('permissions.capabilityOverrides.packing.self.contribute.help');
 
             // The offer has no resource kind. Only the admitted result may reveal what contributing means there.
-            expect(f.wrapper.get('form > ul').text()).toContain(readLabel);
-            const selected = f.wrapper.get('form > ul > li:last-child');
-            expect(selected.get('span').text()).toBe(`${genericLabel} · Use`);
+            const offer = f.wrapper.get('form > .card');
+            expect(offer.get('[data-permission-action-summary="resource.read"]').text()).toContain(readLabel);
+            const selected = offer.get('[data-permission-action-summary="self.contribute"]');
+            expect(selected.get('.permission-summary-title > .fw-semibold').text()).toBe(genericLabel);
+            expect(selected.get('dt').text()).toBe(t('permissions.rules.summaryUse'));
             expect(selected.get('small').text()).toBe(genericHelp);
 
             const results = f.wrapper.get('[data-permission-consequence-review]').findAll('article');
             expect(results).toHaveLength(2);
             const [concealed, admitted] = results;
-            expect(concealed!.get('li span').text()).toBe(`${genericLabel} · Use`);
-            expect(concealed!.get('li small').text()).toBe(genericHelp);
+            const action = '[data-permission-action-summary="self.contribute"]';
+            const concealedAction = concealed!.get(action);
+            const admittedAction = admitted!.get(action);
+            expect(concealedAction.get('div.fw-semibold').text()).toBe(genericLabel);
+            expect(concealedAction.text()).not.toContain(packingLabel);
             expect(concealed!.find('a').exists()).toBe(false);
-            expect(admitted!.get('li span').text()).toBe(`${packingLabel} · Use`);
-            expect(admitted!.get('li small').text()).toBe(packingHelp);
+            expect(admittedAction.get('div.fw-semibold').text()).toBe(packingLabel);
             expect(admitted!.get('a').attributes('href')).toBe(`/packing/${packingId}`);
-            expect(packingHelp).not.toBe(genericHelp);
+            for (const group of [concealedAction, admittedAction]) {
+                expect(group.get('dt').text()).toBe(t('permissions.rules.summaryUse'));
+                expect(group.get('dd').text()).toBe(t('permissions.changeReview.transition', {before: 'Unavailable', proposed: 'Allowed'}));
+                expect(group.find('small').exists()).toBe(false);
+            }
         }
 
         try {
@@ -235,7 +352,7 @@ describe('prepared generic permission-link presentation', () => {
             await flushFrontendPromises();
             expect(f.wrapper.get('form').text()).toContain(receiver.name);
             expect(f.wrapper.get('form').text()).toContain('Ask a coordinator');
-            expectWording('Read resource', 'Contribute for oneself', 'Take or release Packing items');
+            expectWording('Open this page', 'Contribute for oneself', 'Take or release Packing items');
             await f.wrapper.get('form').trigger('submit');
             await flushFrontendPromises();
             expect(confirmations).toEqual([{reviewToken: reviewTokens[0]}]);
@@ -263,7 +380,7 @@ describe('prepared generic permission-link presentation', () => {
             await review().trigger('click');
             await flushFrontendPromises();
             expect(reviewTokens).toHaveLength(4);
-            expectWording('Eintrag öffnen', 'Selbst teilnehmen', 'Packlisteneinträge übernehmen oder freigeben');
+            expectWording('Diese Seite öffnen', 'Selbst teilnehmen', 'Packlisteneinträge übernehmen oder freigeben');
             await f.wrapper.get('form').trigger('submit');
             await flushFrontendPromises();
             expect(confirmations).toEqual([{reviewToken: reviewTokens[0]}, {reviewToken: reviewTokens[3]}]);
@@ -276,10 +393,14 @@ describe('prepared generic permission-link presentation', () => {
         let failRead = true;
         f.source.read = async () => { if (failRead) throw new Error('Unavailable'); return page({...view('authoritative', 9), expiresAt: f.edits[0]!.expiresAt ?? null}); };
         try {
-            expect(f.wrapper.get('[data-link-create]').text()).not.toContain('Export data');
-            expect(f.wrapper.get('[data-link-row]').text()).toContain('Export data');
-            await f.wrapper.find('[data-link-row] input[name="expiresAt"]').setValue('2030-06-07T12:34:56.123');
-            await f.wrapper.find('[data-link-row] form').trigger('submit');
+            const createForm = await f.openCreate();
+            expect(createForm.text()).not.toContain('Download the data');
+            await f.surface.get('[data-link-close-task]').trigger('click');
+            await flushFrontendPromises();
+            expect(f.wrapper.get('[data-link-row]').text()).toContain('Download the data');
+            const editForm = await f.openEdit();
+            await editForm.get('input[name="expiresAt"]').setValue('2030-06-07T12:34:56.123');
+            await editForm.trigger('submit');
             await flushFrontendPromises();
             expect(f.edits).toHaveLength(1);
             expect(f.edits[0]).toEqual({editToken: 'original', expiresAt: new Date('2030-06-07T12:34:56.123').toISOString()});
@@ -308,32 +429,42 @@ describe('prepared generic permission-link presentation', () => {
     it('requires a new finite budget after Unlimited and withholds removed or unqualified choices without losing local input', async () => {
         const f = await fixture();
         try {
-            const checkbox = f.wrapper.find('[data-link-create] input[type="checkbox"]');
-            await checkbox.setValue(true);
-            const unlimited = f.wrapper.findAll('[data-link-create] input[type="checkbox"]')[1]!;
+            const form = await f.openCreate();
+            await f.pickRead();
+            const unlimited = form.get('input[id$="-unlimited"]');
             await unlimited.setValue(true);
             expect(f.links.creation.values.remainingUses).toBe('');
             await unlimited.setValue(false);
             expect(f.links.creation.values.remainingUses).toBe('');
-            await f.wrapper.find('[data-link-create]').trigger('submit');
+            await form.trigger('submit');
             await flushFrontendPromises();
             expect(f.creates).toEqual([]);
-            await f.wrapper.find('[data-link-create] input[name="remainingUses"]').setValue('0');
-            await f.wrapper.find('[data-link-create]').trigger('submit');
+            await form.get('input[name="remainingUses"]').setValue('0');
+            await form.trigger('submit');
             await flushFrontendPromises();
             expect(f.creates).toEqual([{pairs: [{capability: 'resource.read', responsibility: 'use'}], remainingUses: 0, expiresAt: null}]);
 
             // Select the actual current choice before the next read removes it and the saved link row.
-            await f.wrapper.find('[data-link-create] input[type="checkbox"]').setValue(true);
+            await f.openCreate();
+            await f.pickRead();
+            await f.surface.get('[data-link-close-task]').trigger('click');
+            await flushFrontendPromises();
             f.links.rows[linkId]!.draft.values.remainingUses = '12';
             f.links.receive({links: [], manageableCount: 0, insufficientAccessCount: 3}, [], f.context.capture());
+            await flushFrontendPromises();
             expect(f.links.rows[linkId]!.present).toBe(false);
+            expect(f.wrapper.text()).toContain('3 other links');
+            const unavailableDraft = f.wrapper.findAll('.list-group-item').find(row => row.text().includes(labels.unavailable))!;
+            expect(unavailableDraft.get('button').text()).toBe(labels.discard);
+            expect(f.wrapper.text()).not.toContain('Download the data');
+            expect(f.wrapper.html()).not.toContain(linkId);
+            expect(f.wrapper.findAll('button').some(button => button.text() === labels.copy)).toBe(false);
             await f.links.save(linkId);
             await f.links.copy(linkId);
             expect(f.edits).toEqual([]);
             expect(f.copies()).toBe(0);
             expect(f.links.rows[linkId]!.draft.values.remainingUses).toBe('12');
-            f.links.discard(linkId);
+            await unavailableDraft.get('button').trigger('click');
             expect(f.links.rows[linkId]).toBeUndefined();
 
             // A revoked creation choice can be deliberately cleared, but cannot be submitted using the old hint.
@@ -343,6 +474,83 @@ describe('prepared generic permission-link presentation', () => {
             expect(f.creates).toHaveLength(1);
             f.links.selection.values[readKey] = false;
             expect(f.links.dirty.value).toBe(false);
+        } finally { f.wrapper.unmount(); f.context.queryClient.clear(); }
+    });
+
+    it('withdraws the qualified Link page only after a confirmed denial and restores it through a fresh read', async () => {
+        const f = await fixture();
+        try {
+            f.links.rows[linkId]!.draft.values.remainingUses = '12';
+            f.source.read = async () => { throw new Error('Temporarily unavailable'); };
+            await f.links.refresh();
+            await flushFrontendPromises();
+            expect(f.wrapper.get('[data-link-row]').text()).toContain('Download the data');
+
+            f.source.read = async () => { throw new ApiFailure(403, null, null, 'Forbidden', true); };
+            await f.links.refresh();
+            await flushFrontendPromises();
+            expect(f.wrapper.html()).not.toContain(linkId);
+            expect(f.wrapper.text()).not.toContain('Download the data');
+            expect(f.wrapper.text()).not.toContain('2 other links');
+            expect(f.wrapper.text()).toContain(labels.unavailable);
+            expect(f.links.mayCreate.value).toBe(false);
+
+            // A previously observed page cannot override a known denial or renew the saved draft's comparison.
+            f.links.receive(page(view('stale')), undefined, f.context.capture());
+            expect(f.links.rows[linkId]!.present).toBe(false);
+            expect(f.links.rows[linkId]!.draft.etag).toBe('original');
+            expect(f.links.rows[linkId]!.draft.values.remainingUses).toBe('12');
+            await f.links.copy(linkId);
+            expect(f.copies()).toBe(0);
+
+            f.source.read = async () => page(view('qualified-again'));
+            await f.links.refresh();
+            await flushFrontendPromises();
+            expect(f.wrapper.get('[data-link-row]').text()).toContain('Download the data');
+            expect(f.links.rows[linkId]!.draft.etag).toBe('qualified-again');
+            expect(f.links.rows[linkId]!.draft.values.remainingUses).toBe('12');
+            expect(f.edits).toEqual([]);
+        } finally { f.wrapper.unmount(); f.context.queryClient.clear(); }
+    });
+
+    it('withdraws only the exact row rejected by Copy and requires a fresh Link page to restore it', async () => {
+        const f = await fixture();
+        const otherId = '44444444-4444-4444-8444-444444444444';
+        const qualified = {...page(), manageableCount: 2, links: [view(), {...view('other'), id: otherId}]};
+        const attempts: string[] = [];
+        let failure: Error = new Error('Temporarily unavailable');
+        f.source.copy = async id => {
+            attempts.push(id);
+            if (id === linkId) throw failure;
+        };
+        try {
+            f.links.receive(qualified, undefined, f.context.capture());
+            f.links.rows[linkId]!.draft.values.remainingUses = '12';
+            await f.links.copy(linkId);
+            await flushFrontendPromises();
+            expect(f.wrapper.find(`[data-link-row="${linkId}"]`).exists()).toBe(true);
+
+            failure = new ApiFailure(404, null, null, 'Link not found', true);
+            await f.links.copy(linkId);
+            await flushFrontendPromises();
+            expect(f.wrapper.html()).not.toContain(linkId);
+            expect(f.wrapper.get(`[data-link-row="${otherId}"]`).text()).toContain('Download the data');
+            expect(f.wrapper.text()).toContain('2 other links');
+            expect(f.wrapper.text()).toContain(labels.unavailable);
+            expect(f.links.rows[linkId]!.draft.values.remainingUses).toBe('12');
+
+            f.links.receive(qualified, undefined, f.context.capture());
+            await f.links.copy(linkId);
+            await f.links.copy(otherId);
+            expect(f.links.rows[linkId]!.present).toBe(false);
+            expect(attempts).toEqual([linkId, linkId, otherId]);
+
+            f.source.read = async () => qualified;
+            await f.links.refresh();
+            await flushFrontendPromises();
+            expect(f.wrapper.find(`[data-link-row="${linkId}"]`).exists()).toBe(true);
+            expect(f.links.rows[linkId]!.draft.values.remainingUses).toBe('12');
+            expect(attempts).toEqual([linkId, linkId, otherId]);
         } finally { f.wrapper.unmount(); f.context.queryClient.clear(); }
     });
 
@@ -372,19 +580,63 @@ describe('prepared generic permission-link presentation', () => {
     it('uses the generated native budget boundary before any outbound request while accepting its exact maximum', async () => {
         const f = await fixture();
         try {
-            f.links.selection.values[readKey] = true;
-            const budget = f.wrapper.find('[data-link-create] input[name="remainingUses"]');
+            const form = await f.openCreate();
+            await f.pickRead();
+            const budget = form.get('input[name="remainingUses"]');
             await budget.setValue('4294967296');
             expect((budget.element as HTMLInputElement).checkValidity()).toBe(false);
-            await f.wrapper.find('[data-link-create]').trigger('submit');
+            await form.trigger('submit');
             await flushFrontendPromises();
             expect(f.creates).toEqual([]);
             await budget.setValue('4294967295');
             expect((budget.element as HTMLInputElement).checkValidity()).toBe(true);
-            await f.wrapper.find('[data-link-create]').trigger('submit');
+            await form.trigger('submit');
             await flushFrontendPromises();
             expect(f.creates).toEqual([{pairs: [{capability: 'resource.read', responsibility: 'use'}], remainingUses: 4_294_967_295, expiresAt: null}]);
         } finally { f.wrapper.unmount(); f.context.queryClient.clear(); }
+    });
+
+    it('confirms discontinuation in the same Settings task while retaining unsubmitted metadata', async () => {
+        const f = await fixture();
+        const discontinued = {...view('discontinued'), revoked: true};
+        const requests: unknown[] = [];
+        let finish = () => {};
+        f.source.discontinue = async (id, input) => {
+            requests.push({id, input});
+            return new Promise(resolve => {
+                finish = () => {
+                    f.source.read = async () => page(discontinued);
+                    resolve(discontinued);
+                };
+            });
+        };
+        try {
+            const form = await f.openEdit();
+            await form.get('input[name="expiresAt"]').setValue('2030-06-07T12:34:56.123');
+            await form.findAll('button').find(button => button.text() === labels.discontinue)!.trigger('click');
+            const task = f.surface.get('[data-link-task]');
+            expect(task.text()).toContain(labels.confirmDiscontinue);
+            expect(task.text()).toContain('Open this page');
+            expect(task.find('[role="dialog"]').exists()).toBe(false);
+            expect(document.activeElement).toBe(task.get('button[id$="-cancel-discontinue"]').element);
+            expect(requests).toEqual([]);
+
+            await task.get('button[id$="-cancel-discontinue"]').trigger('click');
+            expect(f.surface.get<HTMLInputElement>('[data-link-edit] input[name="expiresAt"]').element.value).toBe('2030-06-07T12:34:56.123');
+            expect(requests).toEqual([]);
+            await f.surface.get('[data-link-edit]').findAll('button').find(button => button.text() === labels.discontinue)!.trigger('click');
+            await task.get('[data-link-confirm-discontinue]').trigger('click');
+            expect(requests).toEqual([{id: linkId, input: {editToken: 'original'}}]);
+            expect(task.get('button[id$="-cancel-discontinue"]').attributes('disabled')).toBeDefined();
+            expect(task.get('[data-link-confirm-discontinue]').attributes('disabled')).toBeDefined();
+
+            finish();
+            await flushFrontendPromises();
+            expect(f.surface.find('[data-link-task]').exists()).toBe(false);
+            expect(f.links.rows[linkId]!.view.revoked).toBe(true);
+            expect(f.links.rows[linkId]!.draft.values.expiresAt).toBe('2030-06-07T12:34:56.123');
+            expect(f.edits).toEqual([]);
+        } finally { finish(); f.wrapper.unmount(); f.context.queryClient.clear(); }
     });
 
     it('discontinues only the saved offer while retaining unsubmitted metadata and unrelated creation through a failed refresh', async () => {

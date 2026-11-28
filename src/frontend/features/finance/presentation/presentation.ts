@@ -55,6 +55,11 @@ export function invoiceStatusClass(status: string): string {
         : status === 'REJECTED' ? 'bg-danger' : 'bg-secondary';
 }
 
+/** Use the saved share's existing settlement treatment in the ledger and retained commitments. */
+export function financeShareStatusClass(status: FinanceShareContract['status']): string {
+    return status === 'settled' ? 'bg-success' : status === 'refund' ? 'bg-info text-dark' : 'bg-warning text-dark';
+}
+
 // The four existing journeys retain their own complete messages. One selector
 // keeps ledger actions, signed confirmation and successful receipts consistent.
 const settlementMessages = {

@@ -709,7 +709,8 @@ for (const width of [390]) {
             evidence[`${prefix}-registered`] = await capture(page, info, `${prefix}-registered`, registered);
             const things = page.locator('.entity-overview').filter({has: page.getByRole('button', {name: /Things to do/u})});
             await expect(things.locator('article, .card.js-item')).toHaveCount(3);
-            await expect(things.getByText(/^(Duplicate|Delete)$/u)).toHaveCount(0);
+            await expect(things.getByText(/^(Duplicate|Delete|Unlink from event)$/u)).toHaveCount(0);
+            await expect(things.locator('article .card-footer').locator('button, summary')).toHaveCount(0);
             evidence[`${prefix}-things`] = await capture(page, info, `${prefix}-things`, things);
             for (const child of children) await expect(things).toContainText(child.title);
             await expect(things).not.toContainText('Only my overview');

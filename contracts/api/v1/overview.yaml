@@ -113,7 +113,17 @@ paths:
       parameters:
         - {$ref: "./common.yaml#/parameters/Context"}
         - {$ref: "./common.yaml#/parameters/Locale"}
+        - {name: q, in: query, required: false, schema: {type: string, maxLength: 200}}
+        - {name: type, in: query, required: false, schema: {$ref: './permission-review.yaml#/schemas/NormalizedPermissionCommitmentType'}}
+        - {name: groupBy, in: query, required: false, schema: {$ref: './permission-review.yaml#/schemas/NormalizedPermissionCommitmentGrouping'}}
+        - {name: archived, in: query, required: false, schema: {$ref: './permission-review.yaml#/schemas/NormalizedPermissionCommitmentArchivedFilter'}}
+        - {name: time, in: query, required: false, schema: {$ref: './permission-review.yaml#/schemas/NormalizedPermissionCommitmentTimeFilter'}}
         - {name: eventId, in: query, required: false, schema: {type: string, format: uuid}}
+        - name: scheduledFrom
+          in: query
+          required: false
+          description: Select Activity assignments and Event attendance on or extending through this day. An explicit archive filter also enables trailing undated commitments.
+          schema: {type: string, format: date}
         - name: cursor
           in: query
           required: false

@@ -248,11 +248,11 @@ These creation actions preselect the current event. You need permission to creat
 
 You can also create one of these resources from **New** and choose **Assign to event (optional)** in its creation form.
 
-For a resource that already exists, open its own **Entity settings** → **Linked event**. Select the event or **No event**, review the access changes and save. Your profile needs connection permissions for the plan or list and any event you select. Unlinking preserves the resource, records, assignments, files and independent archival. Event connection managers can also review and unlink a visible card under **Things to do**.
+For a resource that already exists, open its own **Entity settings** → **Linked event**. Select the event or **No event**, review the access changes and save. Your profile needs connection permissions for the plan or list and any event you select. Unlinking preserves the resource, records, assignments, files and independent archival. In the Event administration view, connection managers can choose **Unlink from event** beside a linked plan or list and confirm after reviewing the access changes.
 
 Moving a resource changes which event supplies participant access and inherited archival. Existing assignees are not automatically registered in the destination. Activity plans attached to the same event automatically check assignments and active recommendations across those plans. Each plan keeps its own requirements; overlaps remain visible for organizer review and confirmation. Activity plans additionally recheck recommendation eligibility and clear obsolete generated pending suggestions; see [Activity Plans](ACTIVITY_PLANS.md#link-change-or-remove-an-event).
 
-In **Things to do**, you see cards only for resources you can open. Registration can make a participant policy apply. Check the event's attachment access and the resource's own access if a card is missing.
+In **Things to do**, use the cards to find and open resources available to you. Registration can make a participant policy apply. Check the event's attachment access and the resource's own access if a card is missing.
 
 In the organizer view, the linked lists and plans offer **Duplicate** or **Delete** when you qualify for the action. From a participant card, open the plan or list and use its **Entity settings** → **Actions**.
 

@@ -11,8 +11,8 @@ import type {
     NormalizedPermissionAccessSaveResultContract,
     NormalizedPermissionPersonalEntryChangeContract,
     NormalizedPermissionChangeReviewContract, NormalizedPermissionReviewAcknowledgementContract,
-    NormalizedPermissionOwnContributionsContract, NormalizedPermissionOwnContributionPageContract,
-    NormalizedPermissionOwnContributionQueryContract, NormalizedPermissionOwnInvoiceProofReferenceContract,
+    NormalizedPermissionOwnContributionPageContract,
+    NormalizedPermissionOwnContributionQueryContract, NormalizedPermissionOwnInvoiceProofReferenceContract, NormalizedPermissionReviewPoolContract,
     NormalizedPermissionParticipantContributionsContract,
     NormalizedPermissionPairContract, NormalizedPermissionReviewContextContract, NormalizedPermissionReviewContributionContentContract,
     NormalizedPermissionReviewItemRemedyContract, NormalizedPermissionReviewRegistrationRemedyContract, NormalizedPermissionReviewInvoiceRemedyContract,
@@ -99,17 +99,59 @@ export interface PermissionCreationEditorProps {
 /** Each exact tuple is one scalar field in the existing metadata draft, including explicit Inherit. */
 export type PermissionAccessDraftValues = Record<string, NormalizedPermissionLocalValueContract>;
 
+/** Display catalogue rules over the caller's selected draft. Creation can preserve an unset starter value. */
+export interface PermissionPolicyRulesProps {
+    pairs: readonly NormalizedPermissionEditorPairContract[];
+    values: PermissionCreationDraftValues;
+    labels: Pick<PermissionAccessEditorLabels, 'local' | 'responsibilities' | 'values'>;
+    blocked: boolean;
+    readOnly?: boolean;
+    showUnavailable?: boolean;
+    creationBaseline?: PermissionCreationDraftValues;
+    unselected?: string;
+    conflicts?: readonly string[];
+}
+
+/** Pick a practical task and action over the exact pairs supplied by an Access surface. */
+export interface PermissionActionChooserProps {
+    pairs: readonly NormalizedPermissionEditorPairContract[];
+    conflicts?: readonly string[];
+}
+
+/** An already-admitted set of choices, grouped by action without merging responsibility values. */
+export interface PermissionActionSummaryProps<Pair extends NormalizedPermissionPairContract> {
+    pairs: readonly Pair[];
+    resourceType?: NormalizedPermissionResourceContract['resourceType'];
+}
+
+export interface PermissionActionSummarySlots<Pair extends NormalizedPermissionPairContract> {
+    default: (entry: {pair: Pair}) => unknown;
+    title?: (entry: {capability: string; title: string}) => unknown;
+}
+
+/** The host supplies its normal audience labels and the current audience choice. */
+export interface PermissionAudienceGuideProps {
+    audiences: PermissionAccessEditorLabels['audiences'];
+    selected: NormalizedPermissionAudienceContract;
+}
+
+/** A row sends an exact local value or an unset starter back to the draft owner. */
+export interface PermissionPolicyRulesEmits {
+    change: [key: string, value: NormalizedPermissionLocalValueContract | undefined];
+}
+
 /** Supplies the current, visible policy choices for a local Access transformation preview. */
 export interface PermissionDraftActionsProps {
     resourceType: NormalizedPermissionResourceContract['resourceType'];
     pairs: readonly NormalizedPermissionEditorPairContract[];
+    values: PermissionAccessDraftValues;
     labels: PermissionAccessEditorLabels;
     disabled: boolean;
 }
 
 /** The owned draft receives only the displayed exact changes, before its normal reviewed Save. */
 export interface PermissionDraftActionsEmits {
-    apply: [pairs: readonly NormalizedPermissionPairContract[], value: NormalizedPermissionLocalValueContract];
+    apply: [pairs: readonly NormalizedPermissionPairContract[], value: NormalizedPermissionLocalValueContract, draft: PermissionAccessDraftValues];
 }
 export type PermissionAccessDraftSnapshot = FrontendMetadataSnapshot<PermissionAccessDraftValues>;
 export type PermissionAccessSubmittedValues = Record<string, PermissionAccessDraftValues>;
@@ -160,7 +202,8 @@ export interface PermissionConsequencePresentation {
 /** A localized capability caption and help, optionally scoped to an independently disclosed resource. */
 export interface PermissionCapabilityTextProps {
     capability: NormalizedPermissionPairContract['capability'];
-    responsibilityLabel: string;
+    title?: string;
+    responsibilityLabel?: string;
     resourceType?: NormalizedPermissionResourceContract['resourceType'];
 }
 
@@ -170,10 +213,20 @@ export interface PermissionChangeReviewProps {
     presentation: PermissionConsequencePresentation;
     effectiveLabels: PermissionAccessEditorLabels['effective'];
     responsibilityLabels: PermissionAccessEditorLabels['responsibilities'];
+    currentResource?: NormalizedPermissionResourceContract;
     audienceLabels?: Pick<PermissionAccessEditorLabels, 'audiences' | 'values'>;
     audienceResourceType?: NormalizedPermissionResourceContract['resourceType'];
     informational?: boolean;
     mixedPersonal?: boolean;
+}
+
+/** The changed settings for one qualified audience, person or retained record. */
+export interface PermissionReviewActionsProps {
+    changes: readonly (NormalizedPermissionChangeReviewContract['accessChanges'][number]['pairs'][number]
+        | NonNullable<NormalizedPermissionChangeReviewContract['audienceChanges']>[number])[];
+    effectiveLabels: PermissionChangeReviewProps['effectiveLabels'];
+    audienceValues?: PermissionAccessEditorLabels['values'];
+    resourceType?: NormalizedPermissionResourceContract['resourceType'];
 }
 
 /** Keep the admitted identity and review private to the exact current Profile workflow visit and submitted token. */
@@ -190,20 +243,53 @@ export interface ProfileControlRemovalReviewVisit {
     report: NormalizedPermissionChangeReviewContract;
 }
 
-/** Render admitted source evidence, optionally offering the current own proof action in a self-view. */
+/** Render admitted source evidence, with optional own proof and shared pool context in the card header. */
 export interface PermissionContributionDetailsProps {
     content: NormalizedPermissionReviewContributionContentContract;
     proofUrl?: (reference: NormalizedPermissionOwnInvoiceProofReferenceContract) => string;
+    commitment?: boolean;
+    poolInCardHeader?: boolean;
 }
 
-/** Display one admitted retained-own response with separately guarded opening and proof navigation. */
+/** Display admitted self-view or coordinator records with separately guarded opening and proof navigation. */
 export interface PermissionOwnContributionsProps {
-    contributions: Pick<NormalizedPermissionOwnContributionsContract, 'records'>;
+    contributions: Pick<NormalizedPermissionOwnContributionPageContract, 'scope' | 'records' | 'groups' | 'sections' | 'unscheduledGroups'>
+        | Pick<NormalizedPermissionParticipantContributionsContract, 'scope' | 'records'>;
     openUrl: PermissionContributionOpenUrl;
     proofUrl?: PermissionContributionDetailsProps['proofUrl'];
+    scheduledFrom?: string;
 }
 
-/** The staged Overview host can read only the captured current Profile and its selected Event filter. */
+/** One rendered entity or civil day, carrying only the supplied page's admitted details and displays. */
+export interface PermissionContributionCardGroup {
+    key: string | number;
+    day?: string;
+    title?: string;
+    eventTitle?: string;
+    pool?: Pick<NormalizedPermissionReviewPoolContract, 'status' | 'description' | 'needsRecalculation'>;
+    openResource?: NonNullable<NormalizedPermissionReviewContextContract['resource']>;
+    records: NormalizedPermissionOwnContributionPageContract['records'];
+    recordKeys?: (string | number)[];
+}
+
+/** A server-admitted Event heading over already selected entity cards. */
+export interface PermissionContributionSection {
+    key: string | number;
+    title?: string;
+    startDate?: string;
+    groups: PermissionContributionCardGroup[];
+}
+
+/** Derive a presentation key from a current contribution or collection descriptor. */
+export type PermissionContributionPresentationKey<T> = (item: T, index: number) => string;
+
+/** A visible result node and its position before the same page updates. */
+export interface PermissionContributionViewportAnchor {
+    node: HTMLElement;
+    top: number;
+}
+
+/** Read the captured current Profile's selected own-commitment view and bounded filters. */
 export interface PreparedOwnContributionOperations extends Pick<PermissionOwnContributionsProps, 'openUrl'> {
     proofUrl: NonNullable<PermissionContributionDetailsProps['proofUrl']>;
     read(query: NormalizedPermissionOwnContributionQueryContract, scope: FrontendRequestScope,
@@ -220,6 +306,15 @@ export interface PreparedParticipantContributionOperations extends Pick<Permissi
 export type PreparedContributionPanelProps =
     {own: PreparedOwnContributionOperations; participant?: undefined}
     | {own?: undefined; participant: {operations: PreparedParticipantContributionOperations; eventId: string; registrationId: string}};
+
+/** Commit search and the applicable private filter choices together before resetting an opaque page. */
+export interface PreparedOwnContributionFilters extends Pick<NormalizedPermissionOwnContributionQueryContract, 'type' | 'time'> {
+    q: string;
+    includeArchived: boolean;
+}
+
+/** Identifies the control that initiated an own-contribution page read. */
+export type PreparedContributionPageDirection = 'previous' | 'next';
 
 /** The source owner's independent command and current own-state reader share the same finite descriptor. */
 export interface PermissionItemRemedyOperations {
@@ -335,6 +430,13 @@ export interface PermissionAccessEditorProps {
     labels: PermissionAccessEditorLabels;
     /** Additional write/edit barrier; the existing read recovery owner independently admits fresh authority reads. */
     blocked: boolean;
+
+    /** Lock the task strip while its containing Settings dialog owns a pending operation or read recovery. */
+    navigationLocked?: boolean;
+    footerTarget?: HTMLElement | null;
+
+    /** A Settings host that can inspect its Event connection may prove that this tool has no source. */
+    inheritanceAttached?: boolean;
     review(input: NormalizedPermissionCellSaveContract, scope: FrontendRequestScope): Promise<NormalizedPermissionChangeReviewContract>;
     save(input: NormalizedPermissionCellSaveContract, acknowledgement: NormalizedPermissionReviewAcknowledgementContract,
         scope: FrontendRequestScope): Promise<NormalizedPermissionAccessSaveResultContract>;
@@ -356,6 +458,11 @@ export interface PreparedPermissionInheritanceProps {
     labels: PermissionAccessEditorLabels;
     presentation: PermissionConsequencePresentation;
     blocked: boolean;
+
+    /** The enclosing Settings dialog can hold a read during a different pending task. */
+    readLocked?: boolean;
+    footerTarget?: HTMLElement | null;
+    navigationLocked?: boolean;
     refreshAccess(): Promise<void>;
 }
 

@@ -15,7 +15,7 @@ import {randomUUID} from 'node:crypto';
 import {readFileSync} from 'node:fs';
 import {createE2EDriversList, createE2ELogin, initialAudienceAllows} from '../factories/e2eCoreFactory';
 import {createResourceViaForm} from '../keywords/resources/creation';
-import {confirmResourceAccessInBrowserForE2E, readResourceAccessForE2E, reviewResourceAssociationInBrowserForE2E,
+import {chooseResourceAbilityForE2E, confirmResourceAccessInBrowserForE2E, readResourceAccessForE2E, reviewResourceAssociationInBrowserForE2E,
     saveResourcePoliciesForE2E} from '../keywords/resources/commands';
 import {loginForE2E} from '../keywords/identity/commands';
 import {projectCreationPermissionDisclosure} from '../keywords/presentation/comparison';
@@ -482,8 +482,8 @@ test('Drivers settings UI saves metadata, audience and Personal policies, images
 
     // Confirm a local Everyone choice through the shared Access editor and its persisted result.
     await dialog.getByRole('tab', {name: 'Access', exact: true}).click();
-    await dialog.getByRole('combobox', {name: 'Access', exact: true}).selectOption({label: 'Everyone'});
-    await dialog.getByRole('combobox', {name: 'Read resource — Local setting', exact: true}).selectOption('allow');
+    await dialog.getByRole('combobox', {name: 'Who are you setting access for?', exact: true}).selectOption({label: 'Everyone'});
+    await (await chooseResourceAbilityForE2E(dialog, 'resource.read')).selectOption('allow');
     await confirmResourceAccessInBrowserForE2E(page, dialog, scope);
     const access = await readResourceAccessForE2E(page.request, scope);
     const everyone = access.policies.find(({baseline}) => baseline.target.kind === 'audience' && baseline.target.audience === 'everyone');
@@ -595,12 +595,20 @@ test('Drivers settings UI saves metadata, audience and Personal policies, images
     }
 
     await page.route(linkPattern, holdInitialLinks, {times: 1});
+    const actions = dialog.getByRole('tab', {name: 'Actions', exact: true});
+    const createLink = dialog.getByRole('button', {name: 'Create link', exact: true});
     try {
         const [initialLinks] = await Promise.all([
             page.waitForRequest(request => request.method() === 'GET' && request.url().endsWith(linkPath), {timeout: 5_000}),
-            page.getByRole('button', {name: 'Entity settings', exact: true}).click(),
+            (async () => {
+                await page.getByRole('button', {name: 'Entity settings', exact: true}).click();
+                await dialog.getByRole('tab', {name: 'Access', exact: true}).click();
+                await dialog.getByRole('tab', {name: 'Permission links', exact: true}).click();
+            })(),
         ]);
-        await dialog.getByRole('tab', {name: 'Actions', exact: true}).click();
+        await expect(dialog.locator('[data-loading-skeleton="form"]:visible')).toHaveCount(1);
+        await expect(createLink).toBeHidden();
+        await actions.click();
         await expect(remove).toBeDisabled();
         expect(confirmations).toHaveLength(previousConfirmations);
         expect(deletionRequests).toBe(0);

@@ -21,7 +21,13 @@ schemas:
     properties:
       value: {type: string, enum: [allow, unavailable]}
       attribution: {type: string, const: limited}
+      explicitDeny:
+        type: boolean
+        const: true
+        description: The exact reviewed Personal setting for this action explicitly denies access. No other winning sources are identified.
       protectedOwner: {type: boolean, description: Omitted unless this actual subject-to-owner attribution is independently admitted.}
+    if: {properties: {explicitDeny: true}, required: [explicitDeny]}
+    then: {properties: {value: {const: unavailable}}}
   NormalizedPermissionReviewPair:
     type: object
     additionalProperties: false
@@ -258,12 +264,51 @@ schemas:
     additionalProperties: false
     properties:
       eventId: {$ref: './common.yaml#/schemas/Uuid'}
+      q: {type: string, maxLength: 200}
+      type: {$ref: '#/schemas/NormalizedPermissionCommitmentType'}
+      groupBy: {$ref: '#/schemas/NormalizedPermissionCommitmentGrouping'}
+      archived: {$ref: '#/schemas/NormalizedPermissionCommitmentArchivedFilter'}
+      time: {$ref: '#/schemas/NormalizedPermissionCommitmentTimeFilter'}
+      scheduledFrom: {type: string, format: date}
       cursor: {$ref: '#/schemas/NormalizedPermissionOwnContributionCursor'}
+  NormalizedPermissionCommitmentType:
+    type: string
+    enum: [activity, drivers, event, packing, finance]
+  NormalizedPermissionCommitmentGrouping:
+    type: string
+    enum: [entity, event]
+  NormalizedPermissionCommitmentArchivedFilter:
+    description: Select the native main Overview placement or explicitly include hidden and archived commitments. Omission preserves the legacy retained read.
+    type: string
+    enum: [exclude, include]
+  NormalizedPermissionCommitmentTimeFilter:
+    description: Filter scheduled records by whether they include a saved wall-clock time.
+    type: string
+    enum: [timed, untimed]
+  NormalizedPermissionCommitmentGroup:
+    description: Heading for the next count records in this current own page. Private group source identities are not part of this projection.
+    type: object
+    additionalProperties: false
+    required: [title, type, count]
+    properties:
+      title: {type: string}
+      type: {$ref: '#/schemas/NormalizedPermissionCommitmentType'}
+      count: {type: integer, minimum: 1}
+      eventTitle: {type: string}
   NormalizedPermissionOwnContributionCursor:
     type: string
     minLength: 1
     maxLength: 1024
     pattern: '^[A-Za-z0-9_-]+$'
+  NormalizedPermissionCommitmentSection:
+    description: An independently admitted Event title and start day, when present, plus the number of consecutive entity groups.
+    type: object
+    additionalProperties: false
+    required: [count]
+    properties:
+      title: {type: string}
+      startDate: {type: string, format: date}
+      count: {type: integer, minimum: 1}
   NormalizedPermissionOwnContributionPage:
     type: object
     additionalProperties: false
@@ -273,6 +318,16 @@ schemas:
       records:
         type: array
         items: {$ref: '#/schemas/NormalizedPermissionContributionRecord'}
+      groups:
+        type: array
+        items: {$ref: '#/schemas/NormalizedPermissionCommitmentGroup'}
+      unscheduledGroups:
+        description: Entity headings partitioning only the trailing undated Driver, Packing and Finance records in Schedule.
+        type: array
+        items: {$ref: '#/schemas/NormalizedPermissionCommitmentGroup'}
+      sections:
+        type: array
+        items: {$ref: '#/schemas/NormalizedPermissionCommitmentSection'}
       nextCursor:
         anyOf:
           - {$ref: '#/schemas/NormalizedPermissionOwnContributionCursor'}
@@ -337,8 +392,22 @@ schemas:
         $ref: '#/schemas/NormalizedPermissionReviewContributionContent'
         description: Current admitted fields when this saved record will change.
       pairs: {type: array, items: {$ref: '#/schemas/NormalizedPermissionReviewPair'}}
+      actions:
+        type: array
+        items: {$ref: '#/schemas/NormalizedPermissionReviewContributionAction'}
+        description: Current and proposed availability of specific independently admitted actions on this saved record.
       warnings: {type: array, items: {$ref: '#/schemas/NormalizedPermissionReviewWarning'}}
       remedies: {type: array, items: {$ref: '#/schemas/NormalizedPermissionReviewRemedy'}}
+  NormalizedPermissionReviewContributionAction:
+    type: object
+    additionalProperties: false
+    required: [action, before, proposed]
+    properties:
+      action:
+        type: string
+        enum: [registration-dates, registration-diet, event-cancel-registration, packing-unassign, drivers-leave, drivers-remove-offer, activity-leave]
+      before: {type: boolean}
+      proposed: {type: boolean}
   NormalizedPermissionReviewAudienceChange:
     type: object
     additionalProperties: false

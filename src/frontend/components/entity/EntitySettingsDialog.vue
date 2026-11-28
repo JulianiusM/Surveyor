@@ -21,7 +21,7 @@ import type {PermissionConsequencePresentation} from '../../../types/browser/Fro
 
 import type {FrontendRequestScope} from '../../../types/browser/FrontendUiTypes';
 
-import {computed, onBeforeUnmount, ref, watch} from 'vue';
+import {computed, nextTick, onBeforeUnmount, ref, watch} from 'vue';
 import {useQuery} from '@tanstack/vue-query';
 import {createEntityLifecycle, useEntityRemoval} from '../../composables/entity/entityLifecycle';
 import {useActionState, useFrontend, refreshInterval} from '../../app/context';
@@ -41,6 +41,7 @@ import EntityMetadataEditor from './EntityMetadataEditor.vue';
 import EntityHeaderEditor from './EntityHeaderEditor.vue';
 import EntityEventEditor from './EntityEventEditor.vue';
 import EntityLifecycleActions from './EntityLifecycleActions.vue';
+import SettingsFooterActions from './SettingsFooterActions.vue';
 import PermissionAccessEditor from './PermissionAccessEditor.vue';
 import PermissionAssociationReview from '../permissions/PermissionAssociationReview.vue';
 import {usePreparedAccessSettings} from './usePreparedAccessSettings';
@@ -95,6 +96,7 @@ function retireEditor(): void {
 }
 const panel = ref(props.metadataAvailable === true ? 'general' : '');
 const normalizedAccessEditor = ref<InstanceType<typeof PermissionAccessEditor> | null>(null);
+const footerActions = ref<HTMLElement>();
 const fields = ref<InstanceType<typeof EntityMetadataEditor> | null>(null);
 const image = ref<File | null>(null);
 const event = ref<EntitySettingsDialogEventOriginalValue | null>(null);
@@ -642,6 +644,14 @@ async function requestAssociationReview(): Promise<void> {
     }
 }
 
+/** Leave the linked Event preview and restore focus without changing the pending selection. */
+async function cancelAssociationReview(): Promise<void> {
+    if (blocked.value || panel.value !== 'event') return;
+    associationReview.value = undefined;
+    await nextTick();
+    if (active && panel.value === 'event') document.getElementById('settings-review-relationship')?.focus();
+}
+
 /** Submit the exact reviewed association once and let the shared command recover its delivery. */
 async function confirmAssociation(): Promise<void> {
     const reviewed = associationReview.value;
@@ -811,6 +821,7 @@ async function deleteResource(scope: FrontendRequestScope): Promise<string> {
                     :disabled="!!blocked || !showMetadata"
                     :busy="controlsPending"
                     :active="showMetadata && panel === 'general'"
+                    :footer-target="showMetadata && panel === 'general' ? footerActions : undefined"
                     @saved="metadataSaved"
                     @access-lost="metadataAccessLost"
                 />
@@ -835,7 +846,9 @@ async function deleteResource(scope: FrontendRequestScope): Promise<string> {
             <fieldset class="m-0 p-0 border-0" :disabled="controlsPending">
                 <PermissionAccessEditor ref="normalizedAccessEditor"
                     :key="normalizedAccess.snapshot.resource.resourceType + ':' + normalizedAccess.snapshot.resource.resourceId"
-                    v-bind="normalizedAccess" :command="command" :blocked="!!blocked" @saved="emit('saved', $event)" />
+                    v-bind="normalizedAccess" :command="command" :blocked="!!blocked" :navigation-locked="controlsPending"
+                    :footer-target="panel === 'access' ? footerActions : undefined"
+                    :inheritance-attached="data?.currentEvent ? true : data?.capabilities.linkEvent ? false : undefined" @saved="emit('saved', $event)" />
             </fieldset>
         </div>
         <template v-if="data">
@@ -854,14 +867,17 @@ async function deleteResource(scope: FrontendRequestScope): Promise<string> {
                     :extra-hint="eventExtraHint"
                     :submit-label="messages.t('permissions.changeReview.heading')" :active="panel === 'event'"
                     :conflict="eventConflict" :disabled="!!blocked" :pending="pendingAction === 'event' && command.pending.value"
+                    :footer-target="panel === 'event' ? footerActions : undefined" :review-open="!!associationReview || !!associationRemedies?.busy"
                     @review="reviewEvent" @save="saveEvent" />
                 <PermissionAssociationReview v-if="associationReview || associationRemedies?.busy" ref="associationRemedies" :report="associationReview?.report"
-                    :presentation="associationPresentation" :blocked="!!blocked" :refresh="requestAssociationReview"
+                    :presentation="associationPresentation" :current-resource="associationResource" :blocked="!!blocked" :refresh="requestAssociationReview"
                     :effective-labels="{allow: messages.t('permissions.changeReview.allowed'), unavailable: messages.t('permissions.changeReview.unavailable')}"
                     :responsibility-labels="{use: messages.t('permissions.changeReview.use'), share: messages.t('permissions.changeReview.share'),
                         appoint: messages.t('permissions.changeReview.appoint'), pass: messages.t('permissions.changeReview.pass')}">
-                    <ActionButton variant="outline-light" :disabled="!!blocked" @click="associationReview = undefined">{{ messages.t('common.cancel') }}</ActionButton>
-                    <ActionButton :disabled="!!blocked" @click="confirmAssociation">{{ messages.t('packing.saveEvent') }}</ActionButton>
+                    <SettingsFooterActions :target="panel === 'event' ? footerActions : undefined" :locked="controlsPending">
+                        <ActionButton variant="outline-light" :disabled="!!blocked" @click="cancelAssociationReview">{{ messages.t('common.cancel') }}</ActionButton>
+                        <ActionButton :disabled="!!blocked" @click="confirmAssociation">{{ messages.t('packing.saveEvent') }}</ActionButton>
+                    </SettingsFooterActions>
                 </PermissionAssociationReview>
             </section>
             <div
@@ -889,16 +905,22 @@ async function deleteResource(scope: FrontendRequestScope): Promise<string> {
                     @archive="archive" @remove="remove" @automate="automate" />
             </div>
         </template>
-        <template #footer
-            ><ActionButton
+        <template #footer>
+            <div ref="footerActions" class="settings-footer-actions" data-settings-footer-actions></div>
+            <ActionButton
                 v-if="readError || command.uncertain.value || fields?.unknown || awaitingAuthority || command.notice.value === 'state.savedRefreshFailed'"
-                variant="outline-secondary"
+                variant="outline-light"
                 :state="refreshAction"
                 @click="refreshSettings"
                 >{{ messages.t('common.refresh') }}</ActionButton
-            ><ActionButton variant="secondary" :disabled="closePending" @click="close">{{
+            >
+            <ActionButton variant="secondary" :disabled="closePending" @click="close">{{
                 messages.t('common.close')
-            }}</ActionButton></template
-        >
+            }}</ActionButton>
+        </template>
     </AppDialog>
 </template>
+
+<style scoped>
+.settings-footer-actions { display: contents; }
+</style>

@@ -4,9 +4,9 @@ documentation-metadata
 audience: novice users; organizers; participants
 owner: dashboard feature maintainers
 status: current
-last-verified: 2026-11-24
+last-verified: 2026-11-27
 verification-baseline: docs-baseline-2026-09-06-d14
-verification-scope: current managed collections, separate Access entry, and delegated duplication; other overview guidance retained
+verification-scope: source review of managed-card Access, deletion and the saved commitments views
 source-anchors: src/backend/controller/entity/; src/backend/modules/archive/policy.ts; src/backend/modules/database/services/EntityLifecycleService.ts; src/backend/modules/database/services/UserService.ts; src/backend/controller/userController.ts; tests/integration/entity-overview.spec.ts; tests/unit/application-utilities.spec.ts; src/backend/controller/helpController.ts; tests/unit/help-documentation.spec.ts; src/frontend/; src/common/locales/
 heading-anchors: 1:your-overview; 2:open-your-overview; 2:check-the-active-profile; 2:understand-the-two-collections; 2:find-an-item; 3:search; 3:filter-by-type; 2:read-and-open-a-card; 2:open-an-event-s-linked-entities; 2:find-archived-and-hidden-items; 2:hide-or-show-an-item-only-for-yourself; 2:archive-or-restore-for-everyone; 2:use-owner-actions; 2:create-a-new-item; 2:navigation-at-a-glance; 2:troubleshooting; 3:an-expected-item-is-missing; 3:an-overview-page-could-not-load; 3:duplicate-or-delete-is-missing; 3:both-collections-are-empty; 2:related-guides
 next-review: overview-or-navigation-visible-UI-change
@@ -34,6 +34,19 @@ Your overview belongs to the **active profile**, not to the whole account.
 
 Before creating, registering, voting, or taking an assignment, check the profile name in the user menu so that the action is recorded for the intended person.
 
+**My commitments** opens on **Schedule**. See Activity assignments from today onward and upcoming or ongoing
+Event stays by date. Packing, rides, and finance appear under **No scheduled date**. Open **Filter** to choose an
+entity type or show entries with or without a time. Saved instructions appear on the cards, and you can expand
+details such as a financial share calculation or an invoice proof.
+
+**All saved** groups your commitments by list, plan, Event, or invoice pool. **By Event** brings linked cards
+together when **Your participation** can show the Event for those cards, ordered by Event start date. The filter
+**Include archived and hidden** applies to all commitment views. By default, they follow your profile's placement in
+**Your participation**. Items you showed for yourself appear even when archived for everyone. Items you hid are available
+through the filter. Search by a name shown on a card or choose an entity type.
+When there are more pages, the matching commitment count describes the current page. Use **Refresh** to load
+current results. Available links open the page or an invoice proof.
+
 ## Understand the two collections
 
 Your overview contains two separate collections. Both can contain surveys, activity plans, packing lists, drivers lists, and events.
@@ -45,7 +58,7 @@ Your overview contains two separate collections. Both can contain surveys, activ
 
 The same item can appear in both collections when the active profile both participates in it and administers it.
 
-If you can manage permissions for an item whose page you cannot open, it can appear under **Administrable entities** with **Open Access settings**. Use that button to review its permissions directly from the overview.
+To review permissions for an activity plan, packing list, drivers list, or event, open its card and select **Entity settings** → **Access**. The **Access** section is available when your active profile can open the item and manage its permissions.
 
 Events appear alongside independent surveys, plans, and lists in one card grid. When a linked plan or list belongs to the same collection and main or hidden section as its event, find it through the event's **Show linked entities** action. Each collection includes only your relevant linked items: registering for an event does not automatically add every attached plan or list to **Your participation**.
 
@@ -148,7 +161,7 @@ The **Administrable entities** collection can show these buttons on a card:
 - **Duplicate** opens a creation form based on the existing item. Review the copied values before creating the new item; the original is not changed.
 - **Delete** asks **Delete this item?** and then permanently removes the item when confirmed.
 
-On Event, Activity, Packing, and Drivers cards, **Duplicate** opens the form when your active profile has the required permission and a full account. On Activity plans, Packing lists, and Drivers lists, a guest with the permission sees a disabled button that explains the account requirement. A survey owner can open the form and needs a full account to save the copy. Only the owner can delete an item.
+On Event, Activity, Packing, and Drivers cards, **Duplicate** opens the form when your active profile has the required permission and a full account. On Activity plans, Packing lists, and Drivers lists, a guest with the permission sees a disabled button that explains the account requirement. A survey owner can open the form and needs a full account to save the copy. **Delete** requires ordinary access and the resource's deletion permission and eligibility. A survey uses its owner rules.
 
 On the feature page, **Entity settings** → **Actions** shows the actions currently available to you, including duplication, permanent deletion, and supported exports.
 
@@ -200,7 +213,7 @@ Select **Retry** beside the error. If you are no longer signed in, sign in again
 
 ### Duplicate or Delete is missing
 
-Check which profile is active. On Activity plans, Packing lists, and Drivers lists, a disabled **Duplicate** button means your current profile has permission and you need a full account. Only the owner can delete an item or duplicate a survey. Open the item or choose **Open Access settings** if offered.
+Check which profile is active. On Activity plans, Packing lists, and Drivers lists, a disabled **Duplicate** button means your current profile has permission and you need a full account. A survey uses its owner rules. Open the item to see the actions available in **Entity settings**.
 
 ### Both collections are empty
 

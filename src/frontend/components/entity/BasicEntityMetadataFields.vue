@@ -40,7 +40,7 @@ defineExpose(useMetadataEditorHandle(editor));
 
 <template>
     <EntityMetadataEditor ref="editor" :form-id="prefix + '-metadata-form'" :resource-id="resourceId" :resource-title="resourceTitle"
-        :disabled="disabled" :busy="busy" :active="active" :query-key="queryKey" :field-policy="fieldPolicy" :field-label="fieldLabel"
+        :disabled="disabled" :busy="busy" :active="active" :footer-target="footerTarget" :query-key="queryKey" :field-policy="fieldPolicy" :field-label="fieldLabel"
         :read="read" :save="save" @saved="emit('saved')" @close="emit('close')" @access-lost="emit('accessLost')">
         <template #default="{values, fields, pending}">
 

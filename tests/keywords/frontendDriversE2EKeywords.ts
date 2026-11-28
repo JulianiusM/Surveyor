@@ -19,7 +19,7 @@ import {randomUUID} from 'node:crypto';
 import {writeFile} from 'node:fs/promises';
 import {createE2EDriversList, initialAudienceAllows} from '../factories/e2eCoreFactory';
 import {createResourceViaForm} from './resources/creation';
-import {confirmResourceAccessInBrowserForE2E, readResourceAccessForE2E} from './resources/commands';
+import {chooseResourceAbilityForE2E, confirmResourceAccessInBrowserForE2E, readResourceAccessForE2E} from './resources/commands';
 import {readVisiblePresentation} from './presentation/inspection';
 import {expectUsableFrontendLayout} from './presentation/layout';
 import {createFrontendEventFixture, frontendEventHeaders} from './frontendEventE2EKeywords';
@@ -110,11 +110,12 @@ export async function selectDriversSettingsSurface(dialog: Locator, page: Page, 
         await expect(dialog.getByRole('list', {name: 'Available events', exact: true})).toHaveAttribute('aria-busy', 'false');
         await expect(dialog.locator('.entity-picker-content')).toContainText('Page 1');
     }
-    if (surface === 'Access') await expect(dialog.getByRole('combobox', {name: 'Read resource — Local setting', exact: true})).toBeVisible();
+    if (surface === 'Access') await chooseResourceAbilityForE2E(dialog, 'resource.read');
     if (surface === 'Personal permissions') {
-        await dialog.getByRole('button', {name: 'Add person', exact: true}).first().click();
+        await dialog.getByRole('tab', {name: 'People', exact: true}).click();
+        await dialog.getByRole('button', {name: 'Add person', exact: true}).click();
         await expect(dialog.locator('[data-permission-search]')).toBeVisible();
-        await expect(dialog.locator('[data-permission-candidate] option')).toHaveCount(1);
+        await expect(dialog.locator('[data-permission-candidate]')).toHaveCount(0);
     }
     if (surface === 'Actions') await expect(dialog.getByRole('button', {name: 'Archive for everyone', exact: true})).toBeVisible();
 
@@ -175,15 +176,12 @@ export async function exerciseDriversAdministratorForE2E(page: Page, id: string,
     target: DriversAdministratorFixtureTarget): Promise<void> {
     const dialog = page.getByRole('dialog', {name: 'Entity settings', exact: true});
     const resource = {resourceType: 'drivers', resourceId: id} as const;
-    const add = dialog.getByRole('button', {name: 'Add person', exact: true});
-    await add.first().click();
+    await dialog.getByRole('tab', {name: 'People', exact: true}).click();
+    await dialog.getByRole('button', {name: 'Add person', exact: true}).click();
     await dialog.locator('[data-permission-search]').fill(target.username);
-    const candidates = dialog.locator('[data-permission-candidate]');
-    const option = candidates.locator(`option[value="${target.profileId}"]`);
-    await expect(option).toHaveCount(1);
+    const option = dialog.locator(`[data-permission-candidate="${target.profileId}"]`);
     await expect(option).toContainText(target.username);
-    await candidates.selectOption(target.profileId);
-    await add.last().click();
+    await option.click();
 
     /** Read exactly the affected Profile's current policy after each confirmed command. */
     async function readSavedPersonal() {
@@ -192,8 +190,8 @@ export async function exerciseDriversAdministratorForE2E(page: Page, id: string,
             && baseline.target.profileId === target.profileId)?.baseline;
     }
 
-    const title = dialog.getByRole('combobox', {name: 'Edit resource title — Local setting', exact: true});
-    await expect(dialog.getByRole('combobox', {name: 'Access', exact: true}).locator('option:checked')).not.toHaveText('Everyone');
+    await expect(dialog.locator('[data-permission-recipient] option:checked')).not.toHaveText('Everyone');
+    const title = await chooseResourceAbilityForE2E(dialog, 'resource.title.edit');
     await title.selectOption('allow');
     await confirmResourceAccessInBrowserForE2E(page, dialog, resource);
     expect(await readSavedPersonal()).toMatchObject({exists: true,

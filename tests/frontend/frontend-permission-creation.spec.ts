@@ -258,10 +258,21 @@ describe('prepared normalized creation composition', () => {
             [I18NextVue, {i18next: context.i18next}]], provide: {[frontendContextKey as symbol]: context}}});
         try {
             await flushFrontendPromises();
-            await wrapper.findAll('select')[0]!.setValue('profile');
+            await wrapper.get('button[aria-expanded="false"]').trigger('click');
+            const audience = wrapper.get('[data-creation-permission-audience]');
+            await audience.setValue('profile');
+            expect(wrapper.get('[data-permission-audience-guide]').text()).toContain('Includes people signed in as guests or with an account.');
+            expect(wrapper.get('[data-permission-draft-continuity]').text()).toContain('Your choices stay in this form');
+            await wrapper.get('[data-permission-action]').setValue('resource.read');
             await wrapper.get('[data-creation-capability="resource.read"][data-creation-responsibility="use"]').setValue('inherit');
+            await audience.setValue('guest');
+            expect(wrapper.get('[data-permission-audience-guide]').text()).toContain('Includes people who signed in as guests.');
+            await audience.setValue('profile');
+            await wrapper.get('[data-permission-action]').setValue('resource.read');
+            expect(wrapper.get<HTMLSelectElement>('[data-creation-capability="resource.read"][data-creation-responsibility="use"]').element.value).toBe('inherit');
             expect(wrapper.find('[data-creation-capability="resource.export"]').exists()).toBe(false);
             expect(wrapper.text()).not.toContain('Export data');
+            await wrapper.get('[data-permission-task="organize"]').trigger('click');
             await wrapper.get('[data-creation-capability="items.remove"][data-creation-responsibility="use"]').setValue('inherit');
             for (const checkbox of wrapper.findAll('input[type="checkbox"]')) await checkbox.setValue(false);
             await creation.submit();
@@ -286,6 +297,9 @@ describe('prepared normalized creation composition', () => {
             expect(creation.state.context.pairs[0]!.label).toBe('Read');
             creation.receive(localized, context.capture());
             expect(creation.state.context.pairs[0]!.label).toBe('Lesen');
+            await flushFrontendPromises();
+            expect(wrapper.get('[data-permission-audience-guide]').text()).toContain('als Gast oder mit einem Konto angemeldet');
+            expect(wrapper.get('[data-permission-draft-continuity]').text()).toContain('Deine Einstellungen bleiben im Formular');
             expect(creation.state.audiences.find(row => row.audience === 'profile')!.draft.values[readKey]).toBe('inherit');
             expect(creation.state.audiences.every(row => row.draft.etag === undefined)).toBe(true);
             const retainedInheritance = [{capability: 'resource.export', responsibility: 'use'}];
@@ -348,6 +362,7 @@ describe('prepared normalized creation composition', () => {
             [I18NextVue, {i18next: context.i18next}]], provide: {[frontendContextKey as symbol]: context}}});
         try {
             await flushFrontendPromises();
+            await wrapper.get('[data-permission-action]').setValue('resource.read');
             await wrapper.get('[data-creation-capability="resource.read"][data-creation-responsibility="use"]').setValue('deny');
             await creation.submit();
             expect(creation.command.uncertain.value).toBe(true);

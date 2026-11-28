@@ -39,8 +39,8 @@ import type {TestProfileDiscoveryOutcome, TestSessionProof} from '../../src/type
 import type {FrontendContext, FrontendEventPickerSource} from '../../src/types/browser/FrontendUiTypes';
 import type {FrontendBootstrap} from '../../src/types/shared/FrontendTypes';
 import {permissionAudiences} from '../../src/common/generated/domainChoices';
-import {permissionText} from '../../src/common/localization/permissionLabels';
-import {createTranslator} from '../../src/common/localization/translator';
+import {permissionPairKey} from '../../src/common/lib/permissionIdentifiers';
+import {permissionTaskForCapability} from '../../src/frontend/components/permissions/permissionRuleTasks';
 import {apiCompatibility} from '../../.generated/api/v1/policy.mjs';
 import {afterEach, beforeAll, describe, expect, it, vi} from 'vitest';
 import {prepareFrontendInputContracts} from '../support/frontendContracts';
@@ -200,15 +200,16 @@ function button(wrapper: Pick<ReturnType<typeof mount>, 'findAll'>, label: strin
     return result!;
 }
 
-/** Locate one current English Use control without relying on the obsolete labels carried in fixture DTOs. */
-function accessUseCell(wrapper: Pick<ReturnType<typeof mount>, 'findAll'>, capability: NormalizedPermissionCellContract['capability']) {
-    const {t} = createTranslator('en');
-    const {label} = permissionText(capability, t, 'packing');
-    const caption = `${label} — ${t('permissions.accessEditor.local')}`;
-    const use = wrapper.findAll('details').find(section => section.get('summary').text() === t('permissions.changeReview.use'));
-    const row = use?.findAll('label').find(element => element.text().startsWith(caption));
-    expect(row, caption).toBeDefined();
-    return row!.get<HTMLSelectElement>('select');
+/** Choose the actual task and action to reach its exact Use control. */
+async function accessUseCell(wrapper: Pick<ReturnType<typeof mount>, 'findAll'>, capability: NormalizedPermissionCellContract['capability']) {
+    const key = permissionPairKey(capability, 'use');
+    const task = wrapper.findAll(`[data-permission-task="${permissionTaskForCapability(capability)}"]`)[0]!;
+    if (task.attributes('aria-pressed') !== 'true') await task.trigger('click');
+    const action = wrapper.findAll<HTMLSelectElement>('[data-permission-action]')[0];
+    if (action && action.element.value !== capability) await action.setValue(capability);
+    const cell = wrapper.findAll<HTMLSelectElement>(`[data-permission-rule='${key}'] select`)[0];
+    expect(cell, key).toBeDefined();
+    return cell!;
 }
 
 /** Hold only the injected inline save result. The mounted editor still owns its
@@ -1371,7 +1372,10 @@ describe('metadata conflict acknowledgement', () => {
         await changingLocale;
         await flushPromises();
         expect(metadata.get<HTMLInputElement>('[name="title"]').element.value).toBe('Submitted title');
-        expect(button(metadata, context.messages.value.t('packing.saveProperties')).attributes('disabled')).toBeDefined();
+        const save = wrapper.get<HTMLButtonElement>('[data-settings-footer-actions] button[type="submit"]');
+        expect(save.text()).toBe(context.messages.value.t('packing.saveProperties'));
+        expect(save.element.form).toBe(metadata.get('form').element);
+        expect(save.element.disabled).toBe(true);
         expect(document.body.textContent).toContain(context.messages.value.t('state.savedRefreshFailed'));
     });
 
@@ -1981,7 +1985,7 @@ describe('packing overview presentation and navigation', () => {
         const initial = new URL((request.mock.calls[0]![0] as Request).url);
         expect(initial.searchParams.has('type')).toBe(false);
         expect(wrapper.findAll('article[data-type]').map(item => item.attributes('data-type'))).toEqual(['event', 'survey']);
-        expect(wrapper.text()).toContain('4 matching entities');
+        expect(wrapper.get('[data-overview-matches]').text()).toBe('');
         expect(wrapper.text()).not.toContain('No entities match');
         expect(button(wrapper, 'Show linked entities (2)').exists()).toBe(true);
 
@@ -1996,7 +2000,7 @@ describe('packing overview presentation and navigation', () => {
         expect(new URL((request.mock.calls.at(-1)![0] as Request).url).searchParams.get('type')).toBe('survey');
         expect(new URL((request.mock.calls.at(-1)![0] as Request).url).searchParams.get('q')).toBe('equipment');
         expect(wrapper.findAll('article[data-type]').map(item => item.attributes('data-type'))).toEqual(['survey']);
-        expect(wrapper.text()).toContain('1 matching entities');
+        expect(wrapper.get('[data-overview-matches]').text()).toBe('1 matching entity');
 
         // Native overview reset is the existing search field plus All types choice;
         // migration must not add a separate general Clear filters control.
@@ -2005,6 +2009,7 @@ describe('packing overview presentation and navigation', () => {
         await flushPromises();
         expect(router.currentRoute.value.query).toEqual({participant_main_q: 'other'});
         expect(wrapper.findAll('article[data-type]')).toHaveLength(2);
+        expect(wrapper.get('[data-overview-matches]').text()).toBe('');
 
         // Personal placement uses the card's real entity type rather than treating every
         // non-packing card as an event. The API remains the only replaced boundary.
@@ -2107,17 +2112,17 @@ describe('packing command forms', () => {
             await flushPromises();
         }
 
-        await accessUseCell(wrapper, title.capability).setValue('allow');
+        await (await accessUseCell(wrapper, title.capability)).setValue('allow');
         projection = {...projection, policies: [projection.policies[0]!, audience('guest', [title], '"edit-guest-later"')]};
         await refreshAccess();
-        expect(accessUseCell(wrapper, title.capability).element.value).toBe('allow');
+        expect((await accessUseCell(wrapper, title.capability)).element.value).toBe('allow');
         expect(wrapper.get('[data-permission-review-request]').attributes('disabled')).toBeUndefined();
 
         // A different current value for the edited participant cell requires an explicit conflict choice.
         projection = {...projection, policies: [audience('participant', [{...title, value: 'deny'}, description],
             '"edit-participant-overlap"'), projection.policies[1]!]};
         await refreshAccess();
-        expect(accessUseCell(wrapper, title.capability).element.value).toBe('allow');
+        expect((await accessUseCell(wrapper, title.capability)).element.value).toBe('allow');
         expect(wrapper.get('[data-permission-review-request]').attributes('disabled')).toBeDefined();
         expect(wrapper.find('[data-permission-review-confirm]').exists()).toBe(false);
         expect(review).not.toHaveBeenCalled();
@@ -2137,11 +2142,11 @@ describe('packing command forms', () => {
         await wrapper.get('[data-permission-review-confirm]').trigger('click');
         await flushPromises();
         expect(confirmations).toEqual([{draft, acknowledgement: {reviewToken: report.reviewToken, prospectiveGroupIds: []}}]);
-        expect(accessUseCell(wrapper, description.capability).element.value).toBe('allow');
+        expect((await accessUseCell(wrapper, description.capability)).element.value).toBe('allow');
         const guestPolicy = JSON.stringify(['audience', 'guest']);
         const policies = wrapper.findAll<HTMLSelectElement>('select').find(control => [...control.element.options].some(option => option.value === guestPolicy));
         await policies!.setValue(guestPolicy);
-        expect(accessUseCell(wrapper, title.capability).element.value).toBe('allow');
+        expect((await accessUseCell(wrapper, title.capability)).element.value).toBe('allow');
     });
 
     it('reconciles a rejected Packing Access Save through its existing 412 read before a new review', async () => {
@@ -2186,23 +2191,24 @@ describe('packing command forms', () => {
         const changedAuthority = json(authority('deny', '"edit-after-rejection"'));
         try {
             const panel = wrapper.get('#frontend-settings-access');
-            const cell = accessUseCell(panel, title.capability);
+            const footer = wrapper.get('[data-settings-footer-actions]');
+            const cell = await accessUseCell(panel, title.capability);
             await cell.setValue('allow');
-            await panel.get('[data-permission-review-request]').trigger('click');
+            await footer.get('[data-permission-review-request]').trigger('click');
             await flushPromises();
-            await panel.get('[data-permission-review-confirm]').trigger('click');
+            await footer.get('[data-permission-review-confirm]').trigger('click');
             await vi.waitFor(() => expect(reads).toBe(2));
             expect(saves).toHaveLength(1);
             expect(cell.element.value).toBe('allow');
-            expect(panel.find('[data-permission-review-confirm]').exists()).toBe(false);
+            expect(footer.find('[data-permission-review-confirm]').exists()).toBe(false);
 
             // The actual 412 read exposes the overlap without retrying the Save or adopting the token before review.
             remote.resolve(changedAuthority);
             await flushPromises();
             const option = panel.findAll<HTMLSelectElement>('select').find(select => select.find('option[value="mine"]').exists());
             expect(option).toBeDefined();
-            expect(panel.get('[data-permission-review-request]').attributes('disabled')).toBeDefined();
-            expect(panel.find('[data-permission-inspect]').exists()).toBe(false);
+            expect(footer.get('[data-permission-review-request]').attributes('disabled')).toBeDefined();
+            expect(footer.find('[data-permission-inspect]').exists()).toBe(false);
             expect(cell.element.value).toBe('allow');
             expect(saves).toHaveLength(1);
             await option!.setValue('mine');
@@ -2211,10 +2217,10 @@ describe('packing command forms', () => {
                 && !button.element.closest('[data-permission-inheritance], [data-permission-links]'));
             expect(conflictReview).toBeDefined();
             await conflictReview!.trigger('click');
-            await panel.get('[data-permission-review-request]').trigger('click');
+            await footer.get('[data-permission-review-request]').trigger('click');
             await flushPromises();
             expect(saves).toHaveLength(1);
-            await panel.get('[data-permission-review-confirm]').trigger('click');
+            await footer.get('[data-permission-review-confirm]').trigger('click');
             await flushPromises();
 
             const first = {policies: [{target, changes: [{...title, value: 'allow'}], editToken: '"edit-before-rejection"'}], groups: []};
@@ -2239,7 +2245,7 @@ describe('packing command forms', () => {
         const candidate = {profileId: otherId, name: 'Qualified delegate', username: 'qualified-delegate', isGuest: false};
         const searches: unknown[] = [];
         const accessPath = `/api/v1/access/packing/${id}`;
-        const {wrapper, context, request} = await mounted(PackingSettings, {listId: id, preparedAccess: true}, async request => {
+        const {wrapper, request} = await mounted(PackingSettings, {listId: id, preparedAccess: true}, async request => {
             const path = new URL(request.url).pathname;
             if (request.method === 'GET') {
                 if (path === `/api/v1/packing-lists/${id}/settings`) return json(settingsProjection);
@@ -2270,24 +2276,19 @@ describe('packing command forms', () => {
 
         await wrapper.get('#frontend-settings-tab-access').trigger('click');
         const accessPanel = wrapper.get('#frontend-settings-access');
+        await accessPanel.findAll('[role="tab"]').find(tab => tab.text() === 'People')!.trigger('click');
+        await accessPanel.get('[data-permission-open-person]').trigger('click');
         const search = accessPanel.get<HTMLInputElement>('[data-permission-search]');
-        const selection = accessPanel.get<HTMLSelectElement>('[data-permission-candidate]');
         await search.setValue('qualified');
-        await vi.waitFor(() => expect(selection.get(`option[value="${otherId}"]`).text())
+        await vi.waitFor(() => expect(accessPanel.get(`[data-permission-candidate="${otherId}"]`).text())
             .toBe('Qualified delegate (qualified-delegate)'));
         expect(searches).toEqual([{kind: 'candidates', purpose: {kind: 'personalAdd'}, query: 'qualified'}]);
-        expect(selection.element.value).toBe('');
 
-        const add = accessPanel.findAll<HTMLButtonElement>('button').find(control =>
-            control.element.parentElement === selection.element.parentElement?.parentElement
-            && control.text() === context.messages.value.t('permissions.accessEditor.addPerson'));
-        expect(add?.element.disabled).toBe(true);
         const callsBeforeAdd = request.mock.calls.length;
-        selection.element.focus();
-        expect(document.activeElement).toBe(selection.element);
-        add!.element.click();
+        search.element.focus();
+        await search.trigger('keydown', {key: 'Enter'});
         await flushPromises();
-        expect(document.activeElement).toBe(selection.element);
+        expect(document.activeElement).toBe(search.element);
         expect(feedback.find('.alert-danger').exists()).toBe(false);
         expect(request.mock.calls).toHaveLength(callsBeforeAdd);
         expect(request.mock.calls.map(([value]) => (value as Request).method).filter(method => method !== 'GET')).toEqual(['POST']);
@@ -2426,7 +2427,7 @@ describe('packing command forms', () => {
             await flushPromises();
             await button(wrapper, 'Save event link').trigger('click');
         } else {
-            await titleCell().setValue('allow');
+            await (await titleCell()).setValue('allow');
             await wrapper.get('[data-permission-review-request]').trigger('click');
             await flushPromises();
             await wrapper.get('[data-permission-review-confirm]').trigger('click');
@@ -2437,8 +2438,8 @@ describe('packing command forms', () => {
         if (association) {
             expect(wrapper.get('[data-event-id="' + itemId + '"]').attributes('aria-pressed')).toBe('true');
         } else {
-            expect(titleCell().element.value).toBe('allow');
-            expect(titleCell().attributes('disabled')).toBeDefined();
+            expect((await titleCell()).element.value).toBe('allow');
+            expect((await titleCell()).attributes('disabled')).toBeDefined();
             if (editor === 'audience') {
                 const confirm = vi.fn(() => false);
                 vi.stubGlobal('confirm', confirm);
@@ -2462,8 +2463,8 @@ describe('packing command forms', () => {
             await flushPromises();
             expect(reviews[1]).toEqual({eventId: null, expectedEventId: itemId, editToken: currentToken});
         } else {
-            expect(titleCell().attributes('disabled')).toBeUndefined();
-            await titleCell().setValue('inherit');
+            expect((await titleCell()).attributes('disabled')).toBeUndefined();
+            await (await titleCell()).setValue('inherit');
             await wrapper.get('[data-permission-review-request]').trigger('click');
             await flushPromises();
             expect(reviews[1]).toEqual({policies: [{target, changes: [{...title, value: 'inherit'}], editToken: currentToken}], groups: []});
@@ -2522,7 +2523,7 @@ describe('packing command forms', () => {
                 return json({createdGroupIds: []});
             });
 
-        const cell = accessUseCell(wrapper, title.capability);
+        const cell = await accessUseCell(wrapper, title.capability);
         const draft = {policies: [{target, changes: [title], editToken: originalToken}], groups: []};
         try {
             await cell.setValue('allow');
@@ -2624,7 +2625,7 @@ describe('packing command forms', () => {
                 writes.push(await request.json());
                 throw new TypeError('Command response lost');
             });
-        const cell = accessUseCell(wrapper, 'resource.title.edit');
+        const cell = await accessUseCell(wrapper, 'resource.title.edit');
         await cell.setValue('allow');
         await wrapper.get('[data-permission-review-request]').trigger('click');
         await flushPromises();
@@ -2708,14 +2709,14 @@ describe('packing command forms', () => {
         const {wrapper, router, context} = await mounted(PackingPage, {}, async request => departureRead(request, departureAccess(), false));
         await wrapper.get('#quick-title').setValue('Retained stove');
         await openDepartureAccess(wrapper);
-        await departureAccessCell(wrapper).setValue('allow');
+        await (await departureAccessCell(wrapper)).setValue('allow');
         const confirm = vi.fn(() => false);
         vi.stubGlobal('confirm', confirm);
         await router.push('/away');
         expect(router.currentRoute.value.path).not.toBe('/away');
         expect(confirm).toHaveBeenCalledOnce();
         expect(wrapper.get<HTMLInputElement>('#quick-title').element.value).toBe('Retained stove');
-        expect(departureAccessCell(wrapper).element.value).toBe('allow');
+        expect((await departureAccessCell(wrapper)).element.value).toBe('allow');
         confirm.mockClear();
         expect(context.mayChangeIdentity()).toBe(false);
         expect(confirm).toHaveBeenCalledOnce();
@@ -2764,18 +2765,18 @@ describe('packing command forms', () => {
 
         // A genuinely confirmed preceding command must not confirm a later canceled DELETE.
         // Reuse this dialog and its actual generated transport instead of fabricating an outcome.
-        const audience = wrapper.get('#frontend-settings-access select');
-        await audience.setValue(audience.findAll<HTMLOptionElement>('option').find(option => option.text() === 'Guests')!.element.value);
-        await departureAccessCell(wrapper).setValue('allow');
+        const audience = wrapper.get('#frontend-settings-access [data-permission-recipient]');
+        await audience.setValue(audience.findAll<HTMLOptionElement>('option').find(option => option.text() === 'Signed in as a guest')!.element.value);
+        await (await departureAccessCell(wrapper)).setValue('allow');
         await wrapper.get('[data-permission-review-request]').trigger('click');
         await flushPromises();
         await wrapper.get('[data-permission-review-confirm]').trigger('click');
         await flushPromises();
         expect(permissionWrites).toBe(1);
         expect(wrapper.text()).toContain('Permissions updated');
-        expect(departureAccessCell(wrapper).element.value).toBe('allow');
-        await audience.setValue(audience.findAll<HTMLOptionElement>('option').find(option => option.text() === 'Participants')!.element.value);
-        await departureAccessCell(wrapper).setValue('allow');
+        expect((await departureAccessCell(wrapper)).element.value).toBe('allow');
+        await audience.setValue(audience.findAll<HTMLOptionElement>('option').find(option => option.text() === 'Registered participants')!.element.value);
+        await (await departureAccessCell(wrapper)).setValue('allow');
         await wrapper.get('#frontend-settings-tab-actions').trigger('click');
 
         // A prompt after DELETE would be too late. Make such a prompt fail so the
@@ -2789,7 +2790,7 @@ describe('packing command forms', () => {
         expect(confirm.mock.calls.map(([message]) => message)).toEqual(['Discard changes?']);
         expect(router.currentRoute.value.path).toBe('/packing/' + id);
         expect(wrapper.get<HTMLInputElement>('#quick-title').element.value).toBe('Parent draft');
-        expect(departureAccessCell(wrapper).element.value).toBe('allow');
+        expect((await departureAccessCell(wrapper)).element.value).toBe('allow');
         confirm.mockClear();
         approve = true;
         await button(wrapper, 'Delete permanently').trigger('click');
@@ -2809,7 +2810,7 @@ describe('packing command forms', () => {
         });
         vi.stubGlobal('confirm', vi.fn(() => true));
         await openDepartureAccess(wrapper);
-        const cell = departureAccessCell(wrapper);
+        const cell = await departureAccessCell(wrapper);
         await cell.setValue('allow');
         await wrapper.get('#frontend-settings-tab-actions').trigger('click');
         for (const [index, disposition] of ['rejected', 'unknown'].entries()) {
@@ -2823,7 +2824,7 @@ describe('packing command forms', () => {
                     : new Response('Temporary proxy failure', {status: 503}));
                 await flushPromises();
                 expect(wrapper.findComponent(PackingSettings).exists()).toBe(true);
-                expect(departureAccessCell(wrapper).element).toBe(cell.element);
+                expect((await departureAccessCell(wrapper)).element).toBe(cell.element);
                 expect(cell.element.value).toBe('allow');
                 expect(request.mock.calls.filter(([captured]) => (captured as Request).method === 'DELETE')).toHaveLength(index + 1);
                 expect(document.body.textContent).toContain(context.messages.value.t(disposition === 'unknown'
@@ -2860,7 +2861,7 @@ describe('packing command forms', () => {
         await wrapper.get('#quick-title').setValue('Parent draft');
         const parentDraft = wrapper.get<HTMLInputElement>('#quick-title').element;
         await openDepartureAccess(wrapper);
-        await departureAccessCell(wrapper).setValue('allow');
+        await (await departureAccessCell(wrapper)).setValue('allow');
         await wrapper.get('#frontend-settings-tab-actions').trigger('click');
         let approveRetryDeparture = false;
         const confirm = vi.fn(() => deletes === 0 || approveRetryDeparture);
@@ -2937,7 +2938,7 @@ describe('packing command forms', () => {
         router.onError(() => {});
         await wrapper.get('#quick-title').setValue('Parent draft');
         await openDepartureAccess(wrapper);
-        await departureAccessCell(wrapper).setValue('allow');
+        await (await departureAccessCell(wrapper)).setValue('allow');
         await wrapper.get('#frontend-settings-tab-actions').trigger('click');
         let approveRetryDeparture = false;
         const confirm = vi.fn(() => deletes === 0 || approveRetryDeparture);
@@ -3114,7 +3115,7 @@ describe('packing command forms', () => {
         }, '/packing/' + id, session, {}, true);
         await button(wrapper, 'Entity settings').trigger('click');
         await flushPromises();
-        await accessUseCell(wrapper.get('#frontend-settings-access'), 'resource.title.edit').setValue('allow');
+        await (await accessUseCell(wrapper.get('#frontend-settings-access'), 'resource.title.edit')).setValue('allow');
         await wrapper.get('[data-permission-review-request]').trigger('click');
         await flushPromises();
         await wrapper.get('[data-permission-review-confirm]').trigger('click');
@@ -3345,11 +3346,15 @@ describe('packing command forms', () => {
         function expectLocked() {
             expect(wrapper.findAll('[role="tab"]').every(tab => tab.attributes('disabled') !== undefined)).toBe(true);
             expect(wrapper.get('[data-permission-search]').attributes('disabled')).toBeDefined();
-            expect(wrapper.get('[data-permission-candidate]').attributes('disabled')).toBeDefined();
+            expect(button(wrapper.get('[data-permission-candidate-panel]'), 'Cancel').attributes('disabled')).toBeDefined();
             expect(wrapper.get('#packing-metadata-form fieldset').attributes('disabled')).toBeDefined();
         }
 
         await vi.waitFor(() => expect(wrapper.find('[name="title"]').exists()).toBe(true));
+        await wrapper.get('#frontend-settings-tab-access').trigger('click');
+        await wrapper.findAll('[role="tab"]').find(tab => tab.text() === 'People')!.trigger('click');
+        await wrapper.get('[data-permission-open-person]').trigger('click');
+        await wrapper.get('#frontend-settings-tab-general').trigger('click');
         await wrapper.get('[name="title"]').setValue('Submitted title');
         await wrapper.get('#packing-metadata-form').trigger('submit');
         await flushPromises();
@@ -3403,7 +3408,8 @@ describe('packing command forms', () => {
         expect(wrapper.text()).toContain('The result is uncertain');
         expect(wrapper.findAll('[role="tab"]').every(tab => tab.attributes('disabled') === undefined)).toBe(true);
         await wrapper.get('#frontend-settings-tab-access').trigger('click');
-        expect(wrapper.get('[data-permission-search]').isVisible()).toBe(true);
+        await wrapper.findAll('[role="tab"]').find(tab => tab.text() === 'People')!.trigger('click');
+        expect(wrapper.get('[data-permission-open-person]').isVisible()).toBe(true);
         expect(wrapper.get('#frontend-settings-tab-access').attributes('aria-selected')).toBe('true');
 
         recovering = true;
@@ -3466,16 +3472,18 @@ describe('packing command forms', () => {
         await wrapper.get('#frontend-settings-tab-event').trigger('keydown', {key: 'Home'});
         expect(wrapper.get('#frontend-settings-tab-general').attributes('tabindex')).toBe('0');
         await wrapper.get('[name="title"]').setValue('Saved title');
+        const footer = wrapper.get('[data-settings-footer-actions]');
+        expect(footer.get('button[form="packing-metadata-form"]').text()).toBe('Save properties');
         await wrapper.get('#packing-metadata-form').trigger('submit');
         await flushPromises();
         expect(title).toBe('Saved title');
         await wrapper.get('#frontend-settings-tab-access').trigger('click');
         const panel = wrapper.get('#frontend-settings-access');
-        await accessUseCell(panel, pair.capability).setValue('allow');
-        await panel.get('[data-permission-review-request]').trigger('click');
+        await (await accessUseCell(panel, pair.capability)).setValue('allow');
+        await footer.get('[data-permission-review-request]').trigger('click');
         await flushPromises();
         expect(reviews).toEqual([{policies: [{target, changes: [{...pair, value: 'allow'}], editToken}], groups: []}]);
-        await panel.get('[data-permission-review-cancel]').trigger('click');
+        await footer.get('[data-permission-review-cancel]').trigger('click');
         projection = {...settings};
         await context.queryClient.refetchQueries({queryKey: packingKeys.settings(session.context, id), exact: true});
         await flushPromises();
@@ -3867,7 +3875,7 @@ describe('packing command forms', () => {
         try {
             await openDepartureAccess(wrapper);
             expect(wrapper.text()).toContain('Tent');
-            const readChoice = accessUseCell(wrapper.get('#frontend-settings-access'), read.capability);
+            const readChoice = await accessUseCell(wrapper.get('#frontend-settings-access'), read.capability);
             await readChoice.setValue('deny');
             await wrapper.get('[data-permission-review-request]').trigger('click');
             await flushPromises();
@@ -4089,13 +4097,13 @@ describe('packing command forms', () => {
                 return json({createdGroupIds: []});
             });
 
-        await accessUseCell(wrapper, title.capability).setValue('allow');
+        await (await accessUseCell(wrapper, title.capability)).setValue('allow');
         const editToken = '"edit-personal-after-poll"';
         projection = {...projection, policies: [{...projection.policies[0]!, baseline: {
             ...original, cells: [{...title, value: 'deny'}, description], editToken}}]};
         await context.queryClient.refetchQueries({predicate: query => query.queryKey[0] === 'prepared-access'});
         await flushPromises();
-        expect(accessUseCell(wrapper, title.capability).element.value).toBe('allow');
+        expect((await accessUseCell(wrapper, title.capability)).element.value).toBe('allow');
         expect(wrapper.get('[data-permission-review-request]').attributes('disabled')).toBeDefined();
         expect(reviews).toEqual([]);
         const choice = wrapper.findAll<HTMLSelectElement>('select').find(control => control.find('option[value="mine"]').exists());
@@ -4112,7 +4120,7 @@ describe('packing command forms', () => {
         await wrapper.get('[data-permission-review-confirm]').trigger('click');
         await flushPromises();
         expect(confirmations).toEqual([{draft, acknowledgement: {reviewToken: report.reviewToken, prospectiveGroupIds: []}}]);
-        expect(accessUseCell(wrapper, description.capability).element.value).toBe('allow');
+        expect((await accessUseCell(wrapper, description.capability)).element.value).toBe('allow');
     });
 
     it('adds only a returned and explicitly selected Packing Personal entry after consequence review', async () => {
@@ -4156,31 +4164,23 @@ describe('packing command forms', () => {
                     name: candidate.name, memberCount: null}]};
                 return json({createdGroupIds: []});
             });
+        await wrapper.findAll('[role="tab"]').find(tab => tab.text() === 'People')!.trigger('click');
+        await wrapper.get('[data-permission-open-person]').trigger('click');
         const search = wrapper.get<HTMLInputElement>('[data-permission-search]');
-        const selection = wrapper.get<HTMLSelectElement>('[data-permission-candidate]');
-
-        /** Use the explicit Add control beside the bounded selection. */
-        function addSelection() {
-            return wrapper.findAll('button').filter(control => control.text() === context.messages.value.t('permissions.accessEditor.addPerson')).at(-1)!;
-        }
+        const offered = `[data-permission-candidate="${otherId}"]`;
 
         await search.setValue('selected');
-        await vi.waitFor(() => expect(selection.findAll('option')).toHaveLength(2));
+        await vi.waitFor(() => expect(wrapper.find(offered).exists()).toBe(true));
         expect(searches).toEqual([{kind: 'candidates', purpose: {kind: 'personalAdd'}, query: 'selected'}]);
-        expect(addSelection().attributes('disabled')).toBeDefined();
         expect(selections).toEqual([]);
         expect(reviews).toEqual([]);
 
-        await selection.setValue(otherId);
         await search.setValue('unmatched');
-        expect(addSelection().attributes('disabled')).toBeDefined();
-        expect(selection.element.value).toBe('');
+        expect(wrapper.find(offered).exists()).toBe(false);
         await vi.waitFor(() => expect(searches).toHaveLength(2));
         await search.setValue('selected');
-        await vi.waitFor(() => expect(selection.findAll('option')).toHaveLength(2));
-        expect(addSelection().attributes('disabled')).toBeDefined();
-        await selection.setValue(otherId);
-        await addSelection().trigger('click');
+        await vi.waitFor(() => expect(wrapper.find(offered).exists()).toBe(true));
+        await wrapper.get(offered).trigger('click');
         await flushPromises();
         expect(selections).toEqual([{kind: 'policy', target}]);
         expect(confirmations).toHaveLength(0);
@@ -4195,7 +4195,10 @@ describe('packing command forms', () => {
         await wrapper.get('[data-permission-review-confirm]').trigger('click');
         await flushPromises();
         expect(confirmations).toEqual([{draft, acknowledgement: {reviewToken: report.reviewToken, prospectiveGroupIds: []}}]);
-        expect(search.element.value).toBe('');
+        expect(wrapper.find('[data-permission-search]').exists()).toBe(false);
+        await wrapper.get('[data-permission-open-person]').trigger('click');
+        expect(wrapper.get<HTMLInputElement>('[data-permission-search]').element.value).toBe('');
+        expect(wrapper.find('[data-permission-candidates]').exists()).toBe(false);
         expect(context.mayChangeIdentity()).toBe(true);
     });
 
@@ -4224,8 +4227,10 @@ describe('packing command forms', () => {
                 return json([delegate]);
             });
         const panel = wrapper.get('#frontend-settings-access');
+        await panel.findAll('[role="tab"]').find(tab => tab.text() === 'People')!.trigger('click');
+        await panel.get('[data-permission-open-person]').trigger('click');
         const search = panel.get<HTMLInputElement>('[data-permission-search]');
-        const selection = panel.get<HTMLSelectElement>('[data-permission-candidate]');
+        const offered = `[data-permission-candidate="${otherId}"]`;
 
         await search.setValue(delegate.username);
         await vi.advanceTimersByTimeAsync(300);
@@ -4247,15 +4252,13 @@ describe('packing command forms', () => {
         await flushPromises();
         expect(searches).toHaveLength(2);
         expect(panel.find('[data-read-retry-at]').exists()).toBe(false);
-        expect(selection.get('option[value="' + otherId + '"]').text()).toContain(delegate.name);
+        expect(panel.get(offered).text()).toContain(delegate.name);
 
-        await selection.setValue(otherId);
         outcome = 'denied';
         await search.setValue('Private delegate');
         await vi.advanceTimersByTimeAsync(300);
         await flushPromises();
-        expect(selection.find('option[value="' + otherId + '"]').exists()).toBe(false);
-        expect(selection.element.value).toBe('');
+        expect(panel.find(offered).exists()).toBe(false);
         expect(panel.text()).not.toContain(delegate.name);
         expect(search.element.value).toBe('Private delegate');
         expect(panel.isVisible()).toBe(true);
@@ -4263,12 +4266,90 @@ describe('packing command forms', () => {
         outcome = 'success';
         await button(panel, 'Try again').trigger('click');
         await flushPromises();
-        expect(selection.get('option[value="' + otherId + '"]').text()).toContain(delegate.name);
-        expect(selection.element.value).toBe('');
-        expect(panel.findAll('button').filter(control => control.text() === 'Add person').at(-1)?.attributes('disabled')).toBeDefined();
+        expect(panel.get(offered).text()).toContain(delegate.name);
         expect(searches).toEqual([delegate.username, delegate.username, 'Private delegate', 'Private delegate']
             .map(query => ({kind: 'candidates', purpose: {kind: 'personalAdd'}, query})));
         expect(request.mock.calls.every(([value]) => ['GET', 'POST'].includes((value as Request).method))).toBe(true);
+    });
+
+    it('keeps Personal search usable during a held lookup and shows only the latest query result', async () => {
+        vi.useFakeTimers();
+        const first = deferredResponse();
+        const second = deferredResponse();
+        const heldSession = deferredResponse();
+        const stale = {profileId: itemId, name: 'Obsolete result', username: 'obsolete', isGuest: false};
+        const current = {profileId: otherId, name: 'Current result', username: 'current', isGuest: false};
+        let access: NormalizedPermissionAccessEditorContract = {resource: {resourceType: 'packing', resourceId: id},
+            maintenance: {personalEntries: true, createGroup: true}, pairs: [], policies: [], effective: []};
+        const searches: string[] = [];
+        const accessPath = `/api/v1/access/packing/${id}`;
+        const {wrapper, context} = await mounted(PackingSettings, {listId: id, preparedSettings: false, preparedAccess: true},
+            async function deliverCandidate(request) {
+                const path = new URL(request.url).pathname;
+                if (path === '/api/v1/session') return heldSession.response;
+                if (path === `${accessPath}/links`) return json({links: [], manageableCount: 0, insufficientAccessCount: 0});
+                expect(path).toBe(accessPath);
+                if (request.method === 'GET') return json(access);
+
+                // Hold the original search while the user starts a different one through the same control.
+                expect(request.method).toBe('POST');
+                const body = await request.json();
+                expect(body.kind).toBe('candidates');
+                expect(body.purpose).toEqual({kind: 'personalAdd'});
+                searches.push(body.query);
+                return body.query === 'obsolete' ? first.response : second.response;
+            });
+        try {
+            await wrapper.findAll('[role="tab"]').find(tab => tab.text() === 'People')!.trigger('click');
+            await wrapper.get('[data-permission-open-person]').trigger('click');
+            const search = wrapper.get<HTMLInputElement>('[data-permission-search]');
+            await flushPromises();
+            expect(document.activeElement).toBe(search.element);
+            await search.setValue('obsolete');
+            await vi.advanceTimersByTimeAsync(300);
+            await flushPromises();
+            expect(searches).toEqual(['obsolete']);
+            expect(search.element.matches(':disabled')).toBe(false);
+            expect(document.activeElement).toBe(search.element);
+
+            // The second debounce elapses with shared Session revalidation still holding read admission.
+            const checkingSession = context.refreshSession();
+            await flushPromises();
+            expect(context.readsReady.value).toBe(false);
+            await search.setValue('current');
+            await vi.advanceTimersByTimeAsync(300);
+            expect(searches).toEqual(['obsolete']);
+            heldSession.resolve(json(session));
+            await checkingSession;
+            await flushPromises();
+            expect(searches).toEqual(['obsolete', 'current']);
+            second.resolve(json([current]));
+            await flushPromises();
+            first.resolve(json([stale]));
+            await flushPromises();
+            const choices = wrapper.get('[data-permission-candidates]');
+            expect(choices.text()).toContain('Current result');
+            expect(choices.text()).not.toContain('Obsolete result');
+
+            // Losing that maintenance scope closes the picker. A later grant needs a new deliberate search.
+            access = {...access, maintenance: {personalEntries: false, createGroup: true}};
+            await context.queryClient.refetchQueries({queryKey: ['prepared-access'], exact: false});
+            await flushPromises();
+            expect(wrapper.find('[data-permission-candidate-panel]').exists()).toBe(false);
+            access = {...access, maintenance: {personalEntries: true, createGroup: true}};
+            await context.queryClient.refetchQueries({queryKey: ['prepared-access'], exact: false});
+            await flushPromises();
+            expect(wrapper.find('[data-permission-candidate-panel]').exists()).toBe(false);
+            await wrapper.get('[data-permission-open-person]').trigger('click');
+            expect(wrapper.get<HTMLInputElement>('[data-permission-search]').element.value).toBe('');
+            await button(wrapper.get('[data-permission-candidate-panel]'), 'Cancel').trigger('click');
+            expect(wrapper.find('[data-permission-candidate-panel]').exists()).toBe(false);
+        } finally {
+            first.resolve(json([stale]));
+            second.resolve(json([current]));
+            heldSession.resolve(json(session));
+            vi.useRealTimers();
+        }
     });
 
     it('withdraws a loaded Packing Group roster and candidates after its confirmed denial', async () => {
@@ -4302,18 +4383,24 @@ describe('packing command forms', () => {
         const group = wrapper.get('[data-permission-group]');
         expect(group.text()).toContain('Protected roster member');
         await group.get('input[required]').setValue('Retained local name');
+        expect(wrapper.find('[data-permission-search]').exists()).toBe(false);
+        await button(group, 'Add member').trigger('click');
         await wrapper.get('[data-permission-search]').setValue('candidate');
         await vi.waitFor(() => expect(wrapper.text()).toContain('Qualified suggestion'));
 
         denied = true;
+        await button(wrapper.get('[data-permission-candidate-panel]'), 'Cancel').trigger('click');
+        await button(wrapper, 'Close group details').trigger('click');
+        expect(wrapper.find('[data-permission-group]').exists()).toBe(false);
         await button(wrapper, 'Edit group').trigger('click');
         await flushPromises();
+        const retained = wrapper.get('[data-permission-group]');
         expect(wrapper.text()).not.toContain('Protected roster member');
         expect(wrapper.text()).not.toContain('Qualified suggestion');
         expect(wrapper.find('[data-permission-candidate]').exists()).toBe(false);
-        expect(group.attributes('disabled')).toBeDefined();
-        expect(group.find('input[required]').exists()).toBe(false);
-        expect(group.text()).toContain('Retained local name');
+        expect(retained.attributes('disabled')).toBeDefined();
+        expect(retained.find('input[required]').exists()).toBe(false);
+        expect(retained.text()).toContain('Retained local name');
     });
 
     it.each([false, true])('initializes only an admitted URL event and drops rejected context before submitting (duplicate: %s)', async duplicate => {

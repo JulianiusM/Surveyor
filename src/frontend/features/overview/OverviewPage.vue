@@ -15,30 +15,23 @@
 
 import type {PageEntryOutcomeContract} from '../../../types/shared/ApiSchemas';
 import type {OverviewPageCollectionCountsTotalHidden, OverviewRegion as Region, FrontendOverviewCountRead} from '../../../types/browser/FrontendOverviewTypes';
+import type {PreparedOwnContributionOperations} from '../../../types/browser/FrontendPermissionTypes';
 import type {FrontendRequestScope} from '../../../types/browser/FrontendUiTypes';
 import type {LocationQuery} from 'vue-router';
 
 import {computed, onBeforeUnmount, ref, watch} from 'vue';
 import {RouterLink, useRoute, useRouter} from 'vue-router';
-import {useFrontend} from '../../app/context';
+import {useActionState, useFrontend} from '../../app/context';
 import {usePageTitle} from '../../composables/navigation/pageTitle';
 import {isOrdinaryNavigation, navigatePageEntry} from '../../composables/navigation/pageEntry';
 import {overviewKeys} from '../../app/queries/queryKeys';
 import {overviewQueryParameters, useOverviewApi} from './api';
 import {frontendOverviewPath, frontendOverviewPageEntry} from '../../../common/lib/frontendIdentity';
+import OverviewCollection from './OverviewCollection.vue';
+import OverviewCollectionHeader from './OverviewCollectionHeader.vue';
 import OverviewRegion from './OverviewRegion.vue';
 import AppAccordionButton from '../../components/navigation/AppAccordionButton.vue';
-import RefreshButton from '../../components/feedback/RefreshButton.vue';
 import PreparedContributionPanel from '../../components/permissions/PreparedContributionPanel.vue';
-import type {FrontendOverviewRegionProps} from '../../../types/browser/FrontendOverviewTypes';
-import type {PreparedAccessResource, PreparedOwnContributionOperations} from '../../../types/browser/FrontendPermissionTypes';
-import AppDialog from '../../components/navigation/AppDialog.vue';
-import LoadingSkeleton from '../../components/feedback/LoadingSkeleton.vue';
-import StatusNotice from '../../components/feedback/StatusNotice.vue';
-import PermissionAccessEditor from '../../components/entity/PermissionAccessEditor.vue';
-import {usePreparedAccessSettings} from '../../components/entity/usePreparedAccessSettings';
-import {useCommand} from '../../composables/commands/command';
-import {isReadDenial} from '../../app/transport/transport';
 
 const context = useFrontend();
 const {messages} = context;
@@ -67,8 +60,11 @@ async function followAdmission(outcome: PageEntryOutcomeContract | null): Promis
 usePageTitle(() => messages.value.t('overview.documentTitle'), true);
 const hidden = ref<Record<string, boolean>>({});
 const open = ref<Record<string, boolean>>({participant: true, owner: true});
-const contributionsOpen = ref(false);
-watch(context.epoch, () => { contributionsOpen.value = false; }, {flush: 'sync'});
+const contributionsOpen = ref(true);
+const commitments = ref<InstanceType<typeof PreparedContributionPanel> | null>(null);
+const commitmentRefresh = useActionState({eligible: () => commitments.value?.refreshAction.isAvailable() === true,
+    pending: () => commitments.value?.refreshAction.pending.value === true});
+watch(context.epoch, () => { contributionsOpen.value = true; }, {flush: 'sync'});
 const overviewApi = useOverviewApi(context);
 const ownContributionSource: PreparedOwnContributionOperations = {
     read: (query, scope, signal) => overviewApi.contributions(query, scope, signal),
@@ -77,27 +73,6 @@ const ownContributionSource: PreparedOwnContributionOperations = {
         `/users/dashboard/contributions/pools/${encodeURIComponent(poolId)}/invoices/${encodeURIComponent(invoiceId)}/proof`,
 };
 const ownContributions = computed(() => context.session.value?.activeProfile ? ownContributionSource : undefined);
-const selectedAccess = ref<PreparedAccessResource>();
-const accessEditor = ref<InstanceType<typeof PermissionAccessEditor> | null>(null);
-const access = usePreparedAccessSettings(() => selectedAccess.value);
-const accessCommand = useCommand(() => access.readAfterCommand(context.capture(), accessEditor),
-    false, {dirty: () => !!accessEditor.value?.dirty, unknownMessage: 'draft.leaveUnknown'});
-
-/** Open the common Access editor for an admitted Overview shortcut. */
-const openAccess: NonNullable<FrontendOverviewRegionProps['openPreparedAccess']> = (resource) => {
-    if (resource.resourceType === 'survey' || selectedAccess.value && !accessCommand.mayLeave()) return;
-    selectedAccess.value = {...resource, resourceType: resource.resourceType};
-};
-
-/** Close only after the existing command owner releases its draft and pending outcome guards. */
-function closeAccess(): void {
-    if (accessCommand.mayLeave()) selectedAccess.value = undefined;
-}
-
-watch(context.epoch, () => { selectedAccess.value = undefined; }, {flush: 'sync'});
-watch(access.query.error, failure => {
-    if (isReadDenial(failure)) selectedAccess.value = undefined;
-});
 
 // Retain only admission receipts. Numeric membership remains owned by QueryClient,
 // so denial/eviction cannot leave a second server snapshot alive in the parent.
@@ -268,147 +243,109 @@ function hiddenHref(collection: string): string {
                 }}</RouterLink>
             </p>
             <template v-else>
-                <section v-if="ownContributions" class="accordion accordion-dark mb-4">
-                    <div class="accordion-item">
-                        <h2 class="accordion-header">
-                            <AppAccordionButton :expanded="contributionsOpen" controls="overview-own-contributions"
-                                data-permission-own-toggle @click="contributionsOpen = !contributionsOpen">
-                                {{ messages.t('permissions.ownContributions.heading') }}
-                            </AppAccordionButton>
-                        </h2>
-                        <div v-if="contributionsOpen" id="overview-own-contributions" class="accordion-body">
-                            <PreparedContributionPanel :own="ownContributions" />
-                        </div>
+                <OverviewCollection v-if="ownContributions" icon="bi-list-check"
+                    :title="messages.t('permissions.ownContributions.heading')" :hint="messages.t('permissions.ownContributions.overviewHint')">
+                    <OverviewCollectionHeader :refresh-action="commitmentRefresh" @refresh="commitments?.refresh()">
+                        <AppAccordionButton id="overview-own-contributions-heading" :expanded="contributionsOpen" controls="overview-own-contributions"
+                            data-permission-own-toggle @click="contributionsOpen = !contributionsOpen">
+                            <i class="bi bi-list-check me-2" aria-hidden="true"></i>{{ messages.t('permissions.ownContributions.heading') }}
+                        </AppAccordionButton>
+                    </OverviewCollectionHeader>
+                    <div v-show="contributionsOpen" id="overview-own-contributions" class="accordion-body"
+                        role="region" aria-labelledby="overview-own-contributions-heading">
+                        <PreparedContributionPanel v-if="contributionsOpen" ref="commitments" :key="context.epoch.value" :own="ownContributions" />
                     </div>
-                </section>
-                <section
+                </OverviewCollection>
+                <OverviewCollection
                     v-for="collection in ['participant', 'owner'] as const"
                     :key="collection"
+                    :icon="collection === 'participant' ? 'bi-clipboard-check' : 'bi-shield-check'"
+                    :title="messages.t(collection === 'participant' ? 'overview.participation' : 'overview.managed')"
+                    :hint="messages.t(collection === 'participant' ? 'overview.participationHint' : 'overview.managedHint')"
                 >
+                    <OverviewRegion
+                        :collection="collection"
+                        region="main"
+                        :active="open[collection]"
+                        :collapse-id="'overview-' + collection"
+                        @counts="(source, scope) => updateCounts(collection, 'main', source, scope)"
+                    >
+                        <template #header="{refreshAction, refresh}">
+                            <OverviewCollectionHeader :refresh-action="refreshAction" @refresh="refresh">
+                                <AppAccordionButton
+                                    :expanded="open[collection]"
+                                    :controls="'overview-' + collection"
+                                    @click="open[collection] = !open[collection]"
+                                >
+                                    <i
+                                        class="bi me-2"
+                                        :class="
+                                            collection === 'participant'
+                                                ? 'bi-clipboard-check'
+                                                : 'bi-shield-check'
+                                        "
+                                        aria-hidden="true"
+                                    ></i>
+                                    {{
+                                        messages.t(
+                                            collection === 'participant'
+                                                ? 'overview.participation'
+                                                : 'overview.managed',
+                                        )
+                                    }}
+                                    <span v-if="counts[collection]" class="badge bg-secondary ms-2">{{
+                                        counts[collection].total
+                                    }}</span>
 
-                    <!-- The shared accordion owns the collection spacing; adding
-                         another section margin would change the dashboard layout rhythm. -->
-                    <h2 class="text-center">
-                        <i
-                            class="bi me-2"
-                            :class="collection === 'participant' ? 'bi-clipboard-check' : 'bi-shield-check'"
-                            aria-hidden="true"
-                        ></i
-                        >{{
-                            messages.t(
-                                collection === 'participant' ? 'overview.participation' : 'overview.managed',
-                            )
-                        }}
-                    </h2>
-                    <p class="text-center">
-                        {{
-                            messages.t(
-                                collection === 'participant'
-                                    ? 'overview.participationHint'
-                                    : 'overview.managedHint',
-                            )
-                        }}
-                    </p>
-                    <hr />
-                    <div class="accordion accordion-dark">
-                        <div class="accordion-item entity-overview overflow-visible">
-                            <OverviewRegion
-                                :collection="collection"
-                                region="main"
-                                :active="open[collection]"
-                                :collapse-id="'overview-' + collection"
-                                :open-prepared-access="openAccess"
-                                @counts="(source, scope) => updateCounts(collection, 'main', source, scope)"
-                            >
-                                <template #header="{refreshAction, refresh}">
-                                    <h2 class="accordion-header frontend-accordion-heading d-flex align-items-center">
-                                        <AppAccordionButton
-                                            :expanded="open[collection]"
-                                            :controls="'overview-' + collection"
-                                            @click="open[collection] = !open[collection]"
-                                        >
-                                            <i
-                                                class="bi me-2"
-                                                :class="
-                                                    collection === 'participant'
-                                                        ? 'bi-clipboard-check'
-                                                        : 'bi-shield-check'
-                                                "
-                                                aria-hidden="true"
-                                            ></i>
-                                            {{
-                                                messages.t(
-                                                    collection === 'participant'
-                                                        ? 'overview.participation'
-                                                        : 'overview.managed',
-                                                )
-                                            }}
-                                            <span v-if="counts[collection]" class="badge bg-secondary ms-2">{{
-                                                counts[collection].total
-                                            }}</span>
+                                    <!-- Unknown counts are not empty membership. The region announces
+                                         loading; keep this inline placeholder free of another live status. -->
+                                    <span v-else class="badge bg-secondary ms-2" aria-hidden="true">…</span>
+                                </AppAccordionButton>
+                            </OverviewCollectionHeader>
+                        </template>
+                        <template #default>
 
-                                            <!-- Unknown counts are not empty membership. The region announces
-                                                 loading; keep this inline placeholder free of another live status. -->
-                                            <span v-else class="badge bg-secondary ms-2" aria-hidden="true">…</span>
-                                        </AppAccordionButton>
-                                        <RefreshButton class="mx-2" :state="refreshAction" @refresh="refresh" />
-                                    </h2>
-                                </template>
-                                <template #default>
-
-                                    <!-- An explicitly opened hidden region may start before main-region
-                                         counts arrive. Confirmed membership retains the empty rule. -->
-                                    <div v-if="counts[collection]?.total || (!counts[collection] && hidden[collection])" class="mt-4">
-                                        <h3 class="h5">
-                                            <a
-                                                class="btn btn-outline-secondary"
-                                                :aria-expanded="!!hidden[collection]"
-                                                :aria-controls="'overview-' + collection + '-hidden'"
-                                                :href="hiddenHref(collection)"
-                                                @click="toggleHidden($event, collection)"
-                                            >
-                                                <i class="bi bi-archive me-2" aria-hidden="true"></i
-                                                >{{ messages.t('overview.hidden') }}
-                                                <span v-if="counts[collection]" class="badge bg-secondary ms-2">{{
-                                                    counts[collection].hidden
-                                                }}</span>
-                                                <span v-else class="badge bg-secondary ms-2" aria-hidden="true">…</span>
-                                            </a>
-                                        </h3>
-                                        <div
-                                            v-if="hidden[collection]"
-                                            :id="'overview-' + collection + '-hidden'"
-                                        >
-                                            <p class="small text-body-secondary">
-                                                {{ messages.t('overview.hiddenHint') }}
-                                            </p>
-                                            <OverviewRegion
-                                                :collection="collection"
-                                                region="hidden"
-                                                :active="open[collection]"
-                                                @counts="
-                                                    (source, scope) =>
-                                                        updateCounts(collection, 'hidden', source, scope)
-                                                "
-                                            />
-                                        </div>
-                                    </div>
-                                </template>
-                            </OverviewRegion>
-                        </div>
-                    </div>
-                </section>
+                            <!-- An explicitly opened hidden region may start before main-region
+                                 counts arrive. Confirmed membership retains the empty rule. -->
+                            <div v-if="counts[collection]?.total || (!counts[collection] && hidden[collection])" class="mt-4">
+                                <h3 class="h5">
+                                    <a
+                                        class="btn btn-outline-secondary"
+                                        :aria-expanded="!!hidden[collection]"
+                                        :aria-controls="'overview-' + collection + '-hidden'"
+                                        :href="hiddenHref(collection)"
+                                        @click="toggleHidden($event, collection)"
+                                    >
+                                        <i class="bi bi-archive me-2" aria-hidden="true"></i
+                                        >{{ messages.t('overview.hidden') }}
+                                        <span v-if="counts[collection]" class="badge bg-secondary ms-2">{{
+                                            counts[collection].hidden
+                                        }}</span>
+                                        <span v-else class="badge bg-secondary ms-2" aria-hidden="true">…</span>
+                                    </a>
+                                </h3>
+                                <div
+                                    v-if="hidden[collection]"
+                                    :id="'overview-' + collection + '-hidden'"
+                                >
+                                    <p class="small text-body-secondary">
+                                        {{ messages.t('overview.hiddenHint') }}
+                                    </p>
+                                    <OverviewRegion
+                                        :collection="collection"
+                                        region="hidden"
+                                        :active="open[collection]"
+                                        @counts="
+                                            (source, scope) =>
+                                                updateCounts(collection, 'hidden', source, scope)
+                                        "
+                                    />
+                                </div>
+                            </div>
+                        </template>
+                    </OverviewRegion>
+                </OverviewCollection>
             </template>
         </div>
-        <AppDialog v-if="selectedAccess" :open="true" :title="messages.t('packing.access')"
-            :pending="accessCommand.pending.value || accessCommand.recovering.value" @close="closeAccess">
-            <StatusNotice v-if="access.query.error.value" kind="warning" :read-error="access.query.error.value">
-                {{ messages.t('state.loadFailed') }}
-            </StatusNotice>
-            <LoadingSkeleton v-else-if="!access.editor.value" variant="form" :rows="3" />
-            <PermissionAccessEditor v-if="access.editor.value" ref="accessEditor"
-                :key="selectedAccess.resourceType + ':' + selectedAccess.resourceId" v-bind="access.editor.value"
-                :command="accessCommand" :blocked="!!access.query.error.value" />
-        </AppDialog>
     </section>
 </template>

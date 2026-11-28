@@ -2,7 +2,7 @@
 
 /**
  * Owns the shared modal presentation, focus entry/return and nearest notification host for feature dialogs.
- * The caller supplies controlled open/pending state, title/subtitle, geometry, optional initial-focus selector
+ * The caller supplies controlled open/pending state, title/subtitle, geometry, optional focus options
  * and content/navigation/footer slots; Reka retains the actual portal, modal trap and dismissal lifecycle.
  * Each real opening captures its current invoker, while pending commands prevent outside/Escape closure and
  * features retain discard/unknown-result decisions. Notices use the same node/receipt and fall back to the
@@ -82,15 +82,23 @@ function preventPending(event: Event): void {
 }
 
 /**
- * Restore the connected invoker captured for this actual opening when Reka reports closing autofocus.
- * Prevent default only when that element is still connected, then focus without scrolling; missing or
- * retired invokers leave Reka's own fallback untouched. This changes presentation focus only and does
- * not reopen the dialog, navigate or decide whether a feature draft may be discarded.
+ * Restore the original invoker when Reka reports closing autofocus. A feature whose operation removes
+ * that control can supply a surviving focus target. For this opt-in restoration, leave focus where it
+ * is if it has already moved to another control outside the closing dialog.
  */
 function restoreFocus(event: Event): void {
-    if (!opener?.isConnected) return;
+    if (props.fallbackFocus && event.target instanceof HTMLElement) {
+        const focused = document.activeElement;
+        if (focused && focused !== opener && focused !== document.body && focused !== document.documentElement
+            && !event.target.contains(focused)) {
+            event.preventDefault();
+            return;
+        }
+    }
+    const target = opener?.isConnected ? opener : props.fallbackFocus?.();
+    if (!target?.isConnected) return;
     event.preventDefault();
-    opener.focus({preventScroll: true});
+    target.focus({preventScroll: true});
 }
 </script>
 
@@ -111,7 +119,7 @@ function restoreFocus(event: Event): void {
                 <header class="modal-header">
                     <div>
                         <DialogTitle as="h2" class="modal-title" :class="[{'fs-5': !compact}, titleClass]"><i v-if="titleIcon" class="bi me-2" :class="titleIcon" aria-hidden="true"></i>{{ title }}</DialogTitle>
-                        <p v-if="subtitle" class="small text-secondary mb-0 text-break">{{ subtitle }}</p>
+                        <p v-if="subtitle" class="small text-body-secondary mb-0 text-break">{{ subtitle }}</p>
                     </div>
                     <DialogClose
                         class="btn-close" :class="closeClass ?? 'btn-close-white'"

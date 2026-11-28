@@ -116,7 +116,7 @@ defineExpose(useMetadataEditorHandle(editor));
 
 <template>
     <EntityMetadataEditor ref="editor" form-id="event-metadata-form" :resource-id="eventId"
-        :resource-title="eventTitle" :disabled="disabled" :busy="busy" :active="active" :query-key="key"
+        :resource-title="eventTitle" :disabled="disabled" :busy="busy" :active="active" :footer-target="footerTarget" :query-key="key"
         :field-policy="fieldPolicy" :field-label="fieldLabel" :prepare-patch="preparePatch" :read="read" :save="save"
         @saved="emit('saved')" @close="emit('close')" @access-lost="emit('accessLost')">
         <template #default="{values, fields, pending}">

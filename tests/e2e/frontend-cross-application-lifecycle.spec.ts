@@ -194,12 +194,15 @@ test('expired browser session retires dirty Activity settings and rejects its he
     // Profile discovery is independent of session focus revalidation. Keep the
     // dirty General draft mounted while another settings panel reads privately.
     await dialog.getByRole('tab', {name: 'Access', exact: true}).click();
-    await dialog.getByRole('button', {name: 'Add person', exact: true}).first().click();
+    const access = dialog.getByRole('tabpanel', {name: 'Access', exact: true});
+    await access.getByRole('tab', {name: 'People', exact: true}).click();
+    const people = access.getByRole('tabpanel', {name: 'People', exact: true});
+    await people.getByRole('button', {name: 'Add person', exact: true}).click();
     const accessPath = `/api/v1/access/activity/${activity.id}`;
     const held = await holdRead(page, accessPath, 'POST');
     try {
         const search = page.waitForRequest(request => request.method() === 'POST' && new URL(request.url()).pathname === accessPath);
-        await dialog.locator('[data-permission-search]').fill('p10-expiry');
+        await people.locator('[data-permission-search]').fill('p10-expiry');
         await held.received;
         expect((await search).postDataJSON()).toEqual({kind: 'candidates', purpose: {kind: 'personalAdd'}, query: 'p10-expiry'});
         const cookies = await page.context().cookies();

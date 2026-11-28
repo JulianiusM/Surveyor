@@ -10,12 +10,14 @@
  */
 
 
+import type {CollectionPageDirection} from '../../../types/browser/FrontendComponentTypes';
 import type {OverviewItemsProps, OverviewItemsEmits} from '../../../types/browser/FrontendOverviewTypes';
 import {computed} from 'vue';
 import {useFrontend} from '../../app/context';
-import {isOrdinaryNavigation} from '../../composables/navigation/pageEntry';
 import StatusNotice from '../../components/feedback/StatusNotice.vue';
 import EntityCard from '../../components/entity/EntityCard.vue';
+import CollectionGrid from '../../components/navigation/CollectionGrid.vue';
+import CollectionPagination from '../../components/navigation/CollectionPagination.vue';
 
 const props = defineProps<OverviewItemsProps>();
 const emit = defineEmits<OverviewItemsEmits>();
@@ -44,21 +46,13 @@ const range = computed(() => ({
     count: count.value,
 }));
 
-/**
- * Translate an ordinary primary pager click into the supplied page intent only when all current pager guards allow it.
- * Modified/native-target/download behavior is left to the anchor. For ordinary clicks prevent
- * default even when unavailable, then require the edge's available flag, component disabled state
- * and optional navigation action admission before emitting. The parent owns URL/read commitment;
- * this handler never changes local page state or fetches data optimistically.
- */
-function followPage(event: MouseEvent, page: number, available: boolean): void {
-    if (!isOrdinaryNavigation(event)) return;
-    event.preventDefault();
-    if (available && !props.disabled && props.navigationState?.isAvailable() !== false) emit('page', page);
+/** Convert the shared admitted direction to this Overview region's ordinary page number. */
+function followPage(direction: CollectionPageDirection): void {
+    emit('page', currentPage.value + (direction === 'next' ? 1 : -1));
 }
 </script>
 <template>
-    <div v-if="view.items.length" class="row row-cols-1 row-cols-sm-2 row-cols-md-3 row-cols-lg-4 g-4">
+    <CollectionGrid v-if="view.items.length">
         <div v-for="card in view.items" :key="card.type + ':' + card.id" class="col">
             <EntityCard
                 :card="card"
@@ -77,38 +71,19 @@ function followPage(event: MouseEvent, page: number, available: boolean): void {
                 @expand="emit('expand', card)"
             />
         </div>
-    </div>
+    </CollectionGrid>
 
     <!-- Empty and filtered regions retain zero bottom spacing. Use the
          shared notice's spacing input so its default utility cannot override it. -->
     <StatusNotice v-else kind="info" no-margin>{{
         messages.t(emptyMessage)
     }}</StatusNotice>
-    <div
-        v-if="view.items.length || view.parent"
-        class="d-flex flex-wrap justify-content-between align-items-center gap-2 mt-3"
-    >
-        <span class="small text-body-secondary">{{
-            messages.t(view.parent ? 'overview.childRange' : 'overview.cardRange', range)
-        }}</span>
-        <nav
-            class="frontend-action-row"
-            :aria-label="messages.t(view.parent ? 'overview.childNavigation' : 'overview.pageNavigation')"
-        >
-            <a
-                class="btn btn-sm btn-outline-secondary" :class="{disabled: !view.hasPrevious || disabled}"
-                :aria-disabled="!view.hasPrevious || disabled || navigationState?.disabled.value"
-                :href="view.hasPrevious && !disabled ? pageHref(currentPage - 1) : undefined"
-                @click="followPage($event, currentPage - 1, view.hasPrevious)"
-                >{{ messages.t('overview.previous') }}</a
-            >
-            <a
-                class="btn btn-sm btn-outline-secondary" :class="{disabled: !view.hasNext || disabled}"
-                :aria-disabled="!view.hasNext || disabled || navigationState?.disabled.value"
-                :href="view.hasNext && !disabled ? pageHref(currentPage + 1) : undefined"
-                @click="followPage($event, currentPage + 1, view.hasNext)"
-                >{{ messages.t('overview.next') }}</a
-            >
-        </nav>
-    </div>
+    <CollectionPagination v-if="view.items.length || view.parent" links :state="navigationState"
+        :label="messages.t(view.parent ? 'overview.childNavigation' : 'overview.pageNavigation')"
+        :summary="messages.t(view.parent ? 'overview.childRange' : 'overview.cardRange', range)"
+        :previous="{label: messages.t('overview.previous'), disabled: !view.hasPrevious || disabled,
+            href: view.hasPrevious && !disabled ? pageHref(currentPage - 1) : undefined}"
+        :next="{label: messages.t('overview.next'), disabled: !view.hasNext || disabled,
+            href: view.hasNext && !disabled ? pageHref(currentPage + 1) : undefined}"
+        @navigate="followPage" />
 </template>

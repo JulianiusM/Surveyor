@@ -13,13 +13,16 @@ import type {EventInvoice} from '../../database/entities/event/EventInvoice';
 import type {EventRegistration} from '../../database/entities/event/EventRegistration';
 import type {EventInvoicePool} from '../../database/entities/event/EventInvoicePool';
 import type {ContributionSettlementPosition, EventRegistrationFinanceChange, EventRegistrationFinanceRecordChange, EventRegistrationFinanceReview,
-    PermissionContributionPool, PermissionFinanceContribution, RegistrationFinanceRemovalPredicate, SelectedFinanceContributionPage} from '../../../../types/server/FinanceContributionTypes';
+    GroupedFinanceContributionCandidate, GroupedFinanceContributionPosition, PermissionContributionPool, PermissionFinanceContribution,
+    RegistrationFinanceRemovalPredicate, SelectedFinanceContribution, SelectedFinanceContributionPage} from '../../../../types/server/FinanceContributionTypes';
 import type {ParticipantRow} from '../../../../types/server/EventTypes';
+import type {ProfileContributionPageFilter} from '../../../../types/server/UserTypes';
 import type {NormalizedPermissionReviewContributionContentContract} from '../../../../types/shared/ApiSchemas';
 
-import {isUuidIdentity, sameUuid} from '../../../../common/lib/uuid';
+import {isUuidIdentity, sameUuid, uuidKey} from '../../../../common/lib/uuid';
 import {eventPoolInvalidation, getFinanceParticipantNames, getRegistrationDefaultPools, listPools,
-    readContributionInvoices, readContributionSettlementDetails, readContributionSettlementPool} from '../../database/services/EventInvoiceService';
+    readContributionInvoices, readContributionSettlementDetails, readContributionSettlementPool, readExactContributionSettlementPool,
+    readGroupedContributionSettlementKeys} from '../../database/services/EventInvoiceService';
 import {getRegistrationsForEvent} from '../../database/services/EventService';
 import {APIError} from '../../lib/errors';
 import {invoiceAppliedTakeovers, invoiceHasAppliedTakeoverEvidence} from '../calculation/coverage';
@@ -72,19 +75,22 @@ export async function readPermissionFinanceContributions(manager: EntityManager,
 
 /** Page exact attributed invoice rows and their current parent roots without selecting any pool collections. */
 export async function readPermissionContributionInvoicePage(manager: EntityManager, profileId: string, eventId: string | undefined,
-    after: number, limit: number): Promise<SelectedFinanceContributionPage<number>> {
+    after: number, limit: number, filter: ProfileContributionPageFilter, afterPool?: string): Promise<SelectedFinanceContributionPage<number>> {
     source(manager.queryRunner?.isTransactionActive);
-    const invoices = await readContributionInvoices(manager, profileId, eventId, after, limit + 1);
-    const records = invoices.slice(0, limit).map(invoice => {
-        const registration = invoice.registration;
-        const pool = invoice.pool;
-        source(registration?.event && registration.profile && sameUuid(registration.profile.id, profileId)
-            && sameUuid(registration.profileId, profileId) && sameUuid(registration.event.id, registration.eventId)
-            && pool?.event && sameUuid(pool.id, invoice.poolId) && sameUuid(pool.event.id, registration.eventId));
-        return {event: registration.event, record: ownInvoice(registration.eventId, pool, invoice,
-            [{id: registration.id, name: registration.profile.name}], registration.id)};
-    });
+    const invoices = await readContributionInvoices(manager, profileId, eventId, after, limit + 1, filter, afterPool);
+    const records = invoices.slice(0, limit).map(invoice => selectedOwnInvoice(invoice, profileId));
     return {records, next: invoices.length > limit ? invoices[limit - 1]!.id : null};
+}
+
+/** Project only an invoice whose saved beneficiary, pool and Event match on the held snapshot. */
+function selectedOwnInvoice(invoice: EventInvoice, profileId: string): SelectedFinanceContribution {
+    const registration = invoice.registration;
+    const pool = invoice.pool;
+    source(registration?.event && registration.profile && sameUuid(registration.profile.id, profileId)
+        && sameUuid(registration.profileId, profileId) && sameUuid(registration.event.id, registration.eventId)
+        && pool?.event && sameUuid(pool.id, invoice.poolId) && sameUuid(pool.event.id, registration.eventId));
+    return {event: registration.event, record: ownInvoice(registration.eventId, pool, invoice,
+        [{id: registration.id, name: registration.profile.name}], registration.id)};
 }
 
 /**
@@ -92,10 +98,10 @@ export async function readPermissionContributionInvoicePage(manager: EntityManag
  * stored calculation and native counterpart selection with no Event-wide pool or participant read.
  */
 export async function readPermissionContributionSettlementPage(manager: EntityManager, profileId: string, eventId: string | undefined,
-    after: ContributionSettlementPosition | undefined, limit: number, locale?: string):
+    after: ContributionSettlementPosition | undefined, limit: number, filter: ProfileContributionPageFilter, locale?: string):
     Promise<SelectedFinanceContributionPage<ContributionSettlementPosition>> {
     source(manager.queryRunner?.isTransactionActive);
-    const selected = await readContributionSettlementPool(manager, profileId, eventId, after);
+    const selected = await readContributionSettlementPool(manager, profileId, eventId, after, filter);
     if (!selected) return {records: [], next: null};
     const {pool, registration, hasLater} = selected;
     const afterShare = after?.registrationId === registration.id && sameUuid(after.poolId, pool.id) ? after.afterShare ?? 0 : 0;
@@ -109,6 +115,12 @@ export async function readPermissionContributionSettlementPage(manager: EntityMa
     // An earlier page already covered this pool's participation. Do not synthesize a fallback
     // from an empty continuation window after a concurrent removal of its remaining own shares.
     if (afterShare && !pool.shares.length) return {records: [], next};
+    return {records: await selectedSettlementRecords(manager, pool, registration, locale), next};
+}
+
+/** Materialize the selected own shares and only the finance relationships used in their existing display. */
+async function selectedSettlementRecords(manager: EntityManager, pool: EventInvoicePool, registration: EventRegistration,
+    locale?: string): Promise<SelectedFinanceContribution[]> {
     const counterparts = invoiceAppliedTakeovers(pool).flatMap(pair => pair.payerRegistrationId === registration.id ? [pair.beneficiaryRegistrationId]
         : pair.beneficiaryRegistrationId === registration.id ? [pair.payerRegistrationId] : []);
     const names = await getFinanceParticipantNames(registration.eventId, manager, [registration.id, ...new Set(counterparts)]);
@@ -116,9 +128,66 @@ export async function readPermissionContributionSettlementPage(manager: EntityMa
         source(Number.isSafeInteger(row.id) && typeof row.name === 'string');
         return {id: row.id, name: row.name};
     });
-    const records = projectFinancialContributions(registration.eventId, registration.id, [pool], participants, locale)
+    source(registration.event);
+    return projectFinancialContributions(registration.eventId, registration.id, [pool], participants, locale)
         .map(record => ({event: registration.event, record}));
+}
+
+/** Merge two bounded eligible streams so each pool's invoices and obligations stay together across pages. */
+export async function readPermissionGroupedFinancePage(manager: EntityManager, profileId: string, eventId: string | undefined,
+    after: GroupedFinanceContributionPosition | undefined, limit: number, filter: ProfileContributionPageFilter,
+    locale?: string): Promise<SelectedFinanceContributionPage<GroupedFinanceContributionPosition>> {
+    source(manager.queryRunner?.isTransactionActive);
+    const invoices = await readContributionInvoices(manager, profileId, eventId, after?.kind === 'invoice' ? after.invoiceId : 0,
+        limit + 1, filter, after?.poolId, after?.kind === 'settlement');
+    const settlements = await readGroupedContributionSettlementKeys(manager, profileId, eventId, after, limit + 1, filter);
+    const candidates: GroupedFinanceContributionCandidate[] = [...invoices.map(invoice => {
+        source(isUuidIdentity(invoice.pool?.id) && Number.isSafeInteger(invoice.id) && invoice.id > 0);
+        return {kind: 'invoice' as const, poolId: uuidKey(invoice.pool.id), invoiceId: invoice.id, invoice};
+    }), ...settlements];
+    candidates.sort(compareGroupedFinancePositions);
+
+    const selected = candidates.slice(0, limit);
+    const records: SelectedFinanceContribution[] = [];
+    for (let index = 0; index < selected.length;) {
+        const item = selected[index]!;
+        if (item.kind === 'invoice') {
+            records.push(selectedOwnInvoice(item.invoice, profileId));
+            index++;
+            continue;
+        }
+
+        // Contiguous shares use one exact pool/registration graph, not a participant or Event-wide load.
+        const shareIds: number[] = [];
+        for (; index < selected.length; index++) {
+            const next = selected[index]!;
+            if (next.kind !== 'settlement' || next.poolId !== item.poolId || next.registrationId !== item.registrationId) break;
+            shareIds.push(next.shareId);
+        }
+        const {pool, registration} = await readExactContributionSettlementPool(manager, profileId, item.poolId, item.registrationId);
+        await readContributionSettlementDetails(manager, pool, registration, Math.max(0, item.shareId - 1), shareIds.length);
+        validatePool(pool, registration.eventId);
+        if (item.shareId) source(pool.shares.length === shareIds.length && pool.shares.every((row, shareIndex) => row.id === shareIds[shareIndex]));
+        else source(shareIds.length === 1 && pool.shares.length === 0);
+        const projected = await selectedSettlementRecords(manager, pool, registration, locale);
+        source(projected.length === shareIds.length);
+        records.push(...projected);
+    }
+
+    const last = candidates.length > limit ? selected.at(-1) : undefined;
+    const next = last?.kind === 'invoice' ? {kind: 'invoice' as const, poolId: last.poolId, invoiceId: last.invoiceId} : last ?? null;
     return {records, next};
+}
+
+/** Match native pool order, followed by invoices and that pool's registered responsibility keys. */
+function compareGroupedFinancePositions(first: GroupedFinanceContributionPosition, second: GroupedFinanceContributionPosition): number {
+    const pool = first.poolId.localeCompare(second.poolId);
+    if (pool) return pool;
+    if (first.kind === 'invoice' && second.kind === 'invoice') return first.invoiceId - second.invoiceId;
+    if (first.kind === 'settlement' && second.kind === 'settlement') {
+        return first.registrationId - second.registrationId || first.shareId - second.shareId;
+    }
+    return first.kind === 'invoice' ? -1 : 1;
 }
 
 /** Select the current pool label and status without rerunning its calculation. */

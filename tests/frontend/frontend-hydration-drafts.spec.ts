@@ -25,6 +25,7 @@ import type {FrontendBootstrap} from '../../src/types/shared/FrontendTypes';
 import {apiCompatibility} from '../../.generated/api/v1/policy.mjs';
 import {afterEach, describe, expect, it, vi} from 'vitest';
 import {flushFrontendPromises as flushPromises} from '../support/frontendAsync';
+import {permissionTaskForCapability} from '../../src/frontend/components/permissions/permissionRuleTasks';
 import {createSSRApp, defineComponent, h, nextTick, onMounted, ref} from 'vue';
 import {renderToString} from 'vue/server-renderer';
 import {render} from '../../src/frontend/app/entry-server';
@@ -264,9 +265,24 @@ describe('drafts entered before hydration', () => {
             const form = container.querySelector<HTMLFormElement>('main form')!;
             const capacity = form.querySelector<HTMLInputElement>('input[type="number"]')!;
             const everyone = form.querySelector<HTMLInputElement>('tbody input[type="checkbox"]')!;
-            const permissions = form.querySelectorAll<HTMLSelectElement>('select[data-creation-capability]');
             const image = form.querySelector<HTMLInputElement>('#create-header')!;
             const title = form.querySelector<HTMLInputElement>('#create-title')!;
+            form.querySelector<HTMLElement>('[data-creation-permissions] .accordion-header > button')!.click();
+            await nextTick();
+
+            /** Choose the actual task card before interacting with its sole available action. */
+            async function choosePermission(capability: string): Promise<HTMLSelectElement> {
+                form.querySelector<HTMLElement>(`[data-permission-task="${permissionTaskForCapability(capability)}"]`)!.click();
+                await nextTick();
+                return form.querySelector<HTMLSelectElement>(`select[data-creation-capability="${capability}"][data-creation-responsibility="use"]`)!;
+            }
+
+            /** Observe each opening in order without touching the draft choices. */
+            async function readPermissionValues(): Promise<string[]> {
+                const values: string[] = [];
+                for (const pair of startingPairs) values.push((await choosePermission(pair.capability)).value);
+                return values;
+            }
             if (mode === 'duplicate') {
 
                 // This branch observes copied initial values only. The create branch below owns the multipart POST witness.
@@ -274,7 +290,7 @@ describe('drafts entered before hydration', () => {
                 expect(title.value).toBe('Copied list');
                 expect(capacity.value).toBe('2');
                 expect(everyone.checked).toBe(true);
-                expect(Array.from(permissions, permission => permission.value)).toEqual(['inherit', 'inherit']);
+                expect(await readPermissionValues()).toEqual(['inherit', 'inherit']);
                 expect(image.files).toHaveLength(0);
                 expect(posts).toBe(0);
                 expect(request.mock.calls.every(([input]) => (input as Request).method === 'GET')).toBe(true);
@@ -293,7 +309,8 @@ describe('drafts entered before hydration', () => {
             everyone.checked = mode === 'create';
             everyone.dispatchEvent(new Event('change', {bubbles: true}));
             await nextTick();
-            for (const permission of permissions) {
+            for (const pair of startingPairs) {
+                const permission = await choosePermission(pair.capability);
                 permission.value = 'allow';
                 permission.dispatchEvent(new Event('change', {bubbles: true}));
                 await nextTick();
@@ -308,7 +325,7 @@ describe('drafts entered before hydration', () => {
             expect(form.querySelector('input[type="number"]')).toBe(capacity);
             expect(capacity.value).toBe('9');
             expect(everyone.checked).toBe(mode === 'create');
-            expect(Array.from(permissions, permission => permission.value)).toEqual(['allow', 'allow']);
+            expect(await readPermissionValues()).toEqual(['allow', 'allow']);
             expect(image.files?.[0]?.name).toBe('early.png');
 
             form.dispatchEvent(new Event('submit', {bubbles: true, cancelable: true}));

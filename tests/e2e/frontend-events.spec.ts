@@ -20,7 +20,7 @@ import {expect, test, type APIRequestContext, type Locator} from '@playwright/te
 import {randomUUID} from 'node:crypto';
 
 import {createE2ELogin} from '../factories/e2eCoreFactory';
-import {saveResourcePoliciesForE2E} from '../keywords/resources/commands';
+import {chooseResourceAbilityForE2E, saveResourcePoliciesForE2E} from '../keywords/resources/commands';
 import {expectUsableFrontendLayout} from '../keywords/presentation/layout';
 import {loginForE2E} from '../keywords/identity/commands';
 import {confirmFrontendEventAttendance, createFrontendEventFixture, frontendEventHeaders} from '../keywords/frontendEventE2EKeywords';
@@ -95,7 +95,7 @@ test('creates and duplicates an Event through multipart SPA commands with native
     const permissions = page.locator('[data-creation-permissions] .accordion-button');
     await expect(permissions).toHaveAttribute('aria-expanded', 'false');
     await permissions.click();
-    await expect(page.locator('#eventForm select[data-creation-capability]').first()).toBeVisible();
+    await chooseResourceAbilityForE2E(page.locator('#eventForm [data-creation-permissions]'), 'resource.read');
     await expectUsableFrontendLayout(page.locator('#eventForm'));
     await page.evaluate(() => {document.documentElement.dataset.frontendDocument = 'event-create';});
     const documentRequests: string[] = [];

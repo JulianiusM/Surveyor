@@ -91,6 +91,15 @@ function region(collection: Region['collection'], items: Region['items'] = [], h
         hasPrevious: false, hasNext: false, parent: null, items};
 }
 
+const emptyCommitments: NormalizedPermissionOwnContributionPageContract = {
+    scope: 'own-current-sources', records: [], groups: [], nextCursor: null,
+};
+
+/** Count only the independent region reads this fixture deliberately holds. */
+function isOverviewRegionRead([request]: readonly unknown[]): boolean {
+    return request instanceof Request && new URL(request.url).pathname === '/api/v1/overview';
+}
+
 /**
  * Mount the selected real Help/Overview route with controlled HTTP and optional already-confirmed bootstrap data.
  * Keep query scheduling, scoped transport, generated validation, i18next and router reuse; mark this local context
@@ -140,18 +149,29 @@ function mountedSkeleton(props: FrontendLoadingSkeleton & FrontendContentLoading
 }
 
 describe('help and overview progressive content', () => {
-    /** Observe the on-demand Overview request and stale delivery after retirement. */
-    it('loads own contributions only on opening and retires a pending Event filter on Profile change', async () => {
+    /** Observe authenticated grouped Overview reads and delayed delivery after Profile retirement. */
+    it('opens commitments by default and retires a pending private search on Profile change', async () => {
+        const nextPage = deferred<NormalizedPermissionOwnContributionPageContract>();
         const pending = deferred<NormalizedPermissionOwnContributionPageContract>();
         const record: NormalizedPermissionOwnContributionPageContract['records'][number] = {
             context: {title: 'Retained plan', ownerName: 'Host owner', mayOpen: false},
             content: {kind: 'packing-assignment', item: {itemTitle: 'Current instructions', itemDescription: 'Bring a badge'}},
         };
-        const read = vi.fn().mockResolvedValueOnce({scope: 'own-current-sources', records: [record], nextCursor: 'later'})
-            .mockResolvedValueOnce({scope: 'own-current-sources', records: [record], nextCursor: null})
-            .mockReturnValueOnce(pending.promise);
+        const scheduled: NormalizedPermissionOwnContributionPageContract = {...emptyCommitments, records: [{
+            context: {title: 'Regional calendar fixture', ownerName: null, mayOpen: false},
+            content: {kind: 'event-registration', startDate: '2030-06-02', endDate: '2030-06-03',
+                arrivalDate: '2030-06-02', departureDate: '2030-06-03', location: null},
+        }]};
+        const page: NormalizedPermissionOwnContributionPageContract = {scope: 'own-current-sources', records: [record], nextCursor: null,
+            groups: [{title: 'Retained plan', type: 'packing', count: 1}]};
+        const read = vi.fn().mockResolvedValueOnce({...page, nextCursor: 'later'})
+            .mockReturnValueOnce(nextPage.promise)
+            .mockResolvedValueOnce(page)
+            .mockReturnValueOnce(pending.promise)
+            .mockResolvedValue({scope: 'own-current-sources', records: [], groups: [], nextCursor: null});
         const profile = {id: cardId, name: 'Replacement Profile'};
         const replacement = {...session, activeProfile: profile, profiles: [profile], context: 'replacement-context-123456789'};
+        const scheduleReads: (string | null)[] = [];
         let actorContext = session.context;
         const {wrapper, context} = await mounted('/users/dashboard', async request => {
             const url = new URL(request.url);
@@ -161,32 +181,109 @@ describe('help and overview progressive content', () => {
             }
             if (url.pathname === '/api/v1/overview/contributions') {
                 const captured = request.headers.get('X-Surveyor-Context') ?? actorContext;
+                if (url.searchParams.has('scheduledFrom')) {
+                    scheduleReads.push(captured);
+                    return json(scheduled, 200, captured);
+                }
                 return json(await read(Object.fromEntries(url.searchParams)), 200, captured);
             }
             return json(region(url.searchParams.get('collection') === 'owner' ? 'owner' : 'participant'), 200, actorContext);
         });
         const toggle = wrapper.get('[data-permission-own-toggle]');
-        expect(read).not.toHaveBeenCalled();
-        await toggle.trigger('click');
         await flushPromises();
+        expect(toggle.attributes('aria-expanded')).toBe('true');
+        expect(wrapper.get('#overview-own-contributions').isVisible()).toBe(true);
+        expect(scheduleReads).toHaveLength(1);
+        const panel = wrapper.get('[data-permission-contribution-panel]');
+        expect(panel.get('[role="tab"][aria-selected="true"]').text()).toBe('Schedule');
+        expect(panel.get('h3').text()).toBe('Sunday, 2 June 2030');
+        context.locale.value = 'de';
+        await flushPromises();
+        expect(panel.get('h3').text()).toBe('Sonntag, 2. Juni 2030');
+        context.locale.value = 'en';
+        await flushPromises();
+        await panel.findAll('[role="tab"]').find(tab => tab.text() === 'All saved')!.trigger('click');
+        await flushPromises();
+        expect(read.mock.calls[0]![0]).toEqual({groupBy: 'entity', archived: 'exclude'});
+        const pager = wrapper.get('nav[aria-label="Contribution pages"]');
+        await pager.findAll('button').find(button => button.text() === 'Next')!.trigger('click');
+        await flushPromises();
+        expect(read.mock.calls[1]![0]).toEqual({groupBy: 'entity', archived: 'exclude', cursor: 'later'});
+        expect(pager.findAll('button').map(button => button.attributes('aria-busy'))).toEqual(['false', 'true']);
+        expect(pager.element.isConnected).toBe(true);
         expect(wrapper.get('[data-permission-own-contributions]').text()).toContain('Bring a badge');
-        expect(wrapper.get('[data-permission-own-contributions]').find('a').exists()).toBe(false);
-        await wrapper.get('[data-permission-contribution-next]').trigger('click');
+        nextPage.resolve(page);
         await flushPromises();
-        expect(read.mock.calls[1]![0]).toMatchObject({cursor: 'later'});
-        await wrapper.get('[data-permission-contribution-event]').setValue('/event/' + cardId);
-        await wrapper.get('[data-permission-contribution-panel] form').trigger('submit');
+        await wrapper.get('#overview-own-contributions-heading + button[aria-label="Refresh"]').trigger('click');
         await flushPromises();
-        expect(read.mock.calls[2]![0]).toMatchObject({eventId: cardId});
+        expect(read.mock.calls[2]![0]).toEqual({groupBy: 'entity', archived: 'exclude', cursor: 'later'});
+        const contributions = wrapper.get('[data-permission-own-contributions]');
+        expect(contributions.get('h3').text()).toBe('Retained plan');
+        expect(contributions.get('article').text()).toContain('Current instructions');
+        expect(contributions.find('details').exists()).toBe(false);
+        expect(contributions.text()).toContain('Bring a badge');
+        expect(contributions.text()).not.toContain('Host owner');
+        expect(contributions.find('a').exists()).toBe(false);
+        await panel.get('input[type="search"]').setValue('instructions');
+        await panel.get('form').trigger('submit');
+        await flushPromises();
+        expect(read.mock.calls[3]![0]).toEqual({groupBy: 'entity', archived: 'exclude', q: 'instructions'});
         try {
             await context.refreshSession(true);
             expect(context.session.value?.activeProfile?.id).toBe(profile.id);
         } finally {
-            pending.resolve({scope: 'own-current-sources', records: [record], nextCursor: null});
+            pending.resolve(page);
         }
         await flushPromises();
-        expect(wrapper.find('[data-permission-contribution-panel]').exists()).toBe(false);
+        expect(read).toHaveBeenCalledTimes(4);
+        expect(scheduleReads.at(-1)).toBe(replacement.context);
+        expect(wrapper.get('#overview-own-contributions').isVisible()).toBe(true);
         expect(wrapper.text()).not.toContain('Bring a badge');
+    });
+
+    it('restarts a stale By Event page with the same filters and fresh placement', async () => {
+        const replacement = deferred<Response>();
+        const requests: (string | null)[] = [];
+        const first: NormalizedPermissionOwnContributionPageContract = {
+            scope: 'own-current-sources', nextCursor: 'previous-placement',
+            sections: [{title: 'Previously admitted Event', startDate: '2027-06-01', count: 1}],
+            groups: [{title: 'Workshop list', type: 'packing', count: 1}], records: [{
+                context: {title: 'Workshop list', ownerName: null, mayOpen: false},
+                content: {kind: 'packing-assignment', item: {itemTitle: 'Previously grouped supplies', itemDescription: null}},
+            }],
+        };
+        const current: NormalizedPermissionOwnContributionPageContract = {...first, sections: [{count: 1}], nextCursor: null};
+        const {wrapper} = await mounted('/users/dashboard', async request => {
+            const url = new URL(request.url);
+            if (url.pathname !== '/api/v1/overview/contributions') {
+                return json(region(url.searchParams.get('collection') === 'owner' ? 'owner' : 'participant'));
+            }
+            if (url.searchParams.get('groupBy') !== 'event' || url.searchParams.get('q') !== 'supplies') return json(emptyCommitments);
+            expect(url.searchParams.get('archived')).toBe('exclude');
+            const cursor = url.searchParams.get('cursor');
+            requests.push(cursor);
+            if (cursor === 'previous-placement') return json({...problem, status: 412, code: 'PRECONDITION_FAILED',
+                messageKey: 'api:errors.PRECONDITION_FAILED'}, 412);
+            return requests.length === 1 ? json(first) : replacement.promise;
+        });
+        const panel = wrapper.get('[data-permission-contribution-panel]');
+        await panel.findAll('[role="tab"]').find(tab => tab.text() === 'By Event')!.trigger('click');
+        await panel.get('input[type="search"]').setValue('supplies');
+        await panel.get('form').trigger('submit');
+        await flushPromises();
+        expect(panel.text()).toContain('Previously admitted Event');
+        try {
+            const pager = panel.get('nav[aria-label="Contribution pages"]');
+            await pager.findAll('button').find(button => button.text() === 'Next')!.trigger('click');
+            await flushPromises();
+            expect(requests).toEqual([null, 'previous-placement', null]);
+            expect(panel.text()).not.toContain('Previously admitted Event');
+        } finally { replacement.resolve(json(current)); }
+        await flushPromises();
+        expect(panel.text()).toContain('Other commitments');
+        expect(panel.text()).toContain('Previously grouped supplies');
+        expect(panel.get('input[type="search"]').element).toHaveProperty('value', 'supplies');
+        expect(panel.find('nav[aria-label="Contribution pages"]').exists()).toBe(false);
     });
 
     it('refreshes and translates healthy Help without owning scroll or releasing the search draft', async () => {
@@ -474,17 +571,19 @@ describe('help and overview progressive content', () => {
 
         /** Select independent owner/participant response lifetimes from the actual collection query, without implementing region readiness. */
         function readRegion(request: Request): Promise<Response> {
-            return new URL(request.url).searchParams.get('collection') === 'owner' ? owner.promise : participantRead;
+            const url = new URL(request.url);
+            if (url.pathname === '/api/v1/overview/contributions') return Promise.resolve(json(emptyCommitments));
+            return url.searchParams.get('collection') === 'owner' ? owner.promise : participantRead;
         }
         const {wrapper, context, request} = await mounted('/users/dashboard', readRegion);
         const ownerView = wrapper.get('[data-collection="owner"][data-region="main"]');
         const participantView = wrapper.get('[data-collection="participant"][data-region="main"]');
         const participantForm = participantView.get('form');
-        const participantHeading = wrapper.findAll('.entity-overview > .accordion-header')[0]!;
-        const participantRefresh = participantHeading.get<HTMLButtonElement>('button[aria-label="Refresh"]');
+        const participantRefreshSelector = 'button[aria-controls="overview-participant"] + button[aria-label="Refresh"]';
+        const participantRefresh = wrapper.get<HTMLButtonElement>(participantRefreshSelector);
         const input = participantView.get<HTMLInputElement>('input[type="search"]');
         input.element.focus();
-        expect(request).toHaveBeenCalledTimes(2);
+        expect(request.mock.calls.filter(isOverviewRegionRead)).toHaveLength(2);
         expect(wrapper.findAll('[data-loading-skeleton="cards"]')).toHaveLength(2);
         expect(ownerView.attributes('aria-busy')).toBe('false');
         expect(participantView.attributes('aria-busy')).toBe('false');
@@ -510,7 +609,7 @@ describe('help and overview progressive content', () => {
         // The same Refresh stays in the existing collection heading. Empty
         // membership adds neither a repeated visible title nor a control row.
         expect(participantView.get('form').element).toBe(participantForm.element);
-        expect(participantHeading.get('button[aria-label="Refresh"]').element).toBe(participantRefresh.element);
+        expect(wrapper.get(participantRefreshSelector).element).toBe(participantRefresh.element);
         expect(participantForm.findAll('button')).toHaveLength(0);
         expect(participantForm.classes()).not.toContain('mb-3');
         expect(participantForm.get('h3').classes()).toContain('visually-hidden');
@@ -529,7 +628,7 @@ describe('help and overview progressive content', () => {
         await flushPromises();
         expect(participantView.text()).toContain(card.title);
         expect(participantView.find('input[type="search"]').exists()).toBe(true);
-        expect(participantHeading.get('button[aria-label="Refresh"]').element).toBe(participantRefresh.element);
+        expect(wrapper.get(participantRefreshSelector).element).toBe(participantRefresh.element);
         expect(document.activeElement).toBe(participantRefresh.element);
     });
 
@@ -539,11 +638,13 @@ describe('help and overview progressive content', () => {
 
         /** Keep hidden/main response settlement independent so opening hidden content need not wait for unrelated main counts. */
         function readRegion(request: Request): Promise<Response> {
-            return new URL(request.url).searchParams.get('region') === 'hidden' ? hidden.promise : main.promise;
+            const url = new URL(request.url);
+            if (url.pathname === '/api/v1/overview/contributions') return Promise.resolve(json(emptyCommitments));
+            return url.searchParams.get('region') === 'hidden' ? hidden.promise : main.promise;
         }
         const {wrapper, context, request} = await mounted('/users/dashboard?owner_hidden_open=1', readRegion);
         const hiddenView = wrapper.get('[data-collection="owner"][data-region="hidden"]');
-        expect(request).toHaveBeenCalledTimes(3);
+        expect(request.mock.calls.filter(isOverviewRegionRead)).toHaveLength(3);
         expect(hiddenView.find('[data-loading-skeleton="cards"]').exists()).toBe(true);
         expect(wrapper.find('[data-collection="participant"][data-region="hidden"]').exists()).toBe(false);
         const emptyHidden = {...region('owner', [card]), region: 'hidden' as const, regionEntities: 0,

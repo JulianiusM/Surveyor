@@ -1,17 +1,19 @@
 <script setup lang="ts">
-/** Present a single staged offer to its current receiving Profile and own only its explicit confirmation. */
+/** Present the current Profile's staged offer, then let the existing scoped command confirm it explicitly. */
 import type {NormalizedPermissionLinkClaimPreviewContract, NormalizedPermissionLinkClaimResultContract} from '../../../types/shared/ApiSchemas';
 import type {PermissionLinkClaimProps} from '../../../types/browser/FrontendPermissionLinkTypes';
 import type {FrontendRequestScope, FrontendValueGetter} from '../../../types/browser/FrontendUiTypes';
-import {computed, onBeforeUnmount, ref, shallowRef, watch} from 'vue';
+import {computed, nextTick, onBeforeUnmount, ref, shallowRef, watch} from 'vue';
 import {useRoute} from 'vue-router';
 import {frontendDocumentUrl} from '../../../common/lib/frontendIdentity';
 import {sameUuid} from '../../../common/lib/uuid';
-import {permissionPairKey} from '../../../common/lib/permissionIdentifiers';
 import {useFrontend} from '../../app/context';
 import {ApiFailure, ObsoleteRequestError} from '../../app/transport/errors';
 import {useCommand, useCommandReview} from '../../composables/commands/command';
+import ActionButton from '../feedback/ActionButton.vue';
 import CommandFeedback from '../feedback/CommandFeedback.vue';
+import StatusNotice from '../feedback/StatusNotice.vue';
+import PermissionActionSummary from './PermissionActionSummary.vue';
 import PermissionCapabilityText from './PermissionCapabilityText.vue';
 import PermissionChangeReview from './PermissionChangeReview.vue';
 
@@ -29,6 +31,7 @@ const current = computed(() => active.value && props.source === source && receiv
 const preview = shallowRef<NormalizedPermissionLinkClaimPreviewContract | null>(null);
 const result = shallowRef<NormalizedPermissionLinkClaimResultContract | null>(null);
 const unavailable = ref(false);
+const previewHeading = ref<HTMLElement | null>(null);
 let reviewGeneration = 0;
 
 const command = useCommand(readCurrent, true, {dirty: () => false, recoveryEligible: () => current.value,
@@ -41,6 +44,7 @@ const settingText = {
     allow: 'permissions.linkClaim.alreadyAllowed',
     deny: 'permissions.linkClaim.protectedDeny',
 } as const;
+const {messages} = context;
 
 watch(current, eligible => { if (!eligible) retire(); }, {flush: 'sync'});
 watch(() => context.locale.value, clearPreview, {flush: 'sync'});
@@ -90,9 +94,17 @@ function readCurrent(): Promise<void> {
 }
 
 /** Start one explicit review read or recover its current authenticated scope through the shared command owner. */
-async function review(): Promise<void> {
+async function review(event: MouseEvent): Promise<void> {
     if (!current.value || busy.value || command.uncertain.value || result.value) return;
+    const trigger = event.currentTarget;
+    const hadFocus = trigger === document.activeElement;
     await command.recover(readPreview);
+
+    // Replace the originating focus only if it still belongs to Review or the removed button left it on the body.
+    await nextTick();
+    if (hadFocus && current.value && preview.value && (document.activeElement === trigger || document.activeElement === document.body)) {
+        previewHeading.value?.focus();
+    }
 }
 
 /** Submit the currently displayed receiver's review token once and publish only an owned confirmed result. */
@@ -109,31 +121,45 @@ async function confirm(): Promise<void> {
 </script>
 
 <template>
-    <section v-if="current" data-permission-link-claim>
+    <section v-if="current" class="vstack gap-3" data-permission-link-claim>
         <CommandFeedback :feedback="command.feedback" />
-        <template v-if="command.uncertain.value">
-            <button type="button" :disabled="busy" @click="unknown.inspect">{{ context.messages.value.t('permissions.linkClaim.inspect') }}</button>
-            <button type="button" :disabled="busy || !unknown.inspected.value" @click="unknown.acknowledge">{{ context.messages.value.t('permissions.linkClaim.acknowledge') }}</button>
-        </template>
-        <p v-else-if="result" role="status">
-            {{ context.messages.value.t(result.applied.length ? 'permissions.linkClaim.applied' : 'permissions.linkClaim.unchanged') }}
-        </p>
-        <button v-else-if="!preview" type="button" :disabled="busy" @click="review">{{ context.messages.value.t('permissions.linkClaim.review') }}</button>
-        <p v-if="unavailable">{{ context.messages.value.t('permissions.linkClaim.unavailable') }}</p>
-        <form v-if="preview" @submit.prevent="confirm">
-            <h3>{{ context.messages.value.t('permissions.linkClaim.receiving', {name: preview.receivingProfile.name}) }}</h3>
-            <ul>
-                <li v-for="setting in preview.selectedSettings" :key="permissionPairKey(setting.capability, setting.responsibility)">
-                    <PermissionCapabilityText :capability="setting.capability"
-                        :responsibility-label="responsibilityLabels[setting.responsibility]" />
-                    <div>{{ context.messages.value.t(settingText[setting.value]) }}</div>
-                </li>
-            </ul>
+        <div v-if="command.uncertain.value" class="frontend-action-row">
+            <ActionButton variant="outline-light" :pending="busy" @click="unknown.inspect">{{ messages.t('permissions.linkClaim.inspect') }}</ActionButton>
+            <ActionButton variant="outline-light" :disabled="busy || !unknown.inspected.value" @click="unknown.acknowledge">
+                {{ messages.t('permissions.linkClaim.acknowledge') }}
+            </ActionButton>
+        </div>
+        <StatusNotice v-else-if="result" :kind="result.applied.length ? 'success' : 'info'" no-margin>
+            {{ messages.t(result.applied.length ? 'permissions.linkClaim.applied' : 'permissions.linkClaim.unchanged') }}
+        </StatusNotice>
+        <div v-else-if="!preview" class="vstack gap-3">
+            <StatusNotice v-if="unavailable" kind="warning" no-margin>{{ messages.t('permissions.linkClaim.unavailable') }}</StatusNotice>
+            <p v-else-if="!command.pending.value" class="text-body-secondary mb-0">{{ messages.t('permissions.linkClaim.intro') }}</p>
+            <div class="frontend-action-row">
+                <ActionButton :pending="busy" @click="review">
+                    {{ messages.t(command.pending.value ? 'permissions.linkClaim.applying' : 'permissions.linkClaim.review') }}
+                </ActionButton>
+            </div>
+        </div>
+        <form v-if="preview" class="vstack gap-3" @submit.prevent="confirm">
+            <div class="card bg-dark border-secondary">
+                <h2 ref="previewHeading" class="card-header h5 text-break mb-0" tabindex="-1">
+                    {{ messages.t('permissions.linkClaim.receiving', {name: preview.receivingProfile.name}) }}
+                </h2>
+                <div class="card-body">
+                    <PermissionActionSummary :pairs="preview.selectedSettings">
+                        <template #title="{capability, title}"><PermissionCapabilityText :capability="capability" :title="title" /></template>
+                        <template #default="{pair}">{{ messages.t(settingText[pair.value]) }}</template>
+                    </PermissionActionSummary>
+                </div>
+            </div>
             <PermissionChangeReview :report="preview.consequences" :presentation="presentation" :effective-labels="effectiveLabels"
                 :responsibility-labels="responsibilityLabels" />
-            <button type="submit" :disabled="busy || command.uncertain.value">
-                {{ context.messages.value.t('permissions.linkClaim.confirm', {name: preview.receivingProfile.name}) }}
-            </button>
+            <div class="frontend-action-row">
+                <ActionButton type="submit" :disabled="busy || command.uncertain.value">
+                    {{ messages.t('permissions.linkClaim.confirm', {name: preview.receivingProfile.name}) }}
+                </ActionButton>
+            </div>
         </form>
     </section>
 </template>

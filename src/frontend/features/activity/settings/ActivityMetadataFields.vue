@@ -96,6 +96,7 @@ defineExpose(useMetadataEditorHandle(editor));
         :disabled="disabled"
         :busy="busy"
         :active="active"
+        :footer-target="footerTarget"
         :query-key="key"
         :field-policy="fieldPolicy"
         :field-label="fieldLabel"

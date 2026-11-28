@@ -17,11 +17,10 @@
 
 
 import type {EntityCardContract, OverviewRegionContract, OverviewVisibilityInputContract} from '../../../types/shared/ApiSchemas';
-import type {OverviewRegionEmits, OverviewRegionPendingRemovalTypeId, OverviewRegionPendingFocusKeyScope, OverviewRegionReturnPositionEventIdFilters, OverviewRegionLastConfirmedScopeData, OverviewRegionDeniedReadScopeError, OverviewRegionReadTargetSignal, OverviewQuery as Query, OverviewNavigationAction as NavigationAction, OverviewNavigationRead as NavigationRead, FrontendOverviewRegionProps, FrontendOverviewQueryField} from '../../../types/browser/FrontendOverviewTypes';
+import type {OverviewRegionEmits, OverviewRegionPendingRemovalTypeId, OverviewRegionPendingFocusKeyScope, OverviewRegionReturnPositionEventIdFilters, OverviewRegionLastConfirmedScopeData, OverviewRegionDeniedReadScopeError, OverviewRegionReadTargetSignal, OverviewQuery as Query, OverviewNavigationAction as NavigationAction, OverviewNavigationRead as NavigationRead, FrontendOverviewRegionProps, FrontendOverviewQueryField, OverviewToolbarFilter, OverviewToolbarMatch} from '../../../types/browser/FrontendOverviewTypes';
 import type {FrontendEntityCardInteraction, FrontendRequestScope, FrontendAsyncOperation} from '../../../types/browser/FrontendUiTypes';
 import type {LocationQuery, NavigationFailure, RouteLocationNormalized} from 'vue-router';
 
-import {parameterFieldAttributes} from '../../../../.generated/api/v1/policy.mjs';
 import {computed, nextTick, onBeforeUnmount, ref, shallowRef, toRaw, watch} from 'vue';
 import {isNavigationFailure, useRoute, useRouter} from 'vue-router';
 import {useQuery} from '@tanstack/vue-query';
@@ -48,14 +47,13 @@ import {
     observeQueryReads, refetchFreshQueries, refetchFreshQuery, retireQueryFamily, useQueryAdmission,
     useQueryInvalidation,
 } from '../../app/queries/queryCache';
-import ActionButton from '../../components/feedback/ActionButton.vue';
 import RefreshButton from '../../components/feedback/RefreshButton.vue';
 import StatusNotice from '../../components/feedback/StatusNotice.vue';
 import CommandFeedback from '../../components/feedback/CommandFeedback.vue';
 import LoadingSkeleton from '../../components/feedback/LoadingSkeleton.vue';
-import AppNavigationDropdown from '../../components/shell/AppNavigationDropdown.vue';
 import EntityCard from '../../components/entity/EntityCard.vue';
 import OverviewItems from './OverviewItems.vue';
+import OverviewToolbar from './OverviewToolbar.vue';
 
 const props = withDefaults(defineProps<FrontendOverviewRegionProps>(), {active: true});
 const emit = defineEmits<OverviewRegionEmits>();
@@ -245,6 +243,21 @@ const filterTypes = computed(() => {
 // remains available independently, so this region can recover new remote content.
 const showSearchControls = computed(() => Boolean(!displayed.value || displayed.value.regionEntities || displayed.value.q
     || displayed.value.type !== 'all' || searchPending.value || search.value));
+const toolbarFilters = computed<OverviewToolbarFilter[]>(() => [{key: 'type', label: messages.value.t('overview.filterType'),
+    value: query.value.type ?? 'all', defaultValue: 'all', name: prefix.value + 'type',
+    options: [{value: 'all', label: messages.value.t('overview.allTypes')},
+        ...filterTypes.value.map(value => ({value, label: messages.value.t(`overview.types.${value}`)}))]}]);
+
+/** Publish a filtered count from the admitted collection or the selected Event's admitted children. */
+const toolbarMatch = computed<OverviewToolbarMatch | undefined>(() => {
+    const view = displayed.value;
+    if (!view || pendingRead.value || failedRead.value || readError.value || (!view.q && view.type === 'all')) return;
+    if (searchPending.value && search.value.trim() !== view.q) return;
+    if (view.q !== (query.value.q?.trim() ?? '') || view.type !== (query.value.type ?? 'all')
+        || view.eventId !== (query.value.eventId?.toLowerCase() ?? null)) return;
+    const count = view.parent ? view.parent.children?.matching : view.matchingEntities;
+    return count === undefined ? undefined : {kind: 'entity', count};
+});
 
 // Cards retain their identity when an equal JSON result is structurally shared.
 // An actual readable response supplies its successful-read timestamp and an
@@ -665,12 +678,7 @@ function followNavigation(event: MouseEvent, values: Record<string, string | und
  */
 function navigationKey(parameters: Query): string {
     return JSON.stringify([parameters.q || '', parameters.type || 'all', parameters.page || '1',
-    parameters.childPage || '1', parameters.eventId || '', parameters.accessPage || '1']);
-}
-
-/** Page through the separately qualified manager list while retaining ordinary card navigation. */
-function pageAccess(page: number): void {
-    void navigate({accessPage: page > 1 ? String(page) : undefined}, 'push', 'page');
+        parameters.childPage || '1', parameters.eventId || '']);
 }
 
 /**
@@ -733,8 +741,7 @@ async function deliverNavigation(read: NavigationRead): Promise<void> {
         // validated projection under its canonical key so the observer needs no extra GET.
         const canonical = {...read.parameters, q: result.q || undefined, type: result.type === 'all' ? undefined : result.type,
             page: result.page > 1 ? String(result.page) : undefined,
-            childPage: result.childPage > 1 ? String(result.childPage) : undefined, eventId: result.eventId || undefined,
-            accessPage: result.accessPagination && result.accessPagination.page > 1 ? String(result.accessPagination.page) : undefined};
+            childPage: result.childPage > 1 ? String(result.childPage) : undefined, eventId: result.eventId || undefined};
         if (JSON.stringify(canonical) !== JSON.stringify(read.parameters))
             context.queryClient.setQueryData(overviewKeys.region(read.scope.context, read.scope.locale, canonical), result);
         read.parameters = canonical;
@@ -786,7 +793,7 @@ function targetQuery(parameters: Query): LocationQuery {
     // Start from current/pending whole-page navigation, then replace only this prefix.
     const result = navigationQuery({});
     const values = {q: parameters.q, type: parameters.type, page: parameters.page,
-        childPage: parameters.childPage, event: parameters.eventId, accessPage: parameters.accessPage};
+        childPage: parameters.childPage, event: parameters.eventId};
     for (const [name, value] of Object.entries(values)) {
         if (value === undefined) delete result[prefix.value + name];
         else result[prefix.value + name] = String(value);
@@ -1017,68 +1024,21 @@ function page(next: number): void {
                      progressive search controls mounted. An empty unfiltered region keeps
                      Refresh through this same command/read owner. Its form and heading
                      remain mounted across empty/populated transitions. -->
-                <form
-                    class="d-flex flex-wrap gap-2 align-items-center"
+                <OverviewToolbar
                     :class="{'mb-3': showSearchControls || !$slots.header}"
-                    method="get" :action="frontendOverviewPath"
-                    @submit.prevent="submitSearch"
+                    :title="title" :search="search" :filters="toolbarFilters" :match="toolbarMatch"
+                    :state="navigationAction" :show-search="showSearchControls"
+                    :action="frontendOverviewPath" :search-name="prefix + 'q'" :fields="searchQueryFields"
+                    @edit="editSearch" @search="submitSearch" @filter="(_key, value) => filterType(value)"
                 >
 
                     <!-- Keep this navigation focus target visually hidden;
                          the existing collection heading already names empty membership. -->
                     <h3 class="js-overview-heading visually-hidden mb-0" tabindex="-1">{{ title }}</h3>
-                    <template v-if="showSearchControls">
-                        <input v-for="[name, value] in searchQueryFields" :key="name" type="hidden" :name="name" :value="value" />
-                        <div class="input-group input-group-sm" style="max-width: 320px">
-                            <span class="input-group-text"><i class="bi bi-search" aria-hidden="true"></i></span
-                            ><input
-                                :value="search"
-                                @input="editSearch"
-                                :name="prefix + 'q'"
-                                class="form-control"
-                                type="search"
-                                :maxlength="parameterFieldAttributes.getOverview.query.q.maxLength"
-                                :aria-label="
-                                    messages.t('overview.collectionSearch', {
-                                        title: title.toLocaleLowerCase(context.locale.value),
-                                    })
-                                "
-                                :placeholder="
-                                    messages.t('overview.collectionSearch', {
-                                        title: title.toLocaleLowerCase(context.locale.value),
-                                    }) + '…'
-                                "
-                            />
-                        </div>
-                        <ActionButton type="submit" class="btn-sm" variant="outline-secondary" :state="navigationAction"
-                            :name="prefix + 'type'" :value="query.type ?? 'all'">{{
-                            messages.t('overview.search')
-                        }}</ActionButton>
-
-                        <!-- Preserve the Filter disclosure and ordinary type submit buttons.
-                             Search stays first in DOM order so Enter retains the current type. The
-                             shared disclosure owns dismissal/focus; this region owns URL selection. -->
-                        <AppNavigationDropdown :navigation="false" menu-tag="ul"
-                            :label="messages.t('overview.filter')"
-                            trigger-class="btn btn-outline-secondary btn-sm dropdown-toggle">
-                            <li>
-                                <button class="dropdown-item" type="submit" :name="prefix + 'type'"
-                                    value="all" data-type="all" :aria-pressed="(query.type ?? 'all') === 'all'" :disabled="navigationAction.disabled.value"
-                                    @click.prevent="filterType('all')">{{ messages.t('overview.allTypes') }}</button>
-                            </li>
-                            <li><hr class="dropdown-divider" /></li>
-                            <li v-for="type in filterTypes" :key="type">
-                                <button class="dropdown-item" type="submit" :name="prefix + 'type'"
-                                    :value="type" :data-type="type" :aria-pressed="query.type === type" :disabled="navigationAction.disabled.value"
-                                    @click.prevent="filterType(type)">{{ messages.t(`overview.types.${type}`) }}</button>
-                            </li>
-                        </AppNavigationDropdown>
-                        <span v-if="displayed" class="small text-body-secondary" aria-live="polite">{{
-                            messages.t('overview.matching', {count: displayed.matchingEntities})
-                        }}</span>
+                    <template #trailing>
+                        <RefreshButton v-if="!$slots.header" class="ms-auto" show-label :state="refreshAction" @refresh="refreshOverview" />
                     </template>
-                    <RefreshButton v-if="!$slots.header" class="ms-auto" show-label :state="refreshAction" @refresh="refreshOverview" />
-                </form>
+                </OverviewToolbar>
                 <LoadingSkeleton v-if="initialLoading" variant="cards" :rows="4" />
                 <template v-if="displayed">
                     <template v-if="displayed.parent">
@@ -1152,23 +1112,6 @@ function page(next: number): void {
                         @expand="expand"
                         @page="page"
                     />
-                    <!-- The host supplies direct Access shortcuts for readable resources. -->
-                    <ul v-if="openPreparedAccess && displayed.accessEntries?.length" class="list-group list-group-flush">
-                        <li v-for="entry in displayed.accessEntries" :key="entry.resource.resourceType + ':' + entry.resource.resourceId"
-                            class="list-group-item d-flex justify-content-between align-items-center gap-2">
-                            <span>{{ entry.title }}</span>
-                            <ActionButton :disabled="actionsBlocked" @click="openPreparedAccess(entry.resource)">
-                                {{ messages.t('permissions.openAccess') }}
-                            </ActionButton>
-                        </li>
-                    </ul>
-                    <!-- The prepared host reads this separate page without changing ordinary Overview filters or page history. -->
-                    <div v-if="openPreparedAccess && displayed.accessPagination" class="d-flex gap-2">
-                        <ActionButton v-if="displayed.accessPagination.hasPrevious" :disabled="actionsBlocked"
-                            @click="pageAccess(displayed.accessPagination.page - 1)">{{ messages.t('overview.previous') }}</ActionButton>
-                        <ActionButton v-if="displayed.accessPagination.hasNext" :disabled="actionsBlocked"
-                            @click="pageAccess(displayed.accessPagination.page + 1)">{{ messages.t('overview.next') }}</ActionButton>
-                    </div>
                 </template>
             </section>
             <slot />

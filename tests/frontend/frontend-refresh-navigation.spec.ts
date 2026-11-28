@@ -9,6 +9,7 @@ import type {
     EventPickerOptionContract,
     EventPickerOptionsContract,
     HelpPageDataContract,
+    NormalizedPermissionOwnContributionPageContract,
     OverviewCardContract,
     OverviewRegionContract,
     PackingListViewContract,
@@ -39,6 +40,7 @@ import {useOverviewApi} from '../../src/frontend/features/overview/api';
 import HelpPage from '../../src/frontend/features/help/HelpPage.vue';
 import PackingPage from '../../src/frontend/features/packing/PackingPage.vue';
 import EventPicker from '../../src/frontend/components/forms/EventPicker.vue';
+import PermissionOwnContributions from '../../src/frontend/components/permissions/PermissionOwnContributions.vue';
 import OverviewRegion from '../../src/frontend/features/overview/OverviewRegion.vue';
 import OverviewPage from '../../src/frontend/features/overview/OverviewPage.vue';
 import OverviewCard from '../../src/frontend/components/entity/EntityCard.vue';
@@ -208,7 +210,7 @@ describe('Overview Packing lifecycle actions', () => {
         let current = session;
         let requestedGuestManaged = false;
 
-        /** Deliver ordinary cards and a readable Access shortcut from the current Session and exact collection. */
+        /** Deliver ordinary cards and the compatible Access fields for the current Session and requested collection. */
         async function readDuplicateAvailability(request: Request): Promise<Response> {
             const actor = current;
             const url = new URL(request.url);
@@ -227,14 +229,18 @@ describe('Overview Packing lifecycle actions', () => {
                     availableTypes: managed ? ['packing', 'activity'] : ['packing'], pageSize: 24,
                     totalEntities: items.length, regionEntities: items.length, matchingEntities: items.length,
                     totalCards: items.length, hasNext: false, items,
-                    ...(managed && isGuest ? {accessEntries: [{title: schedule.title,
-                        resource: {resourceType: 'activity' as const, resourceId: schedule.id}}]} : {})};
+                    ...(managed && isGuest ? {
+                        accessEntries: [{title: schedule.title,
+                            resource: {resourceType: 'activity' as const, resourceId: schedule.id}}],
+                        accessPagination: {page: 1, hasPrevious: false, hasNext: true},
+                    } : {})};
             }
             return new Response(JSON.stringify(projection), {headers: {'Content-Type': 'application/json',
                 'X-Surveyor-Context': actor.context}});
         }
 
-        const {wrapper, context, router, request} = await mounted(OverviewPage, {}, readDuplicateAvailability);
+        const {wrapper, context, router, request} = await mounted(OverviewPage, {}, readDuplicateAvailability,
+            '/users/dashboard?owner_main_accessPage=retired');
         const duplicateLink = `a[href="${equipment.url}/duplicate"]`;
         const managed = () => wrapper.get('[data-collection="owner"][data-region="main"]');
         expect(managed().get(duplicateLink).text()).toBe('Duplicate');
@@ -259,10 +265,15 @@ describe('Overview Packing lifecycle actions', () => {
         expect(blocked.attributes('type')).toBe('button');
         expect(blocked.attributes('title')).toBe(reason);
         expect(blocked.get(`#${blocked.attributes('aria-describedby')}`).text()).toBe(reason);
-        expect(managed().get('article[data-type="activity"]').find(duplicateAction).exists()).toBe(false);
+        const scheduleCard = managed().get('article[data-type="activity"]');
+        expect(scheduleCard.find(duplicateAction).exists()).toBe(false);
         expect(wrapper.get('[data-collection="participant"] article').find(duplicateAction).exists()).toBe(false);
-        expect(managed().get('li.list-group-item').text()).toContain(schedule.title);
-        expect(managed().get('li.list-group-item').find(duplicateAction).exists()).toBe(false);
+
+        // The older URL and compatible wire fields do not create another navigation surface.
+        expect(scheduleCard.get(`a[href="${schedule.url}"]`).text()).toContain(schedule.title);
+        expect(managed().text().split(schedule.title)).toHaveLength(2);
+        expect(managed().findAll('button').some(button => button.text() === context.messages.value.t('overview.next'))).toBe(false);
+        expect(request.mock.calls.some(([input]) => new URL((input as Request).url).searchParams.has('accessPage'))).toBe(false);
         expect(wrapper.find(duplicateLink).exists()).toBe(false);
         await blocked.trigger('click');
         expect(router.currentRoute.value.path).toBe('/users/dashboard');
@@ -616,7 +627,9 @@ describe('visible resource recovery', () => {
         /** Both production regions retain their own delivered data. Only HTTP
          * completion is held, so their shared family reconciliation remains real. */
         async function readIndependentRegions(request: Request): Promise<Response> {
-            const collection = new URL(request.url).searchParams.get('collection') === 'participant' ? 'participant' : 'owner';
+            const url = new URL(request.url);
+            if (url.pathname === '/api/v1/overview/contributions') return json({scope: 'own-current-sources', records: [], nextCursor: null});
+            const collection = url.searchParams.get('collection') === 'participant' ? 'participant' : 'owner';
             if (failOwner && collection === 'owner') throw new TypeError('Fixture overview connection failed');
             if (!refreshing) return json({...region(request), collection,
                 items: [{...card, title: collection === 'owner' ? ownerTitle : card.title}]});
@@ -626,7 +639,13 @@ describe('visible resource recovery', () => {
         }
 
         const {wrapper, context, request, router} = await mounted(OverviewPage, {}, readIndependentRegions);
-        expect(request).toHaveBeenCalledTimes(2);
+        const initial = request.mock.calls.map(([input]) => new URL((input as Request).url));
+        expect(initial.filter(url => url.pathname === '/api/v1/overview').map(url => url.searchParams.get('collection')).sort())
+            .toEqual(['owner', 'participant']);
+        const schedule = initial.filter(url => url.pathname === '/api/v1/overview/contributions');
+        expect(schedule).toHaveLength(1);
+        expect(schedule[0]?.searchParams.get('scheduledFrom')).toMatch(/^\d{4}-\d{2}-\d{2}$/u);
+        expect(schedule[0]?.searchParams.get('archived')).toBe('exclude');
         const owner = wrapper.get('[data-collection="owner"][data-region="main"]');
         const participant = wrapper.get('[data-collection="participant"][data-region="main"]');
         const ownerHeader = wrapper.findAll('.entity-overview').find(section =>
@@ -1267,20 +1286,24 @@ describe('visible resource recovery', () => {
     it('preserves the native Filter disclosure, submit choices and English count caption', async () => {
         const projection = {...region(new Request('http://localhost/overview')), q: 'fixture',
             matchingEntities: 1, totalCards: 1, hasNext: false};
-        const {wrapper} = await mounted(OverviewRegion, {collection: 'owner', region: 'main'},
-            async () => json(projection), '/users/dashboard?owner_main_q=fixture');
+        const selection = deferred<Response>();
+        const {wrapper, router} = await mounted(OverviewRegion, {collection: 'owner', region: 'main'},
+            async request => new URL(request.url).searchParams.get('type') === 'survey' ? selection.promise : json(projection),
+            '/users/dashboard?owner_main_q=fixture');
         const form = wrapper.get('form');
         const trigger = form.get('summary');
         expect(trigger.attributes('role')).toBe('button');
         expect(trigger.text()).toBe('Filter');
-        expect([...trigger.element.classList].sort()).toEqual(['btn', 'btn-outline-secondary', 'btn-sm', 'dropdown-toggle'].sort());
+        expect([...trigger.element.classList].sort()).toEqual(['btn', 'btn-outline-light', 'btn-sm', 'dropdown-toggle'].sort());
         expect(trigger.find('i, .badge').exists()).toBe(false);
-        expect(form.find('ul.dropdown-menu > li > hr.dropdown-divider').exists()).toBe(true);
+        const heading = form.get('ul.dropdown-menu .dropdown-header');
+        expect(heading.text()).toBe('Entity type');
+        expect(form.find('ul.dropdown-menu .dropdown-divider').exists()).toBe(false);
         expect(filterChoices(form.element)).toEqual([
-            {label: 'All types', classes: 'dropdown-item', type: 'submit', name: 'owner_main_type', value: 'all', dataType: 'all', selected: 'true'},
-            {label: 'survey', classes: 'dropdown-item', type: 'submit', name: 'owner_main_type', value: 'survey', dataType: 'survey', selected: 'false'},
+            {label: 'All types', classes: 'dropdown-item d-flex align-items-center gap-2', type: 'submit', name: 'owner_main_type', value: 'all', dataType: 'all', selected: 'true'},
+            {label: 'survey', classes: 'dropdown-item d-flex align-items-center gap-2', type: 'submit', name: 'owner_main_type', value: 'survey', dataType: 'survey', selected: 'false'},
         ]);
-        expect(form.get('[aria-live="polite"]').text()).toBe('1 matching entities');
+        expect(form.get('[data-overview-matches][role="status"]').text()).toBe('1 matching entity');
         const search = form.get<HTMLButtonElement>('button[type="submit"]');
         expect([search.element.name, search.element.value]).toEqual(['owner_main_type', 'all']);
 
@@ -1290,9 +1313,17 @@ describe('visible resource recovery', () => {
 
         await trigger.trigger('keydown', {key: 'ArrowDown'});
         expect(form.get<HTMLDetailsElement>('details').element.open).toBe(true);
-        await form.get('button[data-type="survey"]').trigger('click');
+        const survey = form.get<HTMLButtonElement>('button[data-type="survey"]');
+        expect(survey.attributes('aria-describedby')).toBe(heading.attributes('id'));
+        survey.element.focus();
+        try {
+            await survey.trigger('click');
+            expect(form.get<HTMLDetailsElement>('details').element.open).toBe(false);
+            expect(document.activeElement).toBe(trigger.element);
+        } finally { selection.resolve(json({...projection, type: 'survey'})); }
         await flushPromises();
-        expect(form.get<HTMLDetailsElement>('details').element.open).toBe(false);
+        expect(router.currentRoute.value.query.owner_main_type).toBe('survey');
+        expect(survey.attributes('aria-pressed')).toBe('true');
     });
 
     it.each([0, 2])('omits native search controls and retains Refresh after confirming an unfiltered empty region (%s total entities)', async total => {
@@ -1397,7 +1428,9 @@ describe('visible resource recovery', () => {
         expect(context.queryClient.getQueryData(overviewKeys.region(session.context, 'en',
             {collection: 'owner', region: 'main', q: undefined, type: undefined, page: undefined,
                 childPage: undefined, eventId: undefined}))).toEqual(projection);
-        expect(wrapper.get('[aria-live="polite"]').text()).toBe('0 matching entities');
+        const match = wrapper.get('[data-overview-matches][role="status"]');
+        expect(match.text()).toBe('');
+        expect(match.classes()).toContain('visually-hidden');
         expect(wrapper.get('input[type="search"]').element).toBe(input.element);
         expect(input.element.value).toBe('early search');
         expect(document.activeElement).toBe(input.element);
@@ -1405,7 +1438,79 @@ describe('visible resource recovery', () => {
         await vi.advanceTimersByTimeAsync(300);
         await flushPromises();
         expect(router.currentRoute.value.query.owner_main_q).toBe('early search');
+        expect(match.text()).toBe('0 matching entities');
         expect(wrapper.get('input[type="search"]').element).toBe(input.element);
+    });
+
+    it('corrects same-page Event contribution reflow while yielding to a scrolling reader', async () => {
+        const activity: NormalizedPermissionOwnContributionPageContract['records'][number] = {
+            context: {title: 'Setup plan', ownerName: null, mayOpen: false},
+            content: {kind: 'activity-assignment', item: {itemTitle: 'Check the hall', itemDescription: null},
+                day: '2027-06-01', startTime: null, endTime: null, roles: [{title: 'Hall lead', description: null}]},
+        };
+
+        /** Change an earlier visible record while leaving the focused contribution unchanged. */
+        function projection(instructions: string): NormalizedPermissionOwnContributionPageContract {
+            return {scope: 'own-current-sources', nextCursor: null,
+                sections: [{title: 'Workshop', startDate: '2027-06-01', count: 2}],
+                groups: [{type: 'packing', title: 'Supplies', count: 1}, {type: 'activity', title: 'Setup plan', count: 1}],
+                records: [{context: {title: 'Supplies', ownerName: null, mayOpen: false}, content: {kind: 'packing-assignment',
+                    item: {itemTitle: 'Bring signs', itemDescription: instructions}}}, activity]};
+        }
+
+        const {wrapper, update} = await mounted(PermissionOwnContributions, {contributions: projection('Original instructions'),
+            openUrl: () => '/activity'});
+        const summary = wrapper.get<HTMLElement>('summary').element;
+        summary.focus();
+        let top = 100;
+        let scrollPosition = 200;
+        const frames: FrameRequestCallback[] = [];
+        vi.spyOn(summary, 'getBoundingClientRect').mockImplementation(() => new DOMRect(0, top, 120, 28));
+        vi.spyOn(window, 'scrollY', 'get').mockImplementation(() => scrollPosition);
+        vi.spyOn(window, 'requestAnimationFrame').mockImplementation(callback => frames.push(callback));
+        vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(() => {});
+        const scroll = vi.spyOn(window, 'scrollBy').mockImplementation(() => {});
+        const viewport = document.documentElement.classList;
+        const retaining = 'frontend-commitments-retaining-viewport';
+
+        await update({contributions: projection('Larger source content')});
+        top = 151;
+        await nextTick();
+        expect(frames).toHaveLength(1);
+        expect(viewport.contains(retaining)).toBe(true);
+        frames.shift()!(0);
+        expect(scroll).toHaveBeenCalledExactlyOnceWith({top: 51, behavior: 'instant'});
+        expect(viewport.contains(retaining)).toBe(false);
+        expect(document.activeElement).toBe(summary);
+        expect(wrapper.get('summary').element).toBe(summary);
+
+        scroll.mockClear();
+        await update({contributions: projection('Another source update')});
+        top = 202;
+        await nextTick();
+        expect(frames).toHaveLength(1);
+        window.dispatchEvent(new Event('wheel'));
+        expect(viewport.contains(retaining)).toBe(false);
+        frames.shift()!(0);
+        expect(scroll).not.toHaveBeenCalled();
+
+        await update({contributions: projection('A source update without a position change')});
+        top = 172;
+        scrollPosition = 230;
+        await nextTick();
+        expect(frames).toHaveLength(1);
+        frames.shift()!(0);
+        expect(scroll).not.toHaveBeenCalled();
+
+        await update({contributions: projection('A taller source while the reader is already scrolling')});
+        top = 193;
+        scrollPosition = 260;
+        await nextTick();
+        expect(frames).toHaveLength(1);
+        frames.shift()!(0);
+        expect(scroll).not.toHaveBeenCalled();
+        expect(viewport.contains(retaining)).toBe(false);
+        expect(document.activeElement).toBe(summary);
     });
 
     it.each([

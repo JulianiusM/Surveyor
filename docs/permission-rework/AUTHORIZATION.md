@@ -17,6 +17,109 @@ original conversation, not another answer with the same identifier. An agent's i
 check supplies no approval. Superseded instructions, implementation findings and execution evidence are consolidated
 in [HISTORY](history/HISTORY.md); the [plan](IMPLEMENTATION_PLAN.md) owns present status.
 
+## Operative amendment: V8 exact case and V9 declined — 2026-11-28
+
+The maintainer approved V8 for one seventh execution of the existing My commitments Chromium client case with
+the revised geometry fixture, optional in-test screenshots disabled, the original timeout and the under-5-pixel
+assertion. The maintainer declined V9 and any further full verification for this closeout. Preserve the actual
+earlier full verdict and exact attempt history.
+
+## Operative amendment: conditional V7 and one further full frontend verification — 2026-11-28
+
+The maintainer requires evidence that the production cause of the By event viewport jump was investigated and
+fixed before executing V7. After that evidence, V7 allows one sixth execution of the existing My commitments
+Chromium client case with its existing fixture, screenshots, timeout and drift assertion. The maintainer also
+approved one further full verification batch. Use the complete isolated test runner and the prepared MySQL
+compatibility phase on a separate disposable fixture after a successful build and test-contract preparation.
+The previous full batch and all exact focused attempt counts remain in history.
+
+## Operative amendment: V6 and one full frontend closeout verification — 2026-11-28
+
+The maintainer approved V6 for a fifth execution of the existing Settings Chromium client case using its
+current fixture, screenshot option, and unchanged timeout. The maintainer also approved one additional full
+verification run. Use the repository's complete isolated test runner and the prepared MySQL compatibility
+phase on a separate disposable fixture after successful build and test-contract preparation. This authorizes
+one broad batch. Keep the earlier V3–V5 results and actual focused attempts in history.
+
+## Operative amendment: final frontend verification — 2026-11-28
+
+The maintainer approved V3, V4, and V5 from the frontend follow-up. V3 allows the fifth invocation of the
+existing My commitments Chromium client case. Its startup assertion follows the corrected open-by-default
+instruction. V5 allows the fourth invocation of the existing Settings Chromium client case. Both keep their
+existing fixture and framework timeout. V4 allows one broad batch with a three-minute relative allowance.
+It covers the mounted Access draft, creation, links, admin, and Overview content-loading specs, the three
+named Packing cases for rejected Save, independent Settings comparison, and Event adoption review, and both
+permission contribution and permission change review integration specs on disposable MariaDB 10.11 and MySQL 8.0.
+
+## Operative amendment: Overview starts with commitments and access checks show all actions — 2026-11-28
+
+The maintainer corrected the initial My commitments state to open on Schedule, superseding the closed-default
+clarification below. The own and selected-person access checks show all admitted actions together when opened,
+replacing action selection. These changes concern presentation and keep the existing read and write boundaries.
+
+## Historical clarification: My commitments was initially closed — 2026-11-27
+
+The maintainer's C2/C3 feedback explicitly requires My commitments to be closed by default, using the shared
+Overview header and refresh. This corrects the unsupported open-by-default wording in the earlier record below.
+When opened, the section starts with Schedule. A Profile change closes the old Profile's disclosure and retires its read.
+
+## Operative amendment: Overview commitments and novice Access presentation — 2026-11-27
+
+The maintainer replaced the preceding C2 and C3 presentation proposals. My commitments uses the established
+collection header, refresh, search, filters and pagination. The earlier record said “My commitments opens by
+default in the personal Overview”. The closed-default clarification above corrects that earlier wording.
+Use entity grouping first. Event is an additional useful context. Do not require people to enter Event IDs
+and do not display owners as part of the Overview summary. Search and positive pagination remain within the
+current Profile's bounded source selection. C1 still defers a shortcut from Event to the separate Event work.
+
+For I1 the maintainer allows the editor to display a short existing Profile ID next to a name to distinguish
+otherwise identical choices. Operators need not supply or recognize the ID in order to choose. The editor
+uses the IDs already admitted for the active action. The maintainer also directs replacement of the permission
+list with a novice-oriented editor, with consistent presentation for permission links and linked Event settings.
+These presentation changes preserve the existing admitted subjects, grants, and reviewed writes.
+
+## Operative amendment: frontend V2 focused browser verification — 2026-11-27
+
+The maintainer approved one further execution of the existing My commitments case in the Chromium client project
+on the refined frontend. Keep the earlier three focused attempts and V1 batch as history. This exception is for
+that one case and maintains its framework timeout and fixture scope.
+
+## Operative amendment: frontend follow-up V1 verification — 2026-11-27
+
+The maintainer approved one further frontend verification batch with three minutes of relative execution allowance.
+Run the built Chromium My commitments and Event Settings workflows, the mounted permission Access draft, creation,
+links and Overview content loading specs, and the retained-contributions integration spec on disposable MariaDB 10.11
+and MySQL 8.0 databases. Keep the previous consumed run and focused attempts as history. This allowance governs
+starting the batch. Admitted commands finish before result collection and fixture cleanup.
+
+## Operative amendment: E1 linked Event grouping in My commitments — 2026-11-27
+
+The maintainer approved E1 in the frontend rework conversation. Offer Event grouping in My commitments.
+Keep entity cards within each Event section. Use the current main Your participation placement to qualify
+both the linked entity and the Event independently, and retain other commitments under their own entity.
+The grouping adds no Event access, exposes no private association, and preserves the separate Event rework.
+
+## Operative amendment: R1 Overview Access shortcut retirement — 2026-11-27
+
+The maintainer approved R1 in the frontend rework conversation. Remove the separate Overview Access list, its
+pager and its dialog. Qualified Activity, Drivers, Event and Packing users reach Access through the resource card
+and its Entity settings drawer. Keep A1's ordinary Read requirement and the existing Overview API contract.
+Personal hiding and Event grouping govern how users reach the ordinary cards.
+
+## Operative amendment: C1 Event commitment shortcut deferred — 2026-11-27
+
+The maintainer rejected C1 in the frontend rework conversation. The shortcut from an Event registration to the
+Event-filtered Overview belongs to the separate Event rework. The existing Overview Schedule and Event filter
+continue under their current scope.
+
+## Operative clarification: Event participant and organizer actions — 2026-11-27
+
+The maintainer directs participant **Things to do** cards to present resources without administrative actions.
+This includes unlinking, archival, and automatic archival controls as well as the previously settled Duplicate
+and Delete exclusions. Keep qualified unlink in the organizer's resource list and use the established
+confirmation dialog for its consequence review. The existing permissions, source operations and Event redesign
+deferral retain their scope.
+
 ## Operative amendment: R11 final integrated verification — 2026-11-27
 
 The maintainer approved one complete integrated batch on the reviewed R8–R10 candidate under a fresh ten-minute

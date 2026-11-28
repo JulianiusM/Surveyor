@@ -8,12 +8,14 @@
 
 import type {
     ApiPathMap,
+    NormalizedPermissionOwnContributionPageContract,
     NormalizedPermissionOwnContributionQueryContract,
     OverviewCardContract,
     OverviewRegionContract,
     OverviewVisibilityInputContract,
 } from '../../../types/shared/ApiSchemas';
 import {createFeatureApiResolver} from '../../app/transport/api';
+import {UnconfirmedResponseError} from '../../app/transport/errors';
 
 import type {FrontendRequestScope} from '../../../types/browser/FrontendUiTypes';
 import type {FrontendApi} from '../../app/transport/api';
@@ -48,7 +50,7 @@ export function overviewQueryParameters(values: LocationQuery, collection: Overv
     }
 
     return {collection, region, q: field('q'), type: field('type') as OverviewRegionContract['type'] | undefined,
-        page: field('page'), childPage: field('childPage'), eventId: field('event'), accessPage: field('accessPage')};
+        page: field('page'), childPage: field('childPage'), eventId: field('event')};
 }
 
 /**
@@ -75,8 +77,18 @@ export class OverviewApi {
             });
         }
 
-        return (await transport.readJson('overview/contributions', scope, readPage, 'getOverviewContributions',
-            validateNormalizedPermissionOwnContributionPage, signal, undefined, true)).data;
+        const {data} = await transport.readJson('overview/contributions', scope, readPage, 'getOverviewContributions',
+            validateNormalizedPermissionOwnContributionPage, signal, undefined, true);
+
+        // The grouped view partitions the existing records. A malformed partition must not hide a saved record.
+        if (query.groupBy && (data.groups?.reduce((size, group) => size + group.count, 0) ?? 0) !== data.records.length) {
+            throw new UnconfirmedResponseError();
+        }
+        if (query.groupBy === 'event' && (data.sections?.reduce((size, section) => size + section.count, 0) ?? 0) !== (data.groups?.length ?? 0)) {
+            throw new UnconfirmedResponseError();
+        }
+        if (query.scheduledFrom ? !validSchedulePartition(data) : data.unscheduledGroups?.length) throw new UnconfirmedResponseError();
+        return data;
     }
 
     /**
@@ -114,6 +126,24 @@ export class OverviewApi {
             params: {path: {entityType: type, entityId}, header: this.transport.headers(scope)}, body: {visibility}, cache: 'no-store',
         }), validateOverviewVisibilityResult, scope).data;
     }
+}
+
+/** Verify dated rows precede the exact groups of undated records on this admitted page. */
+function validSchedulePartition(data: NormalizedPermissionOwnContributionPageContract): boolean {
+    const groups = data.unscheduledGroups ?? [];
+    let offset = data.records.length - groups.reduce((count, group) => count + group.count, 0);
+    if (offset < 0 || data.records.slice(0, offset).some(({content}) =>
+        content.kind !== 'event-registration' && content.kind !== 'activity-assignment')) return false;
+    for (const group of groups) {
+        const records = data.records.slice(offset, offset + group.count);
+        offset += group.count;
+        if (!records.every(({content}) => {
+            if (group.type === 'packing') return content.kind === 'packing-assignment';
+            if (group.type === 'drivers') return content.kind === 'drivers-passenger' || content.kind === 'drivers-offer';
+            return group.type === 'finance' && (content.kind === 'financial-participation' || content.kind === 'own-invoice');
+        })) return false;
+    }
+    return true;
 }
 
 /**

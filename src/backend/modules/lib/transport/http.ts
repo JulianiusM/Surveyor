@@ -107,8 +107,9 @@ function inspectLogUrl(url: MappedUrl, secrets: UrlSpan[], pending: MappedUrl[])
             const provider = /^\/users\/oidc\/callback(?:\/|$)/iu.test(pathname);
             const reset = /^\/api\/v1\/auth\/reset-password(?:\/|$)/iu.test(pathname);
             const event = /^\/(?:event|api\/v1\/events)(?:\/|$)/iu.test(pathname);
+            const commitments = /^\/api\/v1\/overview\/contributions\/?$/iu.test(pathname);
             if (provider && ['code', 'state', 'session_state', 'id_token', 'access_token', 'refresh_token'].includes(name)
-                || reset && name === 'token' || event && name === 'regToken') {
+                || reset && name === 'token' || event && name === 'regToken' || commitments && name === 'q') {
                 addSecretSpan(url, valueStart, fieldEnd, secrets);
             } else if (name === 'next' || name === 'returnTo') {
 

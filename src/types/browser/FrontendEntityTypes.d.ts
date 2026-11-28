@@ -387,6 +387,7 @@ export interface EntityMetadataEditorProps {
     disabled?: boolean;
     busy?: boolean;
     active?: boolean;
+    footerTarget?: HTMLElement | null;
     queryKey: readonly unknown[];
     fieldPolicy?: FrontendMetadataFieldPolicy<EntityMetadataValues>;
 
@@ -432,7 +433,7 @@ export type FrontendMetadataChoice = 'mine' | 'current';
  * This adapter renders ordinary root fields and delegates draft/command reconciliation to the existing editor rather than owning another form engine.
  */
 export type BasicEntityMetadataFieldsProps = Pick<EntityMetadataEditorProps,
-    'resourceId' | 'resourceTitle' | 'queryKey' | 'disabled' | 'busy' | 'active'> & {
+    'resourceId' | 'resourceTitle' | 'queryKey' | 'disabled' | 'busy' | 'active' | 'footerTarget'> & {
     prefix: string;
 
     /**
@@ -586,6 +587,8 @@ export interface EntityEventEditorProps {
     conflict: boolean;
     disabled: boolean;
     pending?: boolean;
+    footerTarget?: HTMLElement | null;
+    reviewOpen?: boolean;
 }
 
 /**

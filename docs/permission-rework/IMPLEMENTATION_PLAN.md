@@ -280,8 +280,8 @@ P7 owns browser draft recovery, and P9 owns consequence and notice qualification
 
 ### P5 — [Admission, discovery and information delivery](FUTURE_PHASE_CONTRACTS.md#p5--ordinary-admission-discovery-and-protected-information-delivery)
 
-Status: Overview bounds ordinary discovery and Access shortcuts separately. Access shortcuts require ordinary Read
-and current permission management authority. Release resource pages and APIs use qualified ordinary admission.
+Status: Overview shows the ordinary resource cards. Qualified managers open Access in the resource's Settings.
+The Overview API retains its bounded Access projection for compatibility. Release resource pages and APIs use qualified ordinary admission.
 Preserve private-parent placement, independent children, canonical calculations and separate Survey and Finance
 contexts. Installed normalized activation and acceptance retain their P10 and P11 prerequisites.
 
@@ -289,8 +289,8 @@ contexts. Installed normalized activation and acceptance retain their P10 and P1
 
 Status: Packing and Drivers bind item actions, Settings, metadata and reviewed association. Activity binds its
 schedule, assignments, Settings, requirements, shared text and recommendations. Event binds native participation,
-deadline links and hosted child lifecycle. Event administration keeps its linked list and qualified Duplicate and
-Delete, and participant cards omit those actions. Event metadata keeps direct Save, and Finance retains its participant
+deadline links and hosted child lifecycle. Event administration uses its linked list for qualified Duplicate,
+Delete and reviewed unlink. Participant cards open available resources. Event metadata keeps direct Save, and Finance retains its participant
 route and approved temporary organizer gate. Keep the native timing and command-specific prerequisites, and verify
 caller-level behavior under the applicable integrated acceptance authority.
 

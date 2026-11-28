@@ -23,11 +23,14 @@
 import type {ProofMaintenanceLockOperation, InvoicePoolLockAction, InvoicePoolDistribution, InvoicePoolSubmissionState, ProjectedInvoiceShare, InvoiceProofOperation, InvoiceFilePathRow, InvoiceFileIdentityRow, InvoiceNullableCountRow, InvoicePreparedOperation, InvoiceParticipantFactorRow, InvoiceSurchargeRow, InvoiceTakeoverRow, InvoicePendingTakeoverRow, InvoiceParticipantName} from '../../../../types/server/InvoicePoolTypes';
 
 import type {DatabaseTransactionEntry, DeferredDatabaseAction} from '../../../../types/server/UtilTypes';
-import type {ContributionSettlementPosition, SelectedContributionSettlementPool} from '../../../../types/server/FinanceContributionTypes';
-import {And, EntityManager, Equal, IsNull, LessThanOrEqual, MoreThan, Not, Raw, type DeepPartial, type SelectQueryBuilder} from 'typeorm';
+import type {ContributionSettlementPosition, GroupedFinanceContributionPosition, GroupedSettlementContributionPosition, GroupedSettlementSourceKey,
+    SelectedContributionSettlementPool} from '../../../../types/server/FinanceContributionTypes';
+import type {OverviewSource, ProfileContributionEventAnchor, ProfileContributionEventCandidate, ProfileContributionEventPlacement,
+    ProfileContributionPageFilter} from '../../../../types/server/UserTypes';
+import {And, EntityManager, Equal, IsNull, LessThanOrEqual, MoreThan, Not, Raw, type DeepPartial, type ObjectLiteral, type SelectQueryBuilder} from 'typeorm';
 
 import {formatAmount, invoiceCostTotals, toAmount} from '../../../../common/lib/invoiceCosts';
-import {canonicalUuid, sameUuid} from '../../../../common/lib/uuid';
+import {canonicalUuid, isUuidIdentity, sameUuid} from '../../../../common/lib/uuid';
 import {generateUniqueId} from '../../lib/identity/generation';
 
 import {AppDataSource} from '../dataSource';
@@ -42,6 +45,9 @@ import {EventRegistration} from '../entities/event/EventRegistration';
 import {Profile} from '../entities/user/Profile';
 import {InvoiceProofFile} from '../entities/event/InvoiceProofFile';
 import {PermissionStorageScopeError} from '../errors';
+import {overviewSearchPattern} from '../utils/textComparison';
+import {overviewRootHiddenCondition} from './EntityLifecycleService';
+import {contributionEventHeads, withOverviewSource} from './QueryCompositionService';
 
 import { getRegistrationsForEvent, lockEvent } from './EventService';
 
@@ -466,7 +472,19 @@ export async function getFinanceParticipantNames(eventId: string, manager: Entit
  * collections. Containment remains available for validation and proof stays an internal handle.
  */
 export function readContributionInvoices(manager: EntityManager, profileId: string, eventId: string | undefined, after: number,
-    limit: number): Promise<EventInvoice[]> {
+    limit: number, filter: ProfileContributionPageFilter, afterPool?: string, skipAfterPool = false): Promise<EventInvoice[]> {
+    const query = contributionInvoiceScope(manager, profileId, eventId, filter);
+    if (skipAfterPool) query.andWhere('(contributionPool.id IS NULL OR contributionPool.id > :afterPool)', {afterPool});
+    else if (filter.groupBy && afterPool) query.andWhere('(contributionPool.id IS NULL OR contributionPool.id > :afterPool OR (contributionPool.id = :afterPool AND contributionInvoice.id > :contributionAfter))',
+        {afterPool, contributionAfter: after});
+    else query.andWhere('contributionInvoice.id > :contributionAfter', {contributionAfter: after});
+    if (filter.groupBy) query.orderBy('contributionPool.id', 'ASC');
+    return query.addOrderBy('contributionInvoice.id', 'ASC').limit(limit).getMany();
+}
+
+/** Reuse actual registration-attributed invoice eligibility before selecting a page or its Event headings. */
+function contributionInvoiceScope(manager: EntityManager, profileId: string, eventId: string | undefined,
+    filter: ProfileContributionPageFilter): SelectQueryBuilder<EventInvoice> {
     const query = manager.getRepository(EventInvoice).createQueryBuilder('contributionInvoice')
         .innerJoinAndSelect('contributionInvoice.registration', 'contributionRegistration')
         .leftJoin('contributionInvoice.pool', 'contributionPool')
@@ -477,11 +495,47 @@ export function readContributionInvoices(manager: EntityManager, profileId: stri
         .leftJoin('contributionEvent.owner', 'contributionOwner').addSelect(['contributionOwner.id', 'contributionOwner.name'])
         .leftJoin('contributionRegistration.profile', 'contributionProfile').addSelect(['contributionProfile.id', 'contributionProfile.name'])
         .leftJoin('contributionInvoice.recordedByProfile', 'contributionRecorder').addSelect(['contributionRecorder.id', 'contributionRecorder.name'])
-        .where('contributionRegistration.profile_id = :contributionProfile', {contributionProfile: canonicalUuid(profileId)})
-        .andWhere('contributionInvoice.id > :contributionAfter', {contributionAfter: after});
+        .where('contributionRegistration.profile_id = :contributionProfile', {contributionProfile: canonicalUuid(profileId)});
     if (eventId !== undefined) query.andWhere('contributionRegistration.event_id = :contributionEvent',
         {contributionEvent: canonicalUuid(eventId)});
-    return query.orderBy('contributionInvoice.id', 'ASC').limit(limit).getMany();
+    if (filter.archived === 'exclude') {
+        const hidden = overviewRootHiddenCondition(query, profileId, 'event', 'contributionEvent');
+        query.andWhere('(contributionPool.id IS NULL OR contributionEvent.id IS NULL OR invoiceEvent.id IS NULL'
+            + ` OR invoiceEvent.id <> contributionEvent.id OR (${hidden}) = 0)`);
+    }
+    if (filter.q) query.andWhere("(contributionPool.id IS NULL OR contributionEvent.id IS NULL OR invoiceEvent.id IS NULL OR invoiceEvent.id <> contributionEvent.id"
+        + " OR LOWER(CONVERT(contributionPool.name USING utf8mb4)) COLLATE utf8mb4_bin LIKE :contributionSearch ESCAPE '!'"
+        + " OR LOWER(CONVERT(contributionEvent.title USING utf8mb4)) COLLATE utf8mb4_bin LIKE :contributionSearch ESCAPE '!')",
+        {contributionSearch: overviewSearchPattern(filter.q)});
+    if (filter.archived) constrainFinanceEventGrouping(query, filter.eventPlacement);
+    return query;
+}
+
+/** Match the admitted actual registered Event, or take its exact complement in Other commitments. */
+function constrainFinanceEventGrouping<T extends ObjectLiteral>(query: SelectQueryBuilder<T>, placement?: ProfileContributionEventPlacement): void {
+    if (!placement) return;
+    withOverviewSource(query, placement.source)
+        .leftJoin('overview_parent_region', 'financeEventGroup', 'financeEventGroup.id = contributionRegistration.event_id');
+    if (placement.eventId === null) query.andWhere('financeEventGroup.id IS NULL');
+    else query.andWhere('financeEventGroup.id = :financeEventGroupId', {financeEventGroupId: canonicalUuid(placement.eventId)});
+}
+
+/** Select the first admitted Event headings from both actual own Finance source streams. */
+export async function getFinanceContributionEventCandidates(manager: EntityManager, profileId: string, eventId: string | undefined,
+    limit: number, filter: ProfileContributionPageFilter, placement: OverviewSource, at?: ProfileContributionEventAnchor):
+    Promise<ProfileContributionEventCandidate[]> {
+    const invoices = contributionInvoiceScope(manager, profileId, eventId, filter);
+    const settlements = contributionSettlementScope(manager, profileId, eventId, filter);
+
+    /** Count neither an unrelated pool nor a merely readable Event as a Finance source. */
+    async function heads<T extends ObjectLiteral>(query: SelectQueryBuilder<T>): Promise<ProfileContributionEventCandidate[]> {
+        withOverviewSource(query, placement)
+            .innerJoin('overview_parent_region', 'admittedFinanceEvent', 'admittedFinanceEvent.id = contributionRegistration.event_id')
+            .innerJoin(Event, 'financeEventHead', 'financeEventHead.id = admittedFinanceEvent.id');
+        return contributionEventHeads(query, 'financeEventHead', limit, at).addSelect("'finance'", 'kind')
+            .getRawMany<ProfileContributionEventCandidate>();
+    }
+    return [...await heads(invoices), ...await heads(settlements)];
 }
 
 /**
@@ -489,15 +543,9 @@ export function readContributionInvoices(manager: EntityManager, profileId: stri
  * left can revisit exactly that pool and registration. Otherwise the next pair is strictly later.
  */
 export async function readContributionSettlementPool(manager: EntityManager, profileId: string, eventId: string | undefined,
-    after?: ContributionSettlementPosition): Promise<SelectedContributionSettlementPool | null> {
-    const subject = canonicalUuid(profileId);
-    const query = manager.getRepository(EventInvoicePool).createQueryBuilder('contributionPool')
-        .innerJoin(EventRegistration, 'contributionRegistration',
-            'contributionRegistration.event_id = contributionPool.event_id AND contributionRegistration.profile_id = :contributionProfile',
-            {contributionProfile: subject})
+    after: ContributionSettlementPosition | undefined, filter: ProfileContributionPageFilter): Promise<SelectedContributionSettlementPool | null> {
+    const query = contributionSettlementScope(manager, profileId, eventId, filter)
         .select('contributionPool.id', 'poolId').addSelect('contributionRegistration.id', 'registrationId');
-    constrainSettlementContributionScope(manager, query);
-    if (eventId !== undefined) query.andWhere('contributionPool.event_id = :contributionEvent', {contributionEvent: canonicalUuid(eventId)});
     if (after) {
         const relation = after.afterShare === undefined ? '>' : '>=';
         query.andWhere('(contributionPool.id > :afterPool OR (contributionPool.id = :afterPool AND contributionRegistration.id '
@@ -506,16 +554,71 @@ export async function readContributionSettlementPool(manager: EntityManager, pro
     const [selected, later] = await query.orderBy('contributionPool.id', 'ASC').addOrderBy('contributionRegistration.id', 'ASC')
         .limit(2).getRawMany<Pick<ContributionSettlementPosition, 'poolId' | 'registrationId'>>();
     if (!selected) return null;
-    const registrationId = Number(selected.registrationId);
-    const pool = await manager.getRepository(EventInvoicePool).findOneBy({id: selected.poolId});
+    return {...await readExactContributionSettlementPool(manager, profileId, selected.poolId, Number(selected.registrationId)),
+        hasLater: later !== undefined};
+}
+
+/** Read only the exact candidate selected by the Finance pager and recheck its registration and Event binding. */
+export async function readExactContributionSettlementPool(manager: EntityManager, profileId: string, poolId: string,
+    registrationId: number): Promise<Pick<SelectedContributionSettlementPool, 'pool' | 'registration'>> {
+    const pool = await manager.getRepository(EventInvoicePool).findOneBy({id: poolId});
     const registration = await manager.getRepository(EventRegistration).createQueryBuilder('registration')
         .leftJoinAndSelect('registration.event', 'event').leftJoin('event.owner', 'owner')
         .addSelect(['owner.id', 'owner.name']).where('registration.id = :selectedId AND registration.profile_id = :subject',
-            {selectedId: registrationId, subject}).getOne();
+            {selectedId: registrationId, subject: canonicalUuid(profileId)}).getOne();
     if (!Number.isSafeInteger(registrationId) || !pool || !registration || !sameUuid(pool.eventId, registration.eventId)) {
         throw new PermissionStorageScopeError();
     }
-    return {pool, registration, hasLater: later !== undefined};
+    return {pool, registration};
+}
+
+/** Select the current Profile's bounded settlement keys for the shared root-first Finance stream. */
+export async function readGroupedContributionSettlementKeys(manager: EntityManager, profileId: string, eventId: string | undefined,
+    after: GroupedFinanceContributionPosition | undefined, limit: number, filter: ProfileContributionPageFilter):
+    Promise<GroupedSettlementContributionPosition[]> {
+    const share = 'COALESCE(selectedSettlementShare.id, 0)';
+    const query = contributionSettlementScope(manager, profileId, eventId, filter)
+        .leftJoin(EventInvoiceShare, 'selectedSettlementShare',
+            'selectedSettlementShare.pool_id = contributionPool.id AND selectedSettlementShare.registration_id = contributionRegistration.id');
+    if (after?.kind === 'invoice') query.andWhere('contributionPool.id >= :afterPool', {afterPool: after.poolId});
+    else if (after) {
+        query.andWhere(`(contributionPool.id > :afterPool OR (contributionPool.id = :afterPool AND `
+            + `(contributionRegistration.id > :afterRegistration OR (contributionRegistration.id = :afterRegistration AND ${share} > :afterShare))))`,
+        {afterPool: after.poolId, afterRegistration: after.registrationId, afterShare: after.shareId});
+    }
+
+    const keys = await query.select('contributionPool.id', 'poolId').addSelect('contributionRegistration.id', 'registrationId')
+        .addSelect(share, 'shareId').orderBy('contributionPool.id', 'ASC').addOrderBy('contributionRegistration.id', 'ASC')
+        .addOrderBy('shareId', 'ASC').limit(limit).getRawMany<GroupedSettlementSourceKey>();
+    return keys.map(key => {
+        const registrationId = Number(key.registrationId);
+        const shareId = Number(key.shareId);
+        if (!isUuidIdentity(key.poolId) || !Number.isSafeInteger(registrationId) || registrationId < 1
+            || !Number.isSafeInteger(shareId) || shareId < 0) throw new PermissionStorageScopeError();
+        return {kind: 'settlement', poolId: canonicalUuid(key.poolId), registrationId, shareId};
+    });
+}
+
+/** Build the source-owned eligibility relation shared by legacy and grouped settlement seeks. */
+function contributionSettlementScope(manager: EntityManager, profileId: string, eventId: string | undefined,
+    filter: ProfileContributionPageFilter): SelectQueryBuilder<EventInvoicePool> {
+    const query = manager.getRepository(EventInvoicePool).createQueryBuilder('contributionPool')
+        .innerJoin(EventRegistration, 'contributionRegistration',
+            'contributionRegistration.event_id = contributionPool.event_id AND contributionRegistration.profile_id = :contributionProfile',
+            {contributionProfile: canonicalUuid(profileId)});
+    constrainSettlementContributionScope(manager, query);
+    if (filter.q || filter.archived === 'exclude') query.leftJoin('contributionPool.event', 'searchEvent');
+    if (filter.archived === 'exclude') {
+        const hidden = overviewRootHiddenCondition(query, profileId, 'event', 'searchEvent');
+        query.andWhere(`(searchEvent.id IS NULL OR (${hidden}) = 0)`);
+    }
+    if (filter.q) query.andWhere("(searchEvent.id IS NULL"
+        + " OR LOWER(CONVERT(contributionPool.name USING utf8mb4)) COLLATE utf8mb4_bin LIKE :contributionSearch ESCAPE '!'"
+        + " OR LOWER(CONVERT(searchEvent.title USING utf8mb4)) COLLATE utf8mb4_bin LIKE :contributionSearch ESCAPE '!')",
+        {contributionSearch: overviewSearchPattern(filter.q)});
+    if (eventId !== undefined) query.andWhere('contributionPool.event_id = :contributionEvent', {contributionEvent: canonicalUuid(eventId)});
+    if (filter.archived) constrainFinanceEventGrouping(query, filter.eventPlacement);
+    return query;
 }
 
 /**

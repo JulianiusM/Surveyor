@@ -52,30 +52,33 @@ import {User} from '../entities/user/User';
 import {Session} from '../entities/session/Session';
 import {EntityVisibilityPreference} from '../entities/archive/EntityVisibilityPreference';
 import {BaseEntity} from '../entities/abstract/resources';
-import {sqlTextEqual} from '../utils/textComparison';
+import {overviewSearchPattern, sqlTextEqual} from '../utils/textComparison';
 import {getActivityParticipationQuery} from './ActivityService';
 import {getDriversParticipationQuery} from './DriverService';
-import {addOverviewArchiveProjection, getArchiveSnapshot, getRootEventColumn, getRootRepository, readPermissionReviewRootScope} from './EntityLifecycleService';
+import {addOverviewArchiveProjection, getArchiveSnapshot, getRootEventColumn, getRootRepository, joinOverviewVisibilityPreference,
+    overviewHiddenCondition, overviewRootHiddenCondition, readPermissionReviewRootScope} from './EntityLifecycleService';
 import {RootIdentityScopeError} from '../errors';
 import {getEventParticipationQuery} from './EventService';
 import {getPackingParticipationQuery} from './PackingService';
 import {getSurveyParticipationQuery} from './SurveyService';
 
-import type {PermissionAudience, PermissionOverviewDescriptionRow, PermissionOverviewRelations, PermissionQueryScope, PermissionResourceReference} from '../../../../types/server/PermissionTypes';
+import type {PermissionAudience, PermissionOverviewDescriptionRow, PermissionOverviewPlacementRelations, PermissionOverviewRelations, PermissionQueryScope, PermissionResourceReference} from '../../../../types/server/PermissionTypes';
 import type {PermissionReviewSubjectCandidates, PermissionReviewSubjectRow} from '../../../../types/server/PermissionReviewTypes';
 
 import {PermissionPersonalPolicy} from '../entities/permissions/PermissionPersonalPolicy';
 import {PermissionAudiencePolicy} from '../entities/permissions/PermissionAudiencePolicy';
 import {PermissionGroup} from '../entities/permissions/PermissionGroup';
 import {PermissionGroupMember} from '../entities/permissions/PermissionGroupMember';
-import {composedSubquery, rewriteQueryParameters} from './QueryCompositionService';
-import type {ProfileContributionPosition, ProfileContributionResourceKey, ProfileContributionSelection, ProfileContributionSourceKey, ProfileContributionSources,
-    ProfilePermissionNoticeContact,
+import {composedSubquery, contributionEventHeads, rewriteQueryParameters, withOverviewSource} from './QueryCompositionService';
+import type {ProfileContributionEventAnchor, ProfileContributionEventCandidate, ProfileContributionPageFilter, ProfileContributionPosition, ProfileContributionResourceKey, ProfileContributionRootBound, ProfileContributionSelection, ProfileContributionSourceKey, ProfileContributionSources,
+    ProfilePermissionNoticeContact, ProfileScheduledContributionPosition, ProfileScheduledContributionRow,
     PermissionProfileCandidateSource} from '../../../../types/server/UserTypes';
 import {PackingAssignment} from '../entities/packing/PackingAssignment';
 import {DriversItem} from '../entities/drivers/DriversItem';
 import {ActivityAssignment} from '../entities/activity/ActivityAssignment';
+import {EventInvoicePool} from '../entities/event/EventInvoicePool';
 import {EventRegistration} from '../entities/event/EventRegistration';
+import {Event} from '../entities/event/Event';
 import {PackingItem} from '../entities/packing/PackingItem';
 import {DriversAssignment} from '../entities/drivers/DriversAssignment';
 import {ActivitySlot} from '../entities/activity/ActivitySlot';
@@ -198,35 +201,200 @@ export async function getProfileContributionSources(manager: EntityManager, prof
  * Select one finite seek window of actual own relationship identities before joining any detail
  * collections. Event filtering follows the actual stored parent and retains missing-root evidence.
  */
-export async function getProfileContributionSourceIds(manager: EntityManager, profileId: string, eventId: string | undefined,
-    position: ProfileContributionPosition, limit: number): Promise<readonly (number | string)[]> {
-    if (!manager.queryRunner?.isTransactionActive) throw new Error('Contribution sources require an active snapshot');
-    const parameters = {contributionSubject: canonicalUuid(profileId)};
+export async function getProfileContributionSourceKeys(manager: EntityManager, profileId: string, eventId: string | undefined,
+    position: ProfileContributionPosition, limit: number, filter: ProfileContributionPageFilter,
+    rootBound?: ProfileContributionRootBound): Promise<readonly ProfileContributionSourceKey[]> {
     const kind = position.kind;
-    const query = kind === 'packing' ? manager.getRepository(PackingAssignment).createQueryBuilder('source')
-        : kind === 'activity' ? manager.getRepository(ActivityAssignment).createQueryBuilder('source')
-        : kind === 'registrations' ? manager.getRepository(EventRegistration).createQueryBuilder('source')
-        : kind === 'drivers-passenger' ? manager.getRepository(DriversAssignment).createQueryBuilder('source')
-        : manager.getRepository(DriversItem).createQueryBuilder('source');
-    query.where('source.profile_id = :contributionSubject', parameters);
-
-    // Filter passenger records by their actual containing offer, retaining dangling facts for refusal.
-    if (eventId !== undefined) {
-        if (kind === 'drivers-passenger') query.leftJoin('source.item', 'offer');
-        const association = kind === 'registrations' ? 'source.event' : kind === 'drivers-passenger' ? 'offer.entity' : 'source.entity';
-        query.leftJoin(association, 'root')
-            .andWhere('(' + (kind === 'registrations' ? 'root.id' : 'root.event_id') + ' = :contributionEvent OR root.id IS NULL)',
-                {contributionEvent: canonicalUuid(eventId)});
+    const query = profileContributionSourceQuery(manager, profileId, eventId, kind, filter, !!filter.eventPlacement);
+    if (filter.eventPlacement) {
+        withOverviewSource(query, filter.eventPlacement.source);
+        joinContributionPlacement(query, kind);
+        const event = filter.eventPlacement.eventId;
+        query.andWhere(event === null ? 'contributionGroup.id IS NULL' : 'contributionGroup.id = :contributionGroupId',
+            event === null ? undefined : {contributionGroupId: canonicalUuid(event)});
     }
-    if (position.after !== undefined) query.andWhere('source.id > :contributionAfter', {contributionAfter: position.after});
-    const rows = await query.select('source.id', 'id').orderBy('source.id', 'ASC').limit(limit)
+    if (filter.groupBy && rootBound) {
+        const relation = rootBound.inclusive ? '>=' : '>';
+        query.andWhere(`(root.id IS NULL OR root.id ${relation} :contributionRoot)`, {contributionRoot: rootBound.rootId});
+    } else if (position.after !== undefined) {
+        if (filter.groupBy && position.root) query.andWhere('(root.id IS NULL OR root.id > :contributionRoot OR (root.id = :contributionRoot AND source.id > :contributionAfter))',
+            {contributionRoot: position.root, contributionAfter: position.after});
+        else query.andWhere('source.id > :contributionAfter', {contributionAfter: position.after});
+    }
+    query.select('source.id', 'id');
+    if (filter.groupBy) query.addSelect('root.id', 'rootId').orderBy('root.id', 'ASC');
+    const rows = await query.addOrderBy('source.id', 'ASC').limit(limit)
         .getRawMany<ProfileContributionSourceKey>();
-    return rows.map(({id}) => {
-        if (kind === 'drivers-offer' && isUuidIdentity(id)) return canonicalUuid(id);
+    return rows.map(({id, rootId}) => {
+        if (filter.groupBy && !isUuidIdentity(rootId)) throw new PermissionStorageScopeError();
+        if (kind === 'drivers-offer' && isUuidIdentity(id)) return {id: canonicalUuid(id), rootId};
         const numeric = Number(id);
-        if (kind !== 'drivers-offer' && Number.isSafeInteger(numeric) && numeric > 0) return numeric;
+        if (kind !== 'drivers-offer' && Number.isSafeInteger(numeric) && numeric > 0) return {id: numeric, rootId};
         throw new PermissionStorageScopeError();
     });
+}
+
+/** Apply the same own-source relationship and title filters before either placement or hydration. */
+function profileContributionSourceQuery(manager: EntityManager, profileId: string, eventId: string | undefined,
+    kind: ProfileContributionPosition['kind'], filter: ProfileContributionPageFilter, withPlacement: boolean): SelectQueryBuilder<ObjectLiteral> {
+    if (!manager.queryRunner?.isTransactionActive) throw new Error('Contribution sources require an active snapshot');
+    const parameters = {contributionSubject: canonicalUuid(profileId)};
+    const entity = kind === 'packing' ? PackingAssignment : kind === 'activity' ? ActivityAssignment
+        : kind === 'registrations' ? EventRegistration : kind === 'drivers-passenger' ? DriversAssignment : DriversItem;
+    const query = manager.createQueryBuilder().from(entity, 'source');
+    query.where('source.profile_id = :contributionSubject', parameters);
+
+    // Filter and sort through the actual containing entity, keeping broken relations in the owned stream for refusal.
+    if (eventId !== undefined || filter.q || filter.groupBy || filter.archived === 'exclude') {
+        if (kind === 'drivers-passenger') query.leftJoin('source.item', 'offer');
+        const association = kind === 'registrations' ? 'source.event' : kind === 'drivers-passenger' ? 'offer.entity' : 'source.entity';
+        query.leftJoin(association, 'root');
+        if (eventId !== undefined) query.andWhere('(' + (kind === 'registrations' ? 'root.id' : 'root.event_id') + ' = :contributionEvent OR root.id IS NULL)',
+                {contributionEvent: canonicalUuid(eventId)});
+    }
+    const hasItem = kind === 'packing' || kind === 'activity';
+    if (hasItem && (filter.q || filter.archived === 'exclude')) query.leftJoin('source.item', 'contributionItem');
+    const invalid = hasItem ? ' OR contributionItem.id IS NULL OR contributionItem.entity_id <> source.entity_id'
+        : kind === 'drivers-passenger' ? ' OR offer.entity_id <> source.entity_id' : '';
+    if (filter.archived === 'exclude') {
+        const eventRead = withPlacement ? 'overviewRead_event'
+            : filter.archiveEventRead && composedSubquery(query, filter.archiveEventRead, 'archiveDisplay');
+        const hidden = overviewRootHiddenCondition(query, profileId, contributionRootType(kind), 'root', eventRead);
+        query.andWhere(`(root.id IS NULL${invalid} OR (${hidden}) = 0)`);
+    }
+    if (filter.q) {
+        const itemAlias = hasItem ? 'contributionItem' : kind === 'drivers-passenger' ? 'offer' : kind === 'drivers-offer' ? 'source' : undefined;
+        const titles = itemAlias ? ` OR LOWER(CONVERT(${itemAlias}.title USING utf8mb4)) COLLATE utf8mb4_bin LIKE :contributionSearch ESCAPE '!'` : '';
+        query.andWhere(`(root.id IS NULL${invalid} OR LOWER(CONVERT(root.title USING utf8mb4)) COLLATE utf8mb4_bin LIKE :contributionSearch ESCAPE '!'${titles})`,
+            {contributionSearch: overviewSearchPattern(filter.q)});
+    }
+    return query;
+}
+
+/** Group only retained roots and independently readable Events admitted to main Your participation. */
+function joinContributionPlacement(query: SelectQueryBuilder<ObjectLiteral>, kind: ProfileContributionPosition['kind']): void {
+    const type = contributionRootType(kind);
+    query.leftJoin('overview_region', 'commitment', 'commitment.id = root.id AND commitment.type = :commitmentType',
+        {commitmentType: type});
+    if (kind === 'registrations') {
+        query.leftJoin('overview_parent_region', 'contributionGroup', 'contributionGroup.id = commitment.id');
+    } else {
+        query.leftJoin('commitment_context_events', 'contributionGroup',
+            'contributionGroup.id = commitment.eventId AND contributionGroup.overviewHidden = 0');
+    }
+}
+
+/** Map retained source families to the actual root metadata used by Overview placement. */
+function contributionRootType(kind: ProfileContributionPosition['kind']): EntityType {
+    if (kind === 'drivers-passenger' || kind === 'drivers-offer') return 'drivers';
+    return kind === 'registrations' ? 'event' : kind;
+}
+
+/** Check that a previously paged root still belongs to the same admitted Event on this snapshot. */
+export async function hasProfileContributionEventContinuation(manager: EntityManager, source: OverviewSource,
+    kind: ProfileContributionEventCandidate['kind'], rootId: string, event: ProfileContributionEventAnchor): Promise<boolean> {
+    if (!manager.queryRunner?.isTransactionActive) throw new Error('Contribution continuation requires an active snapshot');
+    const query = withOverviewSource(manager.createQueryBuilder(), source);
+    if (kind === 'finance') {
+        query.from(EventInvoicePool, 'root')
+            .innerJoin('overview_parent_region', 'contributionGroup', 'contributionGroup.id = root.event_id');
+    } else {
+        query.from(getRootRepository(manager, contributionRootType(kind)).target, 'root');
+        joinContributionPlacement(query, kind);
+    }
+    const match = await query.innerJoin(Event, 'resumeEvent', 'resumeEvent.id = contributionGroup.id')
+        .where('root.id = :resumeRoot AND resumeEvent.id = :resumeEvent AND resumeEvent.start_date = CAST(:resumeDay AS DATE)',
+            {resumeRoot: rootId, resumeEvent: canonicalUuid(event.id), resumeDay: event.startDate})
+        .select('1', 'present').limit(1).getRawOne();
+    return Boolean(match);
+}
+
+/** Find only bounded Event heads in the actual filtered source streams, leaving wider records for hydration. */
+export async function getProfileContributionEventCandidates(manager: EntityManager, profileId: string, eventId: string | undefined,
+    kinds: readonly ProfileContributionPosition['kind'][], limit: number,
+    filter: ProfileContributionPageFilter, source: OverviewSource, at?: ProfileContributionEventAnchor): Promise<ProfileContributionEventCandidate[]> {
+    if (!kinds.length) return [];
+    const result = withOverviewSource(manager.createQueryBuilder(), source);
+    const branches: string[] = [];
+    for (const kind of kinds) {
+        const query = profileContributionSourceQuery(manager, profileId, eventId, kind, filter, true);
+        joinContributionPlacement(query, kind);
+        query.innerJoin(Event, 'groupEvent', 'groupEvent.id = contributionGroup.id');
+        contributionEventHeads(query, 'groupEvent', limit, at)
+            .addSelect(':contributionEventKind', 'kind').setParameter('contributionEventKind', kind);
+
+        // Each limited branch owns its real source joins. All branches share one independently admitted placement relation.
+        branches.push(composedSubquery(result, query, 'contributionEvent'));
+    }
+    return result.select('candidate.*').from(`(${branches.join(' UNION ALL ')})`, 'candidate')
+        .getRawMany<ProfileContributionEventCandidate>();
+}
+
+/**
+ * Select one schedule family's bounded chronological keys, leaving its roles and other detail
+ * collections to the existing hydration query. The civil day and seconds match the shared seek.
+ * Bad containment is returned with a null day before valid matches so the feature refuses it.
+ */
+export function getProfileScheduledContributionRows(manager: EntityManager, profileId: string, eventId: string | undefined,
+    kind: ProfileScheduledContributionPosition['kind'], scheduledFrom: string,
+    after: ProfileScheduledContributionPosition | undefined, limit: number, filter: ProfileContributionPageFilter): Promise<ProfileScheduledContributionRow[]> {
+    if (!manager.queryRunner?.isTransactionActive) throw new Error('Scheduled contributions require an active snapshot');
+    const activity = kind === 'activity';
+    const query: SelectQueryBuilder<ObjectLiteral> = activity
+        ? manager.getRepository(ActivityAssignment).createQueryBuilder('source')
+            .leftJoin('source.entity', 'root').leftJoin('source.item', 'slot')
+        : manager.getRepository(EventRegistration).createQueryBuilder('source').leftJoin('source.event', 'root');
+    query.where('source.profile_id = :contributionSubject', {contributionSubject: canonicalUuid(profileId)});
+
+    // The optional Event narrows the saved containing relationship without reading parent facts.
+    if (eventId !== undefined) {
+        const eventColumn = activity ? 'root.event_id' : 'root.id';
+        query.andWhere(`(${eventColumn} = :contributionEvent OR root.id IS NULL)`,
+            {contributionEvent: canonicalUuid(eventId)});
+    }
+
+    // Ongoing registrations belong to the first displayed day, without changing their actual arrival.
+    const day = activity ? 'slot.day' : 'GREATEST(source.arrival_date, CAST(:scheduledFrom AS DATE))';
+    const finish = activity ? 'slot.day' : 'source.departure_date';
+    const timeOrder = activity ? "COALESCE(TIME_TO_SEC(slot.start_time), TIME_TO_SEC(slot.end_time), TIME_TO_SEC('838:59:59') + 1)" : '0';
+    const invalid = activity ? '(root.id IS NULL OR slot.id IS NULL OR slot.entity_id <> source.entity_id)' : 'root.id IS NULL';
+    const selectedDay = `CASE WHEN ${invalid} THEN NULL ELSE ${day} END`;
+    const seek = scheduledContributionSeek(kind, day, timeOrder, after);
+    query.andWhere(`(${invalid} OR (${finish} >= CAST(:scheduledFrom AS DATE)${seek}))`,
+        {scheduledFrom, afterDay: after?.day, afterTime: after?.timeOrder, afterId: after?.id});
+    if (filter.archived === 'exclude') {
+        const eventRead = activity && filter.archiveEventRead ? composedSubquery(query, filter.archiveEventRead, 'archiveDisplay') : undefined;
+        const hidden = overviewRootHiddenCondition(query, profileId, activity ? 'activity' : 'event', 'root', eventRead);
+        query.andWhere(`(${invalid} OR (${hidden}) = 0)`);
+    }
+    if (filter.time) {
+        const hasTime = activity ? '(slot.start_time IS NOT NULL OR slot.end_time IS NOT NULL)' : '0';
+        query.andWhere(`(${invalid} OR ${filter.time === 'untimed' ? 'NOT ' : ''}${hasTime})`);
+    }
+    if (filter.q) {
+        const slotTitle = activity ? " OR LOWER(CONVERT(slot.title USING utf8mb4)) COLLATE utf8mb4_bin LIKE :contributionSearch ESCAPE '!'" : '';
+        query.andWhere(`(${invalid} OR LOWER(CONVERT(root.title USING utf8mb4)) COLLATE utf8mb4_bin LIKE :contributionSearch ESCAPE '!'${slotTitle})`,
+            {contributionSearch: overviewSearchPattern(filter.q)});
+    }
+
+    // Keep the DATE a civil string across drivers. Untimed slots sort after the full native TIME range.
+    return query.select('source.id', 'id').addSelect(`DATE_FORMAT((${selectedDay}), '%Y-%m-%d')`, 'day')
+        .addSelect(timeOrder, 'timeOrder').orderBy('day', 'ASC').addOrderBy('timeOrder', 'ASC')
+        .addOrderBy('source.id', 'ASC').limit(limit).getRawMany<ProfileScheduledContributionRow>();
+}
+
+/** Continue strictly after the merged date, family, time and source ID position. */
+function scheduledContributionSeek(kind: ProfileScheduledContributionPosition['kind'], day: string, timeOrder: string,
+    after: ProfileScheduledContributionPosition | undefined): string {
+    if (!after) return '';
+
+    // Registration dates precede Activity slots on a shared day.
+    const afterDay = 'CAST(:afterDay AS DATE)';
+    if (kind !== after.kind) return ` AND ${day} ${kind === 'activity' ? '>=' : '>'} ${afterDay}`;
+    const sameDay = kind === 'activity'
+        ? `(${timeOrder} > :afterTime OR (${timeOrder} = :afterTime AND source.id > :afterId))`
+        : 'source.id > :afterId';
+    return ` AND (${day} > ${afterDay} OR (${day} = ${afterDay} AND ${sameDay}))`;
 }
 
 /**
@@ -942,14 +1110,14 @@ export function permissionOverviewScope(manager: EntityManager, profileId: strin
 
 /** Flatten serialized ORM authorization relations into named CTE inputs before overview materialization.
  * String bodies preserve each relation's private WITH scope; no nested TypeORM CTE builder is installed. */
-function permissionOverviewExpressions(manager: EntityManager, permissions: PermissionOverviewRelations,
-    parameters: ObjectLiteral): OverviewSource['expressions'] {
+function permissionOverviewExpressions(manager: EntityManager, read: PermissionOverviewPlacementRelations,
+    parameters: ObjectLiteral, description?: PermissionOverviewRelations['description']): OverviewSource['expressions'] {
     const host = manager.createQueryBuilder();
     const expressions: OverviewSource['expressions'] = [];
     for (const type of OVERVIEW_TYPES) {
-        if (type === ENTITIES.SURVEY) continue;
-        expressions.push({alias: `overviewRead_${type}`, query: composedSubquery(host, permissions.read[type], `read_${type}`)});
-        expressions.push({alias: `overviewDescription_${type}`, query: composedSubquery(host, permissions.description[type], `description_${type}`)});
+        if (type === ENTITIES.SURVEY || !read[type]) continue;
+        expressions.push({alias: `overviewRead_${type}`, query: composedSubquery(host, read[type], `read_${type}`)});
+        if (description) expressions.push({alias: `overviewDescription_${type}`, query: composedSubquery(host, description[type], `description_${type}`)});
     }
     Object.assign(parameters, host.getParameters());
     return expressions;
@@ -961,26 +1129,28 @@ function permissionOverviewExpressions(manager: EntityManager, permissions: Perm
  * UNION composition below namespaces those binds before combining branches.
  */
 function overviewRootQuery(manager: EntityManager, profileId: string, collection: OverviewCollection, type: EntityType,
-    input: OverviewQuery): SelectQueryBuilder<BaseEntity> {
+    input: OverviewQuery, includeDescription: boolean, membership?: 'linked-event-context'): SelectQueryBuilder<BaseEntity> {
     const requiresPermission = type !== ENTITIES.SURVEY;
-    const query = createPermissionOverviewMembershipQuery(manager, profileId, collection, type);
+
+    // Linked Event context reuses the same independently evaluated Read and placement without inventing a registration.
+    const query = membership === 'linked-event-context' ? getRootRepository(manager, 'event').createQueryBuilder('entity')
+        : createPermissionOverviewMembershipQuery(manager, profileId, collection, type);
     const alias = query.alias;
     if (requiresPermission) {
 
         // Eligibility is not permission. This inner relation removes denied roots before any searchable predicate.
-        query.innerJoin(`overviewRead_${type}`, 'overviewRead', `overviewRead.id = ${alias}.id`)
-            .leftJoin(`overviewDescription_${type}`, 'overviewDescription', `overviewDescription.id = ${alias}.id`);
+        query.innerJoin(`overviewRead_${type}`, 'overviewRead', `overviewRead.id = ${alias}.id`);
+        if (includeDescription) query.leftJoin(`overviewDescription_${type}`, 'overviewDescription', `overviewDescription.id = ${alias}.id`);
     }
 
     // Native UUID columns already supply narrow ASCII metadata and indexed parent joins.
+    const preference = joinOverviewVisibilityPreference(query, profileId, type, alias);
     query.select(`${alias}.id`, 'id')
         .addSelect(':overviewCardType', 'type')
-        .leftJoin(EntityVisibilityPreference, 'overviewPreference',
-            `overviewPreference.profile_id = :overviewActor AND overviewPreference.entity_type = :overviewCardType AND overviewPreference.entity_id = ${alias}.id`)
-        .addSelect('overviewPreference.visibility', 'visibility')
-        .setParameters({overviewCardType: type, overviewActor: profileId});
+        .addSelect(preference, 'visibility')
+        .setParameter('overviewCardType', type);
     addOverviewArchiveProjection(query, type, 'overviewRead_event');
-    addOverviewMatchProjection(query, type, input, requiresPermission);
+    addOverviewMatchProjection(query, type, input, requiresPermission && includeDescription);
     return query;
 }
 
@@ -1003,11 +1173,6 @@ function overviewUnionBranch(query: SelectQueryBuilder<BaseEntity>, type: Entity
         return scopedKey;
     }
     return {sql, parameters: scoped};
-}
-
-/** Bind literal Overview search text while retaining existing case-insensitive and wildcard-escape behavior. */
-function overviewSearchPattern(text: string): string {
-    return `%${text.toLowerCase().replace(/[!%_]/g, '!$&')}%`;
 }
 
 /**
@@ -1052,24 +1217,17 @@ async function readOverviewAccessEntries(manager: EntityManager, profileId: stri
         accessPagination: {page, hasPrevious: page > 1, hasNext: page < 1_000_000 && entries.length > OVERVIEW_PAGE_SIZE}};
 }
 
-/** Attach ordered native CTEs and the generated UNION's distinct binds to one executable builder. */
-function withOverviewSource<T extends ObjectLiteral>(query: SelectQueryBuilder<T>, source: OverviewSource): SelectQueryBuilder<T> {
-
-    // Every CTE refers only to an earlier sibling. Only the UNION needs generated
-    // SQL composition; placement, filtering and grouping remain native builders.
-    for (const expression of source.expressions) query.addCommonTableExpression(expression.query, expression.alias);
-    return query.setParameters(source.parameters);
-}
-
 /** Build heterogeneous membership with native CTEs and one composition of ORM-generated UNION branches. */
-function overviewSource(manager: EntityManager, profileId: string, input: OverviewQuery, permissions: PermissionOverviewRelations): OverviewSource {
+function overviewSource(manager: EntityManager, profileId: string, input: OverviewQuery, read: PermissionOverviewPlacementRelations,
+    description?: PermissionOverviewRelations['description']): OverviewSource {
     const branches: string[] = [];
     const parameters: ObjectLiteral = {};
 
     // Branch-local namespaces prevent a later resource from replacing an earlier
     // type/profile/search bind. Ordinary membership callers keep their existing API.
     for (const type of OVERVIEW_TYPES) {
-        const query = overviewRootQuery(manager, profileId, input.collection, type, input);
+        if (type === ENTITIES.SURVEY ? !description : !read[type]) continue;
+        const query = overviewRootQuery(manager, profileId, input.collection, type, input, !!description);
         const branch = overviewUnionBranch(query, type);
         branches.push(branch.sql);
         Object.assign(parameters, branch.parameters);
@@ -1077,12 +1235,12 @@ function overviewSource(manager: EntityManager, profileId: string, input: Overvi
 
     // Parent membership is a small event-only relation. Joining the complete
     // heterogeneous union again would materialize every child a second time.
-    const eventQuery = overviewRootQuery(manager, profileId, input.collection, 'event', input);
+    const eventQuery = overviewRootQuery(manager, profileId, input.collection, 'event', input, !!description);
 
     // This is the single SQL translation of isHiddenInOverview. Parent preference
     // does not occur here: only shared parent archival affects a child's default.
     return {
-        expressions: [...permissionOverviewExpressions(manager, permissions, parameters),
+        expressions: [...permissionOverviewExpressions(manager, read, parameters, description),
             {alias: 'overview_roots', query: branches.join('\nUNION ALL\n')},
             {alias: 'overview_eligible', query: overviewPlacementQuery(manager, 'overview_roots')},
             {alias: 'overview_event_roots', query: eventQuery},
@@ -1097,9 +1255,7 @@ function overviewPlacementQuery(manager: EntityManager, source: string): SelectQ
 
     // source is one of the private CTE identifiers above, never request input.
     return manager.createQueryBuilder().from(source, 'root').select('root.*')
-        .addSelect(`CASE WHEN root.visibility = 'HIDDEN' THEN 1
-             WHEN root.visibility = 'SHOWN' THEN 0
-             ELSE root.effectiveArchived END`, 'overviewHidden');
+        .addSelect(overviewHiddenCondition('root.visibility', 'root.effectiveArchived'), 'overviewHidden');
 }
 
 /**
@@ -1132,13 +1288,13 @@ function addOverviewMatchProjection(builder: SelectQueryBuilder<BaseEntity>, typ
 
 /** Filter both ordinary roots and eligible parents to the requested private placement region. */
 function overviewRegionSource(manager: EntityManager, source: OverviewSource, query: OverviewQuery): OverviewSource {
-    const hidden = query.region === 'hidden' ? 1 : 0;
+    const placement = {overviewRegionHidden: query.region === 'hidden' ? 1 : 0};
     return {
         expressions: [...source.expressions,
-        {alias: 'overview_region', query: manager.createQueryBuilder().from('overview_eligible', 'eligible')
-                .select('eligible.*').where('eligible.overviewHidden = :overviewRegionHidden', {overviewRegionHidden: hidden})},
-        {alias: 'overview_parent_region', query: manager.createQueryBuilder().from('overview_events', 'parent')
-                .select('parent.*').where('parent.overviewHidden = :overviewRegionHidden', {overviewRegionHidden: hidden})},
+            {alias: 'overview_region', query: manager.createQueryBuilder().from('overview_eligible', 'eligible')
+                .select('eligible.*').where('eligible.overviewHidden = :overviewRegionHidden', placement)},
+            {alias: 'overview_parent_region', query: manager.createQueryBuilder().from('overview_events', 'parent')
+                .select('parent.*').where('parent.overviewHidden = :overviewRegionHidden', placement)},
         ],
         parameters: source.parameters,
     };
@@ -1169,6 +1325,17 @@ function overviewRepresentativeSource(manager: EntityManager, source: OverviewSo
         ],
         parameters: source.parameters,
     };
+}
+
+/** Share main placement and independently readable linked context without granting hidden Event grouping. */
+export function profileContributionEventPlacement(manager: EntityManager, profileId: string, read: PermissionOverviewPlacementRelations): OverviewSource {
+    const query: OverviewQuery = {collection: 'participant', region: 'main', type: 'all', q: '', page: 1, childPage: 1};
+    const placement = overviewRegionSource(manager, overviewSource(manager, profileId, query, read), query);
+    const context = overviewRootQuery(manager, profileId, 'participant', 'event', query, false, 'linked-event-context');
+    return {...placement, expressions: [...placement.expressions,
+        {alias: 'commitment_context_roots', query: context},
+        {alias: 'commitment_context_events', query: overviewPlacementQuery(manager, 'commitment_context_roots')},
+    ]};
 }
 
 /** Clamp the admitted requested page to the bounded collection's last page, retaining page one for an empty collection. */
@@ -1278,7 +1445,7 @@ async function readOverviewRegion(manager: EntityManager, profileId: string, inp
     // Navigation is validated and normalized by userController before this DBAL call.
     // Keep a local copy because bounded pagination adjusts page numbers in the read result.
     const query = {...input};
-    const source = overviewSource(manager, profileId, query, permissions);
+    const source = overviewSource(manager, profileId, query, permissions.read, permissions.description);
     const region = overviewRegionSource(manager, source, query);
     const representatives = overviewRepresentativeSource(manager, region);
     const typeCounts = manager.createQueryBuilder().from('overview_eligible', 'eligible')

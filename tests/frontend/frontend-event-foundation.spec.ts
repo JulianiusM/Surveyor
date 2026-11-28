@@ -211,7 +211,7 @@ describe('Event foundation production consumers', () => {
         await wrapper.get('[name="endDate"]').setValue('2027-06-03');
         await wrapper.get('[name="maxParticipants"]').setValue(capacity);
         const permissions = wrapper.get('[data-creation-permissions]');
-        const toggle = permissions.get('button[aria-controls]');
+        const toggle = permissions.get('.accordion-header > button');
         if (capacity === '0') {
             await wrapper.get('[name="allowRegDietUpdateAfterDeadline"]').setValue(true);
             expect(toggle.attributes('aria-expanded')).toBe('false');

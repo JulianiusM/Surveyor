@@ -484,7 +484,7 @@ describe('Event page read dependencies', () => {
         const childLink = `a[href="${child.url}"]`;
         const unlinkText = mounted.context.messages.value.t('event.organizer.unlinkChild');
         expect(things.get(childLink).text()).toContain(child.title);
-        expect(things.findAll('button').some(button => button.text() === unlinkText)).toBe(true);
+        expect(things.findAll('button').some(button => button.text() === unlinkText)).toBe(false);
         expect(mounted.wrapper.findAll('[data-finance-section]')).toHaveLength(2);
         expect(reads.filter(path => path === participantFinancePath)).toHaveLength(1);
         expect(reads.filter(path => path === organizerFinancePath)).toHaveLength(1);
@@ -492,8 +492,7 @@ describe('Event page read dependencies', () => {
         await mounted.wrapper.get('button.entity-header-settings').trigger('click');
         await flushPromises();
         const surface = new DOMWrapper(document.body);
-        const cell = surface.findAll('label').find(label => label.text().startsWith('Manage Event connections —'))!
-            .get<HTMLSelectElement>('select');
+        const cell = surface.get<HTMLSelectElement>(`[data-permission-rule='["connections.manage","use"]'] select`);
         expect(cell.element.value).toBe('allow');
         await cell.setValue('inherit');
         await surface.get('[data-permission-review-request]').trigger('click');
@@ -506,9 +505,9 @@ describe('Event page read dependencies', () => {
         // Only confirmation renews the live Things projection. Its card and both separately admitted Finance readers survive.
         reads.length = 0;
         await surface.get('[data-permission-review-confirm]').trigger('click');
-        await vi.waitFor(() => expect(things.findAll('button').some(button => button.text() === unlinkText)).toBe(false));
+        await vi.waitFor(() => expect(reads.filter(path => path === detailPath || path === thingsPath)).toEqual([detailPath, thingsPath]));
         expect(writes).toEqual([{draft, acknowledgement: {reviewToken: report.reviewToken, prospectiveGroupIds: []}}]);
-        expect(reads.filter(path => path === detailPath || path === thingsPath)).toEqual([detailPath, thingsPath]);
+        expect(things.findAll('button').some(button => button.text() === unlinkText)).toBe(false);
         expect(things.get(childLink).text()).toContain(child.title);
         expect(mounted.wrapper.findAll('[data-finance-section]')).toHaveLength(2);
         expect(reads).not.toContain(participantFinancePath);

@@ -12,6 +12,7 @@ const wording = computed(() => permissionText(props.capability, messages.value.t
 </script>
 
 <template>
-    <span>{{ wording.label }} · {{ responsibilityLabel }}</span>
+    <span v-if="responsibilityLabel">{{ wording.label }} · {{ responsibilityLabel }}</span>
+    <div v-else class="fw-semibold">{{ title ?? wording.label }}</div>
     <small v-if="wording.help" class="d-block text-body-secondary">{{ wording.help }}</small>
 </template>

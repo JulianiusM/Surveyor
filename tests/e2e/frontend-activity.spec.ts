@@ -206,8 +206,10 @@ test('creates and duplicates dated Activity slots through multipart commands in 
         && new URL(response.url()).pathname === `/api/v1/access/activity/${id}/links`);
     await page.getByRole('button', {name: 'Entity settings', exact: true}).click();
     const settings = page.getByRole('dialog');
-    await settings.getByRole('tab', {name: 'Actions', exact: true}).click();
+    await settings.getByRole('tab', {name: 'Access', exact: true}).click();
+    await settings.getByRole('tab', {name: 'Permission links', exact: true}).click();
     expect((await linksRead).status()).toBe(200);
+    await settings.getByRole('tab', {name: 'Actions', exact: true}).click();
     const duplicate = settings.getByRole('link', {name: 'Duplicate', exact: true});
     await expect(duplicate).toBeEnabled();
     await duplicate.click();

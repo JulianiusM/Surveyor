@@ -3,12 +3,15 @@
 import type {PermissionCreationEditorProps} from '../../../types/browser/FrontendPermissionTypes';
 import type {NormalizedPermissionLocalValueContract} from '../../../types/shared/ApiSchemas';
 import {computed, onBeforeUnmount, ref, useId} from 'vue';
-import {permissionLocalValues} from '../../../common/generated/domainChoices';
 import {permissionPairKey} from '../../../common/lib/permissionIdentifiers';
 import {isPermissionEditorChoiceVisible, permissionText} from '../../../common/localization/permissionLabels';
 import {useFrontend} from '../../app/context';
 import AppAccordionButton from '../navigation/AppAccordionButton.vue';
+import PermissionAudienceGuide from '../permissions/PermissionAudienceGuide.vue';
 import PermissionCapabilityText from '../permissions/PermissionCapabilityText.vue';
+import PermissionPolicyRules from '../permissions/PermissionPolicyRules.vue';
+import FormField from '../forms/FormField.vue';
+import ActionButton from '../feedback/ActionButton.vue';
 
 const props = defineProps<PermissionCreationEditorProps>();
 const accordionId = useId();
@@ -49,18 +52,17 @@ const identityLabels = computed(() => {
     };
 });
 const selected = ref<string>(props.state.audiences[0]?.audience ?? '');
-const row = computed(() => props.state.audiences.find(row => row.audience === selected.value)?.draft
+const audience = computed(() => props.state.audiences.find(row => row.audience === selected.value));
+const row = computed(() => audience.value?.draft
     ?? props.state.personal[selected.value]?.draft ?? props.state.groups[selected.value]?.policy);
 const group = computed(() => props.state.groups[selected.value]);
-const responsibilities = computed(() => [...new Set(presentedPairs.value.map(pair => pair.responsibility))]);
 let active = true;
 onBeforeUnmount(() => { active = false; });
 
 /** An unresolved empty choice stays absent; all declared local values, including explicit Inherit, remain exact machine input. */
-function change(key: string, event: Event): void {
+function change(key: string, value: NormalizedPermissionLocalValueContract | undefined): void {
     if (props.blocked || !props.state.available || !row.value) return;
-    const value = (event.target as HTMLSelectElement).value;
-    row.value.values[key] = value === '' ? undefined : value as NormalizedPermissionLocalValueContract;
+    row.value.values[key] = value;
 }
 
 /** Only the actual mounted panel may publish its delivered identity choices; the parent still owns creation settlement. */
@@ -95,53 +97,64 @@ function removeSelected(): void {
                 role="region" :aria-labelledby="accordionId + '-heading'">
         <p v-if="state.context.completeness === 'partial'" class="text-muted" data-unresolved>{{ labels.incomplete }}</p>
         <p v-if="!state.available" class="text-warning">{{ labels.incompatible }}</p>
-        <fieldset :disabled="blocked || !state.available">
-            <label>{{ labels.policies }}
-                <select v-model="selected" class="form-select" data-creation-permission-audience>
-                    <option v-for="entry in state.audiences" :key="entry.audience" :value="entry.audience">{{ labels.audiences[entry.audience] }}</option>
-                    <option v-for="(entry, key) in state.personal" :key="key" :value="key">{{ entry.profile.name }}</option>
-                    <option v-for="(entry, key) in state.groups" :key="key" :value="key">{{ entry.draft.values.name || identityLabels?.group }}</option>
-                </select>
-            </label>
+        <fieldset :disabled="blocked || !state.available" class="d-grid gap-3">
+            <FormField :id="accordionId + '-recipient'" :label="messages.t('permissions.accessEditor.who')">
+                <template #control>
+                    <select :id="accordionId + '-recipient'" v-model="selected" class="form-select" data-creation-permission-audience>
+                        <optgroup v-if="state.audiences.length" :label="messages.t('permissions.accessEditor.audiences')">
+                            <option v-for="entry in state.audiences" :key="entry.audience" :value="entry.audience">{{ labels.audiences[entry.audience] }}</option>
+                        </optgroup>
+                        <optgroup v-if="Object.keys(state.personal).length" :label="messages.t('permissions.accessEditor.people')">
+                            <option v-for="(entry, key) in state.personal" :key="key" :value="key">{{ entry.profile.name }}</option>
+                        </optgroup>
+                        <optgroup v-if="Object.keys(state.groups).length" :label="messages.t('permissions.accessEditor.groups')">
+                            <option v-for="(entry, key) in state.groups" :key="key" :value="key">{{ entry.draft.values.name || identityLabels?.group }}</option>
+                        </optgroup>
+                    </select>
+                </template>
+            </FormField>
+            <PermissionAudienceGuide v-if="audience" :selected="audience.audience" :audiences="labels.audiences" />
             <template v-if="identityLabels">
-                <button type="button" data-creation-group @click="selected = state.addGroup()">{{ identityLabels.createGroup }}</button>
-                <button v-if="state.personal[selected] || group" type="button" @click="removeSelected">{{ identityLabels.cancel }}</button>
-                <div v-if="identity" data-creation-identities>
-                    <label>{{ identityLabels.search }}<input v-model="identity.query.value" data-creation-profile-query /></label>
-                    <button type="button" data-creation-profile-search @click="search">{{ identityLabels.search }}</button>
-                    <label>{{ identityLabels.selectPerson }}
-                        <select v-model="identity.selected.value" data-creation-profile-choice>
-                            <option value=""></option><option v-for="person in identity.options.value" :key="person.profileId" :value="person.profileId">{{ person.name }} ({{ person.username }})</option>
+                <div class="frontend-action-row">
+                    <ActionButton variant="outline-secondary" data-creation-group @click="selected = state.addGroup()">{{ identityLabels.createGroup }}</ActionButton>
+                    <ActionButton v-if="state.personal[selected] || group" variant="outline-secondary" @click="removeSelected">{{ identityLabels.cancel }}</ActionButton>
+                </div>
+                <details v-if="identity" class="border rounded p-2" data-creation-identities>
+                    <summary class="fw-semibold">{{ identityLabels.search }}</summary>
+                    <FormField :id="accordionId + '-search'" v-model="identity.query.value" :label="identityLabels.search"
+                        class="mt-2" :control-data="{'data-creation-profile-query': ''}">
+                        <template #append>
+                            <ActionButton variant="outline-secondary" data-creation-profile-search @click="search">{{ identityLabels.search }}</ActionButton>
+                        </template>
+                    </FormField>
+                    <label class="form-label d-block mt-2">{{ identityLabels.selectPerson }}
+                        <select v-model="identity.selected.value" data-creation-profile-choice class="form-select">
+                            <option value=""></option>
+                            <option v-for="person in identity.options.value" :key="person.profileId" :value="person.profileId">{{ person.name }} ({{ person.username }})</option>
                         </select>
                     </label>
-                    <button type="button" :disabled="!identity.selected.value" data-creation-personal @click="addPersonal">{{ identityLabels.addPerson }}</button>
-                    <button v-if="group" type="button" :disabled="!identity.selected.value" data-creation-member @click="identity.addMember(selected)">{{ identityLabels.addMember }}</button>
-                </div>
-                <div v-if="group" data-creation-group-fields>
-                    <label>{{ identityLabels.name }}<input v-model="group.draft.values.name" maxlength="255"
-                        :required="expanded" data-creation-group-name /></label>
-                    <ul><li v-for="member in group.members.filter(member => JSON.parse(group!.draft.values.members).includes(member.id.toLowerCase()))" :key="member.id">
-                        {{ member.name }}<button type="button" @click="state.setGroupMember(selected, member, false)">{{ identityLabels.removeMember }}</button>
-                    </li></ul>
-                </div>
-            </template>
-            <template v-if="row">
-                <details v-for="responsibility in responsibilities" :key="responsibility" :open="responsibility === 'use'">
-                    <summary>{{ labels.responsibilities[responsibility] }}</summary>
-                    <label v-for="pair in presentedPairs.filter(pair => pair.responsibility === responsibility)"
-                        :key="permissionPairKey(pair.capability, pair.responsibility)" class="d-block my-2">
-                        <span>{{ pair.label }}</span>
-                        <small class="d-block text-body-secondary">{{ pair.help }}</small>
-                        <select :value="row.values[permissionPairKey(pair.capability, pair.responsibility)] ?? ''" class="form-select"
-                            :aria-label="pair.label + ' ' + labels.local"
-                            :data-creation-capability="pair.capability" :data-creation-responsibility="pair.responsibility"
-                            @change="change(permissionPairKey(pair.capability, pair.responsibility), $event)">
-                            <option v-if="row.baseline.values[permissionPairKey(pair.capability, pair.responsibility)] === undefined" value="">{{ labels.unselected }}</option>
-                            <option v-for="value in permissionLocalValues" :key="value" :value="value">{{ labels.values[value] }}</option>
-                        </select>
-                    </label>
+                    <div class="frontend-action-row">
+                        <ActionButton variant="outline-secondary" :disabled="!identity.selected.value" data-creation-personal @click="addPersonal">{{ identityLabels.addPerson }}</ActionButton>
+                        <ActionButton v-if="group" variant="outline-secondary" :disabled="!identity.selected.value" data-creation-member
+                            @click="identity.addMember(selected)">{{ identityLabels.addMember }}</ActionButton>
+                    </div>
                 </details>
+                <div v-if="group" data-creation-group-fields class="border rounded p-2">
+                    <FormField :id="accordionId + '-group-name'" v-model="group.draft.values.name" :label="identityLabels.name"
+                        :max-length="255" :required="expanded" :control-data="{'data-creation-group-name': ''}" />
+                    <ul class="list-group list-group-flush">
+                        <li v-for="member in group.members.filter(member => JSON.parse(group!.draft.values.members).includes(member.id.toLowerCase()))"
+                            :key="member.id" class="list-group-item d-flex align-items-center justify-content-between gap-2 flex-wrap px-1 bg-transparent">
+                            <span class="text-break">{{ member.name }}</span>
+                            <ActionButton variant="outline-secondary" class="btn-sm"
+                                @click="state.setGroupMember(selected, member, false)">{{ identityLabels.removeMember }}</ActionButton>
+                        </li>
+                    </ul>
+                </div>
             </template>
+            <PermissionPolicyRules v-if="row" :key="selected" :pairs="presentedPairs" :values="row.values" :labels="labels"
+                :blocked="blocked || !state.available" :creation-baseline="row.baseline.values"
+                :unselected="labels.unselected" show-unavailable @change="change" />
             <fieldset v-if="presentedOptionalPairs.length || state.context.mandatoryPairs.length" :disabled="!connected">
                 <legend>{{ labels.inheritance }}</legend>
                 <label v-for="pair in presentedOptionalPairs" :key="permissionPairKey(pair.capability, pair.responsibility)" class="d-block">

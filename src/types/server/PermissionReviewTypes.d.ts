@@ -199,6 +199,7 @@ export interface PermissionReviewLocalDisclosure {
 /** Collect permitted material effects of actual Personal edits during the same mixed Access projection. */
 export interface PermissionDirectedReviewEvidence {
     readonly targets: ReadonlyMap<string, ReadonlySet<string>>;
+    readonly onlyNamed: boolean;
     readonly accessChanges: {profileId: string; change: NormalizedPermissionChangeReviewContract['accessChanges'][number]}[];
     readonly contributions: {profileId: string; change: NormalizedPermissionChangeReviewContract['contributions'][number]}[];
 }

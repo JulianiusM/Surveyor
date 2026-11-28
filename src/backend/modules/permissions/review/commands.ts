@@ -106,10 +106,11 @@ function directedReviewMaterial(directed: PermissionDirectedReviewEvidence) {
     const accessChanges = directed.accessChanges.map(({profileId, change}) => ({profileId,
         resource: change.context.resource, mayOpen: change.context.mayOpen,
         pairs: change.pairs.map(({pair, before, proposed}) => ({pair,
-            before: {value: before.value, protectedOwner: before.protectedOwner},
-            proposed: {value: proposed.value, protectedOwner: proposed.protectedOwner}}))}));
+            before: {value: before.value, explicitDeny: before.explicitDeny, protectedOwner: before.protectedOwner},
+            proposed: {value: proposed.value, explicitDeny: proposed.explicitDeny, protectedOwner: proposed.protectedOwner}}))}));
     const contributions = directed.contributions.map(({profileId, change}) => ({profileId,
-        resource: change.context.resource, mayOpen: change.context.mayOpen, content: contributionMaterial(change.content, false)}));
+        resource: change.context.resource, mayOpen: change.context.mayOpen, content: contributionMaterial(change.content, false),
+        actions: change.actions}));
     return {accessChanges, contributions};
 }
 
@@ -173,14 +174,14 @@ function qualitativeAudienceChanges(context: PermissionAdministrationContext, pl
 }
 
 /** Identify actual Personal cell edits, including directed changes whose effective outcome stays the same. */
-function directedPolicyEvidence(context: PermissionAdministrationContext, plan: PermissionPreparedLocalSave): PermissionDirectedReviewEvidence {
+function directedPolicyEvidence(context: PermissionAdministrationContext, plan: PermissionPreparedLocalSave, onlyNamed = false): PermissionDirectedReviewEvidence {
     const targets = new Map<string, ReadonlySet<string>>();
     for (const effect of plan.policies) {
         if (effect.target.kind !== 'personal') continue;
         const pairs = localPolicyReviewChanges(context, effect).map(({pair}) => permissionPairKey(pair.capability, pair.responsibility));
         if (pairs.length) targets.set(uuidKey(effect.target.profileId), new Set(pairs));
     }
-    return {targets, accessChanges: [], contributions: []};
+    return {targets, onlyNamed, accessChanges: [], contributions: []};
 }
 
 /** Bind an admitted mixed draft to the governing Event and its directed effects. */
@@ -237,7 +238,7 @@ async function prepareLocalReview(manager: EntityManager, context: PermissionAdm
 
     // Only independently submitted Group or association work keeps the previous relationship-wide
     // assessment contract. A direct named review supplies exact subjects without discovery.
-    const directed = directedPolicyEvidence(context, plan);
+    const directed = directedPolicyEvidence(context, plan, namedReview && !hasSeparateScope);
     const mixed = mixedAccessEvidence(context, captured, directed);
     const assessment = await assessPermissionLocalSave(manager, context, plan, locale, hasSeparateScope ? undefined : named,
         audienceChanges.length ? directed.targets : undefined);
@@ -248,7 +249,7 @@ async function prepareLocalReview(manager: EntityManager, context: PermissionAdm
 
     // A directed-only confirmation compares the current qualified report over the exact Profile scope.
     // Private facts behind the same report must not signal a change through the Save response.
-    const materialAssessment = namedReview && !hasSeparateScope ? null : assessment;
+    const materialAssessment = directed.onlyNamed ? null : assessment;
     return {...report, prospectiveGroupIds,
         reviewToken: permissionChangeReviewToken(captured, materialAssessment, report, undefined, mixed, governingEventId)};
 }

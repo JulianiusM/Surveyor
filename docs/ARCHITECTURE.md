@@ -786,9 +786,9 @@ reserves the visible stack's natural height and releases it when empty, without 
 The injected `noticeTargetKey` is a read-only presentation reference, not query, draft or authority state.
 `CommandFeedback` chooses shared notification presentation; `StatusNotice` owns rendering, expiry, renewal,
 dismissal and diagnostics. Durable validation/recovery stays contextual. Features do not recreate notice placement.
-`composables/entityLifecycle.ts` supplies `createEntityLifecycle` to Settings, Overview and Event Things to do through
+`composables/entity/entityLifecycle.ts` supplies `createEntityLifecycle` to Settings and Overview through
 their existing API, command and current translator. It shares archive/restore confirmation, desired-state dispatch and
-success wording. Settings, Overview and the Event child adapter share its pause/resume operation where the admitted
+success wording. Settings and Overview share its pause/resume operation where the admitted
 projection exposes an independent schedule; linked Activity has no independent automatic controls. Pause is immediate,
 and resume asks for the existing elapsed-schedule confirmation. Callers retain eligibility, wording and refresh
 lifetimes; the helper adds no state or backend business policy.
@@ -956,8 +956,9 @@ Property families expand individually. Access shows one qualified policy target 
 Feature composites remain separate where domain semantics differ. Packing, Event, Drivers, Survey and Activity use
 `EntitySettingsDialog` for matching settings reads, independent drafts and captured tokens. It composes
 `EntityMetadataEditor`, `EntityHeaderEditor` and `EntityLifecycleActions`; Packing, Event, Drivers and Activity additionally
-supply `PermissionAccessEditor` operations. Overview offers a separate Access shortcut when ordinary Read and current
-permission management authority both qualify. Standalone Surveys supply neither Access nor event-association operations.
+supply `PermissionAccessEditor` operations. Open the resource from its Overview card and use **Entity settings** →
+**Access** when ordinary Read and current permission management authority both qualify. Standalone Surveys supply
+neither Access nor event-association operations.
 Features inject operations, query families, field policy and native wording; Packing, Drivers and Activity supply their
 `EntityEventEditor` operations. Reka supplies dialog/tab focus behavior.
 Mixed navigation uses the shared disclosure owner without competing Bootstrap DOM ownership. Shared timezone

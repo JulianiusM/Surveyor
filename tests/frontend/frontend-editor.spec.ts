@@ -22,7 +22,7 @@ import type {TestSessionProof} from '../../src/types/tests/TestIdentityTypes';
 import type {FrontendAuthorizedImage} from '../../src/types/browser/FrontendUiTypes';
 import {apiCompatibility} from '../../.generated/api/v1/policy.mjs';
 import {afterEach, describe, expect, it, vi} from 'vitest';
-import {mount} from '@vue/test-utils';
+import {DOMWrapper, mount} from '@vue/test-utils';
 import {flushFrontendPromises as flushPromises} from '../support/frontendAsync';
 import {permissionCreationFixture} from '../support/frontendContracts';
 import {defineComponent, nextTick, ref} from 'vue';
@@ -1226,7 +1226,9 @@ describe('packing presentation compatibility', () => {
                 expect(document.body.textContent).not.toContain(readMessage);
                 expect(document.querySelector('[data-last-successful-refresh]')).toBeNull();
                 if (unknownWrite) {
-                    expect(fields.findAll('button').find(button => button.text() === 'Save properties')!.attributes('disabled')).toBeDefined();
+                    const footer = new DOMWrapper(document.body).get('[role="dialog"] [data-settings-footer-actions]');
+                    const submit = 'button[type="submit"][form="packing-metadata-form"]';
+                    expect(footer.get<HTMLButtonElement>(submit).element.disabled).toBe(true);
                     await fields.findAll('button').find(button => button.text() === 'Refresh')!.trigger('click');
                     await flushPromises();
                     expect(fields.text()).toContain('The previous save may already have succeeded.');
@@ -1234,7 +1236,7 @@ describe('packing presentation compatibility', () => {
                     expect(review.attributes('disabled')).toBeUndefined();
                     await review.trigger('click');
                     await flushPromises();
-                    expect(fields.findAll('button').find(button => button.text() === 'Save properties')!.attributes('disabled')).toBeUndefined();
+                    expect(footer.get<HTMLButtonElement>(submit).element.disabled).toBe(false);
                     expect(input.element.value).toBe('Unsubmitted equipment title');
                 }
                 expect(writes).toBe(unknownWrite ? 1 : 0);

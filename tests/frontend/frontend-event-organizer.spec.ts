@@ -45,6 +45,9 @@ import EntityLifecycleActions from '../../src/frontend/components/entity/EntityL
 
 beforeAll(() => prepareFrontendInputContracts([
     'getEventThingsToDo',
+    'getEventConnectionUnlink',
+    'reviewEventConnectionUnlink',
+    'saveEventConnectionUnlink',
     'deleteEventChild',
     'deleteEvent',
     'getEvent',
@@ -72,6 +75,11 @@ const card: OverviewCardContract = {id: childId, type: 'activity', title: 'Share
     eventContext: null, visibility: 'hidden', overviewHidden: true, archived: true, inheritedArchived: false,
     capabilities: {archive: false, restore: true, duplicate: false, remove: false}, children: null,
     automation: {paused: true, canManage: true}};
+const thingsPath = `/api/v1/events/${eventId}/things-to-do`;
+const unlinkPath = `/api/v1/access/events/${eventId}/connections/activity/${childId}`;
+const unlinkEditToken = '"edit-dW5saW5r"';
+const unlinkReport: NormalizedPermissionChangeReviewContract = {reviewToken: '"edit-cmV2aWV3"', prospectiveGroupIds: [],
+    status: 'no-affected-contributions', disclosure: 'complete', accessChanges: [], contributions: [], warnings: []};
 const cleanups: Array<TestValueFactory<Promise<void>>> = [];
 beforeEach(() => { vi.stubGlobal('confirm', vi.fn(() => true)); });
 
@@ -361,17 +369,104 @@ describe('Event organizer workflows', () => {
                 const ownedRow = wrapper.findAll('.dashboard-list .list-group-item').find(row => row.text().includes(card.title))!;
                 expect(ownedRow.get('a[href="' + card.url + '/duplicate"]').text()).toBe('Duplicate');
                 expect(button(ownedRow, 'Delete').attributes('disabled')).toBeUndefined();
+                expect(button(ownedRow, 'Unlink from event').attributes('disabled')).toBeUndefined();
                 const otherRow = wrapper.findAll('.dashboard-list .list-group-item').find(row => row.text().includes(unrelatedHint.title))!;
                 expect(otherRow.find('a[href$="/duplicate"], button.btn-outline-danger, button[aria-disabled="true"]').exists()).toBe(false);
             } else {
                 expect(wrapper.find('a[href$="/duplicate"]').exists()).toBe(false);
                 expect(wrapper.findAll('button').map(action => action.text().trim())
-                    .some(label => label === 'Delete' || label.startsWith('Duplicate'))).toBe(false);
-                expect(button(wrapper, 'Restore for everyone').attributes('disabled')).toBeUndefined();
+                    .some(label => ['Delete', 'Unlink from event', 'Restore for everyone'].includes(label)
+                        || label.startsWith('Duplicate'))).toBe(false);
             }
-            expect(button(wrapper, 'Unlink from event').attributes('disabled')).toBeUndefined();
             expect(request).toHaveBeenCalledOnce();
         }
+    });
+
+    it('reviews organizer unlink in a modal and writes only after explicit confirmation', async () => {
+        const assessed: unknown[] = [];
+        const writes: unknown[] = [];
+        let finishSave: TestVoidCallback | undefined;
+        let finishRead: TestVoidCallback | undefined;
+        let holdRead = true;
+        let unlinked = false;
+        const {wrapper} = await mounted(EventThingsToDo, respond, {admin: true});
+
+        /** Hold the write and the replacement projection at separate gates. */
+        async function respond(request: Request): Promise<Response> {
+            const {pathname} = new URL(request.url);
+            if (pathname !== unlinkPath) {
+                expect(pathname).toBe(thingsPath);
+                expect(request.method).toBe('GET');
+                if (!unlinked || !holdRead) return json({items: unlinked ? [] : [card], mayUnlink: true});
+                return new Promise<Response>(resolve => {
+                    finishRead = () => resolve(json({items: [], mayUnlink: true}));
+                });
+            }
+            if (request.method === 'GET') return json({eventId: null, expectedEventId: eventId, side: 'event', editToken: unlinkEditToken});
+            if (request.method === 'POST') {
+                assessed.push(await request.json());
+                return json(unlinkReport);
+            }
+            expect(request.method).toBe('PATCH');
+            writes.push(await request.json());
+            return new Promise<Response>(resolve => {
+                finishSave = () => { unlinked = true; resolve(json({changed: true})); };
+            });
+        }
+
+        const groupTrigger = wrapper.findAll('.dashboard-accordion-button')[1]!;
+        await groupTrigger.trigger('click');
+        const opener = button(wrapper, 'Unlink from event');
+        expect(opener.classes()).toContain('btn-outline-light');
+        const surface = new DOMWrapper(document.body);
+        opener.element.focus();
+        await opener.trigger('click');
+        await vi.waitFor(() => expect(surface.find('[data-event-unlink-confirm]').exists()).toBe(true));
+        const dialog = surface.get('[role="dialog"]');
+        expect(dialog.get('.modal-title').text()).toBe('Unlink from event');
+        expect(dialog.text()).toContain(card.title);
+        expect(dialog.text()).toContain('No contributions are affected');
+        expect(writes).toEqual([]);
+
+        await dialog.get('footer [data-event-unlink-cancel]').trigger('click');
+        await vi.waitFor(() => {
+            expect(surface.find('[role="dialog"]').exists()).toBe(false);
+            expect(document.activeElement).toBe(opener.element);
+        });
+        expect(writes).toEqual([]);
+
+        await opener.trigger('click');
+        await vi.waitFor(() => expect(surface.find('[data-event-unlink-confirm]').exists()).toBe(true));
+        expect(assessed).toEqual([{editToken: unlinkEditToken}, {editToken: unlinkEditToken}]);
+        try {
+            await surface.get('footer [data-event-unlink-confirm]').trigger('click');
+            await vi.waitFor(() => expect(finishSave).toBeDefined());
+            expect(writes).toEqual([{editToken: unlinkEditToken,
+                acknowledgement: {reviewToken: unlinkReport.reviewToken, prospectiveGroupIds: []}}]);
+            expect(wrapper.find(`a[href="${card.url}"]`).exists()).toBe(true);
+            const pending = surface.get('[role="dialog"]');
+            expect(pending.text()).toContain(card.title);
+            expect(pending.get('[role="status"]').text()).toBe('Loading…');
+            expect(pending.get('button.btn-close').attributes('disabled')).toBeDefined();
+            expect(pending.find('[data-event-unlink-cancel], [data-event-unlink-confirm]').exists()).toBe(false);
+            expect(pending.text()).not.toContain('No contributions are affected');
+            await pending.trigger('keydown', {key: 'Escape'});
+            expect(surface.find('[role="dialog"]').exists()).toBe(true);
+
+            finishSave?.();
+            await vi.waitFor(() => expect(finishRead).toBeDefined());
+            expect(surface.find('[role="dialog"] [data-loading-skeleton]').exists()).toBe(true);
+        } finally {
+            holdRead = false;
+            finishSave?.();
+            finishRead?.();
+        }
+        await vi.waitFor(() => {
+            expect(wrapper.find(`a[href="${card.url}"]`).exists()).toBe(false);
+            expect(surface.find('[role="dialog"]').exists()).toBe(false);
+            expect(document.activeElement).toBe(groupTrigger.element);
+        });
+        expect(writes).toHaveLength(1);
     });
 
     it('approves sibling drafts before deleting a captured child and retries only confirmed navigation', async () => {
@@ -998,14 +1093,11 @@ describe('Event organizer workflows', () => {
         expect(document.querySelector('[role="dialog"]')).toBeNull();
     });
 
-    it('shares ungrouped child cards while preserving native links, archive automation and local filters', async () => {
-        let lose = false;
-        const writes: FrontendEventOrganizerWritesPathBody[] = [];
+    it('shares ungrouped participant cards while preserving native links, archive status and local filters', async () => {
         const {wrapper, request} = await mounted(EventThingsToDo, async req => {
-            if (req.method === 'PUT') {writes.push({path: new URL(req.url).pathname, body: await req.json()}); if (lose) throw new Error('Connection lost after dispatch'); return json({changed: true});}
-            return json({items: [card]});
+            expect(req.method).toBe('GET');
+            return json({items: [card], mayUnlink: true});
         });
-        vi.mocked(window.confirm).mockReturnValue(true);
         expect(wrapper.get('article .card-body').attributes('href')).toBe(`/activity/${childId}`);
         expect(wrapper.text()).not.toContain('Only my overview');
         expect(wrapper.text()).not.toContain('Hidden for me');
@@ -1014,16 +1106,59 @@ describe('Event organizer workflows', () => {
         expect(wrapper.findAll('article')).toHaveLength(0);
         expect(request).toHaveBeenCalledOnce();
         await wrapper.get('input[type="search"]').setValue('');
-        await button(wrapper, 'Resume automatic archival').trigger('click');
-        await flushPromises();
-        expect(writes).toEqual([{path: `/api/v1/events/${eventId}/things-to-do/activity/${childId}/automatic-archive`, body: {paused: false}}]);
-        lose = true;
-        await button(wrapper, 'Resume automatic archival').trigger('click'); await flushPromises();
+        expect(wrapper.get('article').text()).toContain('Archived');
+        expect(wrapper.get('article').findAll('button')).toHaveLength(0);
+        expect(request).toHaveBeenCalledOnce();
+    });
+
+    it('inspects an uncertain organizer unlink by rereading the section without replaying the write', async () => {
+        let unlinked = false;
+        const writes: unknown[] = [];
+        const {wrapper, request} = await mounted(EventThingsToDo, respond, {admin: true});
+
+        /** Deliver the lost write through the same section command now used by organizer unlink. */
+        async function respond(input: Request): Promise<Response> {
+            const {pathname} = new URL(input.url);
+            if (pathname === thingsPath) {
+                expect(input.method).toBe('GET');
+                return json({items: unlinked ? [] : [card], mayUnlink: true});
+            }
+            expect(pathname).toBe(unlinkPath);
+            if (input.method === 'GET') return json({eventId: null, expectedEventId: eventId, side: 'event', editToken: unlinkEditToken});
+            if (input.method === 'POST') return json(unlinkReport);
+            expect(input.method).toBe('PATCH');
+            writes.push(await input.json());
+            unlinked = true;
+            throw new Error('Connection lost after dispatch');
+        }
+
+        await wrapper.findAll('.dashboard-accordion-button')[1]!.trigger('click');
+        const opener = button(wrapper, 'Unlink from event');
+        opener.element.focus();
+        await opener.trigger('click');
+        const surface = new DOMWrapper(document.body);
+        await vi.waitFor(() => expect(surface.find('[data-event-unlink-confirm]').exists()).toBe(true));
+        await surface.get('[data-event-unlink-confirm]').trigger('click');
+        await vi.waitFor(() => {
+            expect(surface.find('[role="dialog"]').exists()).toBe(false);
+            expect(document.activeElement).toBe(opener.element);
+        });
         expect(wrapper.text()).toContain('The result is uncertain.');
-        await wrapper.get('.accordion-button').trigger('click');
-        await button(wrapper, 'Refresh').trigger('click'); await flushPromises();
-        expect(request.mock.calls.filter(([input]) => (input as Request).method === 'PUT')).toHaveLength(2);
-        expect(request.mock.calls.filter(([input]) => (input as Request).method === 'GET')).toHaveLength(3);
+        expect(opener.attributes('aria-disabled')).toBe('true');
+        expect(wrapper.find(`a[href="${card.url}"]`).exists()).toBe(true);
+        expect(writes).toEqual([{editToken: unlinkEditToken,
+            acknowledgement: {reviewToken: unlinkReport.reviewToken, prospectiveGroupIds: []}}]);
+        await opener.trigger('click');
+        expect(surface.find('[role="dialog"]').exists()).toBe(false);
+
+        // Recovery must select the existing organizer projection instead of replaying an uncertain PATCH.
+        await button(wrapper, 'Refresh').trigger('click');
+        await flushPromises();
+        const reads = request.mock.calls.filter(([input]) => new URL((input as Request).url).pathname === thingsPath);
+        expect(reads).toHaveLength(2);
+        expect(reads.every(([input]) => new URL((input as Request).url).searchParams.get('view') === 'admin')).toBe(true);
+        expect(writes).toHaveLength(1);
+        expect(wrapper.find(`a[href="${card.url}"]`).exists()).toBe(false);
         expect(wrapper.text()).not.toContain('The result is uncertain.');
     });
 });

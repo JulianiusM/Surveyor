@@ -26,6 +26,9 @@ import {readPermissionOwnContributionComponent} from '../../src/backend/modules/
 import {createPermissionLink, replacePermissionAcceptedPairs} from '../../src/backend/modules/database/services/PermissionStorageService';
 import {Event} from '../../src/backend/modules/database/entities/event/Event';
 import {EventRegistration} from '../../src/backend/modules/database/entities/event/EventRegistration';
+import {getEventRegistrationForWrite} from '../../src/backend/modules/database/services/EventService';
+import {EventInvoice} from '../../src/backend/modules/database/entities/event/EventInvoice';
+import {EventInvoicePool} from '../../src/backend/modules/database/entities/event/EventInvoicePool';
 import {PackingList} from '../../src/backend/modules/database/entities/packing/PackingList';
 import {PermissionAcceptance} from '../../src/backend/modules/database/entities/permissions/PermissionAcceptance';
 import {PermissionPersonalPolicy} from '../../src/backend/modules/database/entities/permissions/PermissionPersonalPolicy';
@@ -656,8 +659,10 @@ describe('prepared permission change assessment', () => {
                 audienceChanges: PERMISSION_AUDIENCES.map(audience => ({audience, pair: {capability: 'resource.read', responsibility: 'use'},
                     before: audience === 'guest' ? 'allow' : 'inherit', proposed: audience === 'guest' ? 'inherit' : 'allow'}))});
             expect(queries.some(query => /^\s*(INSERT|UPDATE|DELETE|REPLACE)\b/iu.test(query))).toBe(false);
-            await AppDataSource.getRepository(EventRegistration).save({event: {id: eventId}, profile: {id: other!.id},
-                arrivalDate: '2027-06-01', departureDate: '2027-06-03'});
+            // Add unrelated cohort data without an ORM-generated readback being attributed to the review.
+            await AppDataSource.getRepository(EventRegistration).createQueryBuilder().insert().into(EventRegistration)
+                .values({event: {id: eventId}, profile: {id: other!.id}, arrivalDate: '2027-06-01', departureDate: '2027-06-03'})
+                .updateEntity(false).execute();
             expect(await reviewPermissionAdministrationSave(original)).toEqual(report);
             const rename: PermissionAdministrationSave = {...original, groups: [{operation: 'update', groupId: groupId!,
                 name: 'Changed Group metadata', editToken: group.editToken}]};
@@ -752,6 +757,91 @@ describe('prepared permission change assessment', () => {
         expect((await readPermissionPolicyEdit(resource, firstTarget, session)).cells).toContainEqual(description);
     }));
 
+    /** Editing a future deletion ability does not change any saved attendance or finance evidence. */
+    it('reviews a personal Event Delete denial without treating saved registration and invoices as changes', withIntegrationDatabaseFixture(async () => {
+        const owner = profiles[0]!;
+        const subject = profiles[1]!;
+        const event = await AppDataSource.getRepository(Event).save({id: randomUUID(), title: 'Permission review workshop',
+            owner: {id: owner.id}, startDate: '2027-06-01', endDate: '2027-06-03'});
+        const resource = {resourceType: 'event', resourceId: event.id} as const;
+        const target = {kind: 'personal', profileId: subject.id} as const;
+        const registration = await AppDataSource.getRepository(EventRegistration).save({event: {id: event.id}, profile: {id: subject.id},
+            arrivalDate: '2027-06-01', departureDate: '2027-06-03'});
+        const pool = await AppDataSource.getRepository(EventInvoicePool).save({id: randomUUID(), event: {id: event.id},
+            name: 'Workshop expenses', assignAll: true});
+        const invoices = AppDataSource.getRepository(EventInvoice);
+        const invoice = await invoices.save({pool: {id: pool.id}, registration: {id: registration.id},
+            amount: '12.00', description: 'Original submitted invoice', status: 'NEW'});
+        const deletion = {capability: 'resource.delete', responsibility: 'use', value: 'allow'} as const;
+        await grant(resource, subject, [reading, deletion]);
+        const session = actor(owner);
+        const baseline = await readPermissionPolicyEdit(resource, target, session);
+        const input: PermissionAdministrationSave = {resource, session, groups: [],
+            policies: [{target, editToken: baseline.editToken, changes: [{...deletion, value: 'deny'}]}]};
+
+        // The one edited setting is denied. No existing registration, invoice or obligation is changing.
+        const report = await reviewPermissionAdministrationSave(input);
+        expect(report.accessChanges).toMatchObject([{subjectName: subject.name, pairs: [{
+            pair: {capability: 'resource.delete', responsibility: 'use'},
+            before: {value: 'allow'}, proposed: {value: 'unavailable', explicitDeny: true},
+        }]}]);
+        expect(report.contributions).toEqual([]);
+        expect(report.warnings).not.toContain('remaining-contributions');
+        await invoices.update(invoice.id, {description: 'Independently revised invoice'});
+        expect(await reviewPermissionAdministrationSave(input)).toEqual(report);
+        await saveReviewedPermissionAdministration(input, {reviewToken: report.reviewToken, prospectiveGroupIds: report.prospectiveGroupIds});
+        expect(await invoices.existsBy({id: invoice.id})).toBe(true);
+        expect(await AppDataSource.getRepository(EventRegistration).existsBy({id: registration.id})).toBe(true);
+
+        // A real loss of page entry on that same source still produces qualified retained-record guidance.
+        const latest = await readPermissionPolicyEdit(resource, target, session);
+        const loss = await reviewPermissionAdministrationSave({...input,
+            policies: [{target, editToken: latest.editToken, changes: [{...reading, value: 'deny'}]}]});
+        expect(loss.contributions.map(change => change.content.kind)).toEqual(expect.arrayContaining(['event-registration', 'own-invoice']));
+        expect(loss.contributions.every(change => change.pairs.every(({pair}) => pair.capability === 'resource.read'))).toBe(true);
+    }));
+
+    /** Editing attendance and cancelling it are separate operations on the same saved Event registration. */
+    it('explains loss of registration edits and the independent cancellation option', withIntegrationDatabaseFixture(async () => {
+        const owner = profiles[0]!;
+        const subject = profiles[1]!;
+        const event = await AppDataSource.getRepository(Event).save({id: randomUUID(), title: 'Review saved attendance',
+            owner: {id: owner.id}, startDate: '2027-06-01', endDate: '2027-06-03', bindingDeadline: null});
+        const resource = {resourceType: 'event', resourceId: event.id} as const;
+        const target = {kind: 'personal', profileId: subject.id} as const;
+        const registrations = AppDataSource.getRepository(EventRegistration);
+        const registration = await registrations.save({event: {id: event.id}, profile: {id: subject.id},
+            arrivalDate: '2027-06-01', departureDate: '2027-06-03'});
+        await registrations.insert({event: {id: event.id}, profile: {id: subject.id},
+            arrivalDate: '2027-06-02', departureDate: '2027-06-03'});
+        const selected = await getEventRegistrationForWrite(AppDataSource.manager, event.id, subject.id);
+        expect(selected).not.toBeNull();
+        const manage = {capability: 'self.contribute', responsibility: 'use', value: 'allow'} as const;
+        await grant(resource, subject, [reading, manage]);
+        const session = actor(owner);
+        const baseline = await readPermissionPolicyEdit(resource, target, session);
+        const input: PermissionAdministrationSave = {resource, session, groups: [],
+            policies: [{target, editToken: baseline.editToken, changes: [{...manage, value: 'deny'}]}]};
+        const report = await reviewPermissionAdministrationSave(input);
+        expect(report.contributions).toMatchObject([{subjectName: subject.name,
+            content: {kind: 'event-registration', arrivalDate: selected?.arrivalDate}, actions: [
+            {action: 'registration-dates', before: true, proposed: false},
+            {action: 'registration-diet', before: true, proposed: false},
+            {action: 'event-cancel-registration', before: true, proposed: true},
+        ]}]);
+        expect(report.contributions[0]).not.toHaveProperty('sourceEffect');
+        expect(report.contributions[0]?.remedies).toEqual([]);
+        expect(await registrations.existsBy({id: registration.id})).toBe(true);
+
+        // When the domain already closed edits, a stored permission change does not remove either action.
+        await AppDataSource.getRepository(Event).update(event.id, {bindingDeadline: '2000-01-01T00:00:00Z',
+            allowRegDateUpdatesAfterDeadline: false, allowRegDietUpdateAfterDeadline: false, allowRegCancelationAfterDeadline: true});
+        const closed = await reviewPermissionAdministrationSave(input);
+        expect(closed.contributions).toEqual([]);
+        expect(closed.reviewToken).not.toBe(report.reviewToken);
+        expect(closed.accessChanges).toMatchObject([{pairs: [{pair: {capability: 'self.contribute', responsibility: 'use'}}]}]);
+    }));
+
     /** A bounded direct or independently changed Group row shows the outcome after the complete draft is saved. */
     it('shows actual combined named and Group values while keeping audience-only outcomes qualitative', withIntegrationDatabaseFixture(async () => {
         const [owner, subject, member] = profiles;
@@ -783,10 +873,12 @@ describe('prepared permission change assessment', () => {
         expect(report).toMatchObject({status: 'review', disclosure: 'limited'});
         expect(report.audienceChanges).toHaveLength(2);
         expect(report.accessChanges).toHaveLength(2);
-        const value = (before: NormalizedPermissionReviewValueContract['value']) => [{pair: {capability: 'resource.read', responsibility: 'use'},
-            before: {value: before, attribution: 'limited'}, proposed: {value: 'allow', attribution: 'limited'}}];
-        expect(report.accessChanges.find(row => row.subjectName === subject!.name)?.pairs).toEqual(value('unavailable'));
-        expect(report.accessChanges.find(row => row.subjectName === member!.name)?.pairs).toEqual(value('allow'));
+        const value = (before: NormalizedPermissionReviewValueContract) => [{pair: {capability: 'resource.read', responsibility: 'use'},
+            before, proposed: {value: 'allow', attribution: 'limited'}}];
+        expect(report.accessChanges.find(row => row.subjectName === subject!.name)?.pairs)
+            .toEqual(value({value: 'unavailable', attribution: 'limited', explicitDeny: true}));
+        expect(report.accessChanges.find(row => row.subjectName === member!.name)?.pairs)
+            .toEqual(value({value: 'allow', attribution: 'limited'}));
         expect(JSON.stringify(report)).not.toContain(unrelated.name);
         expect(JSON.stringify(report)).not.toContain(item.title);
         await saveReviewedPermissionAdministration(input, {reviewToken: report.reviewToken, prospectiveGroupIds: []});
@@ -1262,7 +1354,7 @@ describe('prepared permission change assessment', () => {
             policies: [{...input.policies[0]!, editToken: limitedBaseline.editToken}]});
         expect(limited.accessChanges.find(row => row.subjectName === subject!.name)?.pairs).toContainEqual({
             pair: {capability: 'description.read', responsibility: 'use'},
-            before: {value: 'allow', attribution: 'limited'}, proposed: {value: 'unavailable', attribution: 'limited'},
+            before: {value: 'allow', attribution: 'limited'}, proposed: {value: 'unavailable', attribution: 'limited', explicitDeny: true},
         });
         expect(JSON.stringify(limited)).not.toContain(groupId);
         await expect(readPermissionPolicyEdit(event, {kind: 'audience', audience: 'everyone'}, actor(viewer!)))

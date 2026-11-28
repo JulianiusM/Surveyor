@@ -71,7 +71,12 @@ export interface PermissionLinksLabels {
 export interface PermissionLinksEditorProps {
     links: ReturnType<typeof usePermissionLinks>;
     labels: PermissionLinksLabels;
+    footerTarget?: HTMLElement | null;
+    navigationLocked?: boolean;
 }
+
+/** The visible task owns only the exact related editor or confirmation, while link drafts remain independent. */
+export type PermissionLinkEditorTask = {kind: 'create'} | {kind: 'edit' | 'discontinue'; linkId: string};
 
 /** Bind the shared editor to the actual displayed Access resource and its current pair hints. */
 export interface PreparedPermissionLinksProps {
@@ -79,6 +84,8 @@ export interface PreparedPermissionLinksProps {
     pairs: readonly NormalizedPermissionEditorPairContract[];
     responsibilities: PermissionLinksLabels['responsibilities'];
     blocked: boolean;
+    footerTarget?: HTMLElement | null;
+    navigationLocked?: boolean;
 }
 
 /** A host binds both prepared operations to one offer without exposing the bearer token to the presentation. */

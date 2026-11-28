@@ -16,7 +16,7 @@ import type {FinanceSharesProps, FinanceSharesEmits, FinanceShare as Share} from
 import {computed, ref, useId, watch} from 'vue';
 import {useFrontend} from '../../../app/context';
 import {financeShareStatuses} from '../../../../common/generated/domainChoices';
-import {financeMoney, financeSettlementMessages} from '../presentation/presentation';
+import {financeMoney, financeSettlementMessages, financeShareStatusClass} from '../presentation/presentation';
 import ActionButton from '../../../components/feedback/ActionButton.vue';
 import FormField from '../../../components/forms/FormField.vue';
 import StatusNotice from '../../../components/feedback/StatusNotice.vue';
@@ -263,7 +263,7 @@ function statusLabel(status: string): string {
                         <td :data-label="messages.t('finance.status')">
                             <span
                                 class="badge"
-                                :class="share.status === 'settled' ? 'bg-success' : share.status === 'refund' ? 'bg-info text-dark' : 'bg-warning text-dark'"
+                                :class="financeShareStatusClass(share.status)"
                             >
                                 {{ share.statusLabel }}
                             </span>

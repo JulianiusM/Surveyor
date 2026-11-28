@@ -31,6 +31,7 @@ import settings from '../../settings';
 import {BaseEntity} from '../entities/abstract/resources';
 import {ActivityPlan} from '../entities/activity/ActivityPlan';
 import {DriversList} from '../entities/drivers/DriversList';
+import {EntityVisibilityPreference} from '../entities/archive/EntityVisibilityPreference';
 import {Event} from '../entities/event/Event';
 import {PackingList} from '../entities/packing/PackingList';
 import {Survey} from '../entities/surveys/Survey';
@@ -190,24 +191,54 @@ export async function rootPhysicallyReferencesEvent(manager: EntityManager, ref:
  */
 export function addOverviewArchiveProjection<T extends ObjectLiteral>(query: SelectQueryBuilder<T>, type: EntityType,
     eventDisplayScope?: string): void {
+    query.addSelect(getRootDescriptor(type).linked ? `${query.alias}.event_id` : 'NULL', 'eventId')
+        .addSelect(overviewArchiveCondition(query, type, eventDisplayScope), 'effectiveArchived');
+}
+
+/** Share direct and independently admitted inherited archival with root and retained-source reads. */
+export function overviewArchiveCondition<T extends ObjectLiteral>(query: SelectQueryBuilder<T>, type: EntityType,
+    eventDisplayScope?: string, alias = query.alias): string {
     const descriptor = getRootDescriptor(type);
-    const alias = query.alias;
     if (descriptor.linked) {
 
         // Parent and FK share ordinary canonical UUID storage, so inherited state needs only their native equality.
-        query.leftJoin(Event, 'overviewArchiveParent', `overviewArchiveParent.id = ${alias}.event_id`)
-            .addSelect(`${alias}.event_id`, 'eventId')
+        query.leftJoin(Event, 'overviewArchiveParent', `overviewArchiveParent.id = ${alias}.event_id`);
         if (eventDisplayScope) {
             query.leftJoin(eventDisplayScope, 'overviewArchiveReadable', 'overviewArchiveReadable.id = overviewArchiveParent.id');
         }
 
         // Ordinary placement can inherit archive state only through an independently admitted display parent.
         const parent = eventDisplayScope ? 'overviewArchiveReadable.id IS NOT NULL AND ' : '';
-        query.addSelect(`(${alias}.archived_at IS NOT NULL OR (${parent}overviewArchiveParent.archived_at IS NOT NULL))`, 'effectiveArchived');
-    } else {
-        query.addSelect('NULL', 'eventId')
-            .addSelect(`(${alias}.archived_at IS NOT NULL)`, 'effectiveArchived');
+        return `(${alias}.archived_at IS NOT NULL OR (${parent}overviewArchiveParent.archived_at IS NOT NULL))`;
     }
+    return `(${alias}.archived_at IS NOT NULL)`;
+}
+
+/** Join only the controlled Profile's actual preference for the typed root on the current query. */
+export function joinOverviewVisibilityPreference<T extends ObjectLiteral>(query: SelectQueryBuilder<T>, profileId: string,
+    type: EntityType, rootAlias = query.alias): string {
+    const profileParameter = `visibility_${rootAlias}_profile`;
+    const typeParameter = `visibility_${rootAlias}_type`;
+
+    // Attached Overview CTEs also carry preferences. Their Event binds must not replace the outer child type.
+    query.leftJoin(EntityVisibilityPreference, 'overviewPreference',
+        `overviewPreference.profile_id = :${profileParameter} AND overviewPreference.entity_type = :${typeParameter} AND overviewPreference.entity_id = ${rootAlias}.id`,
+        {[profileParameter]: canonicalUuid(profileId), [typeParameter]: type});
+    return 'overviewPreference.visibility';
+}
+
+/** Keep explicit Profile placement ahead of the shared effective archival state. */
+export function overviewHiddenCondition(visibility: string, effectiveArchived: string): string {
+    return `CASE WHEN ${visibility} = 'HIDDEN' THEN 1 WHEN ${visibility} = 'SHOWN' THEN 0 ELSE ${effectiveArchived} END`;
+}
+
+/** Apply native placement while selecting a retained root, without inheriting an undisclosed parent archive state. */
+export function overviewRootHiddenCondition<T extends ObjectLiteral>(query: SelectQueryBuilder<T>, profileId: string,
+    type: EntityType, rootAlias: string, eventDisplayScope?: string): string {
+    const placement = joinOverviewVisibilityPreference(query, profileId, type, rootAlias);
+    const archived = eventDisplayScope ? overviewArchiveCondition(query, type, eventDisplayScope, rootAlias)
+        : `(${rootAlias}.archived_at IS NOT NULL)`;
+    return overviewHiddenCondition(placement, archived);
 }
 
 /** Build the small raw lifecycle projection for one root table, using NULL/zero companions for schema fields that do not exist there. */

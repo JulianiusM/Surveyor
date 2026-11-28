@@ -33,7 +33,7 @@ import {
 } from '../factories/e2eCoreFactory';
 import {createProfileForE2E, loginForE2E, registerGuestForE2E, selectProfileForE2E} from '../keywords/identity/commands';
 import {createResourceViaForm} from '../keywords/resources/creation';
-import {confirmResourceAccessInBrowserForE2E, readResourceAccessForE2E, reviewResourceAssociationInBrowserForE2E,
+import {chooseResourceAbilityForE2E, confirmResourceAccessInBrowserForE2E, readResourceAccessForE2E, reviewResourceAssociationInBrowserForE2E,
     saveResourcePoliciesForE2E} from '../keywords/resources/commands';
 import {createPackingOverviewRootsForE2E} from '../keywords/resources/fixtures';
 import {expectMobileOverviewActionRows, expectUsableFrontendLayout} from '../keywords/presentation/layout';
@@ -659,10 +659,10 @@ test('boots real create and duplicate skeletons before exposing working controls
             await expect(permissionDisclosure).toHaveAttribute('aria-expanded', 'false');
             await permissionDisclosure.click();
             const audience = await page.locator('[data-creation-permission-audience]').inputValue();
-            const permissions = page.locator('select[data-creation-capability][data-creation-responsibility="use"]');
-            for (const cell of (await permissions.all()).slice(0, 2)) {
+            const permissionPanel = page.locator('[data-creation-permissions]');
+            for (const capability of ['description.read', 'items.add']) {
+                const cell = await chooseResourceAbilityForE2E(permissionPanel, capability);
                 const value = await cell.inputValue() === 'allow' ? 'deny' : 'allow';
-                const capability = (await cell.getAttribute('data-creation-capability'))!;
                 changedPermissions.push({capability, responsibility: 'use', value});
                 await cell.selectOption(value);
             }
@@ -1395,7 +1395,9 @@ test('frontend owner keyboard dialog and mobile guest assignment retain readable
     const details = dialog.locator('summary').filter({hasText: /^Details$/}).locator('..');
     await expect(details).toHaveAttribute('open', '');
     await expect(details.locator('[name="description"]')).toHaveAttribute('rows', '4');
-    await expect(dialog.locator('form').getByRole('button', {name: 'Save properties', exact: true})).toBeVisible();
+    const saveProperties = dialog.locator('.modal-footer').getByRole('button', {name: 'Save properties', exact: true});
+    await expect(saveProperties).toBeVisible();
+    await expect(saveProperties).toHaveAttribute('form', 'packing-metadata-form');
     for (let index = 0; index < 8; index++) {
         await page.keyboard.press('Tab');
         expect(await dialog.evaluate(element => element.contains(document.activeElement))).toBe(true);
@@ -1403,8 +1405,8 @@ test('frontend owner keyboard dialog and mobile guest assignment retain readable
     if (process.env.E2E_FRONTEND_STATE_SCREENSHOTS === 'true') {
         await page.screenshot({path: testInfo.outputPath('packing-owner-dialog-desktop.png'), fullPage: true});
     }
-    // The hidden Access panel's initial Permission Links read also holds the dialog's departure guard.
-    await expect(dialog.locator('[data-permission-links]')).toBeAttached();
+    // Opening ordinary Settings does not start the Permission Links read or delay keyboard departure.
+    await expect(dialog.locator('[data-permission-links]')).toHaveCount(0);
     await page.keyboard.press('Escape');
     await expect(dialog).not.toBeVisible();
     await expect(edit).toBeFocused();
@@ -1500,9 +1502,9 @@ test('pristine properties Save sends no command and pending work freezes Setting
         // Make a real overlapping cell conflict so the visible Access Review control participates in the lock.
         const resource = {resourceType: 'packing', resourceId: list.id} as const;
         await dialog.getByRole('tab', {name: 'Access', exact: true}).click();
-        const policies = dialog.getByRole('combobox', {name: 'Access', exact: true, includeHidden: true});
-        await policies.selectOption({label: 'Guests'});
-        await dialog.getByRole('combobox', {name: 'Read resource — Local setting', exact: true}).selectOption('allow');
+        const policies = dialog.locator('[data-permission-recipient]');
+        await policies.selectOption({label: 'Signed in as a guest'});
+        await (await chooseResourceAbilityForE2E(dialog, 'resource.read')).selectOption('allow');
         await saveResourcePoliciesForE2E(page.request, resource, [{target: {kind: 'audience', audience: 'guest'},
             changes: [{capability: 'resource.read', responsibility: 'use', value: 'deny'}]}]);
         const refreshedAccess = page.waitForResponse(response =>
@@ -1510,8 +1512,8 @@ test('pristine properties Save sends no command and pending work freezes Setting
             && response.request().method() === 'GET' && response.status() === 200);
         await page.evaluate(() => window.dispatchEvent(new Event('focus')));
         await refreshedAccess;
-        const review = dialog.getByRole('button', {name: 'Review changes', exact: true, includeHidden: true})
-            .and(dialog.locator('#frontend-settings-access > fieldset > section > button:not([data-permission-review-request])'));
+        const review = dialog.locator('#frontend-settings-access [role="tabpanel"] .frontend-action-row')
+            .getByRole('button', {name: 'Review changes', exact: true, includeHidden: true});
         await expect(review).toBeVisible();
         await expect(review).toBeEnabled();
         await dialog.getByRole('tab', {name: 'General', exact: true}).click();
@@ -1549,7 +1551,7 @@ test('pristine properties Save sends no command and pending work freezes Setting
             await page.keyboard.press('ArrowRight');
             await page.keyboard.press('ArrowDown');
             await expect(dialog.locator('#frontend-settings-tab-general')).toHaveAttribute('aria-selected', 'true');
-            await expect(policies.locator('option:checked')).toHaveText('Guests');
+            await expect(policies.locator('option:checked')).toHaveText('Signed in as a guest · Draft');
             await page.keyboard.press('Escape');
             await expect(dialog).toBeVisible();
         }
@@ -1574,7 +1576,9 @@ test('pristine properties Save sends no command and pending work freezes Setting
         await expect(dialog.getByRole('tab', {name: 'Linked event', exact: true})).toBeFocused();
         await dialog.getByRole('tab', {name: 'Access', exact: true}).click();
         await expect(review).toBeEnabled();
+        await dialog.getByRole('tab', {name: 'Permission links', exact: true}).click();
         await expect(dialog.locator('[data-permission-links]').getByRole('button', {name: 'Refresh', exact: true})).toBeEnabled();
+        await dialog.getByRole('tab', {name: 'People', exact: true}).click();
         const add = dialog.getByRole('button', {name: 'Add person', exact: true}).first();
         await expect(add).toBeEnabled();
         await add.click();
@@ -1882,31 +1886,30 @@ test('frontend settings manage delegated access, header images, event links and 
             () => dialog.getByRole('button', {name: 'Save properties', exact: true}).click());
         await expect(dialog.getByRole('button', {name: 'Save properties', exact: true})).toBeEnabled();
         await dialog.getByRole('tab', {name: 'Access', exact: true}).click();
-        const policies = dialog.getByRole('combobox', {name: 'Access', exact: true});
-        await policies.selectOption({label: 'Guests'});
-        await dialog.getByRole('combobox', {name: 'Read resource — Local setting', exact: true}).selectOption('allow');
+        const policies = dialog.locator('[data-permission-recipient]');
+        await policies.selectOption({label: 'Signed in as a guest'});
+        await (await chooseResourceAbilityForE2E(dialog, 'resource.read')).selectOption('allow');
         await confirmResourceAccessInBrowserForE2E(page, dialog, scope);
         const access = await readResourceAccessForE2E(page.request, scope);
         expect(access.policies.find(({baseline}) => baseline.target.kind === 'audience' && baseline.target.audience === 'guest')?.baseline.cells)
             .toContainEqual({capability: 'resource.read', responsibility: 'use', value: 'allow'});
 
-        const add = dialog.getByRole('button', {name: 'Add person', exact: true});
-        await add.first().click();
+        await dialog.getByRole('tab', {name: 'People', exact: true}).click();
+        await dialog.getByRole('button', {name: 'Add person', exact: true}).click();
         await dialog.locator('[data-permission-search]').fill(delegateName);
-        const candidates = dialog.locator('[data-permission-candidate]');
-        await expect(candidates.locator('option').filter({hasText: delegateName})).toHaveCount(1);
-        await candidates.selectOption(delegateProfile.id);
-        await add.last().click();
-        await expect(policies.locator('option:checked')).toHaveText(delegateName);
+        const candidate = dialog.locator(`[data-permission-candidate="${delegateProfile.id}"]`);
+        await expect(candidate).toContainText(delegateName);
+        await candidate.click();
+        await expect(dialog.locator('[data-permission-recipient] option:checked')).toHaveText(delegateName + ' · Draft');
         await confirmResourceAccessInBrowserForE2E(page, dialog, scope);
-        await dialog.getByRole('combobox', {name: 'Edit resource title — Local setting', exact: true}).selectOption('allow');
+        await (await chooseResourceAbilityForE2E(dialog, 'resource.title.edit')).selectOption('allow');
         await confirmResourceAccessInBrowserForE2E(page, dialog, scope);
         const delegated = await delegate.request.get(`/api/v1/packing-lists/${resource.id}/metadata`, {headers: headers(delegateSession)});
         expect(delegated.status()).toBe(200);
         expect((await delegated.json()).editableFields).toEqual(['title']);
         await dialog.getByRole('button', {name: 'Remove person', exact: true}).click();
         await confirmResourceAccessInBrowserForE2E(page, dialog, scope);
-        await expect(policies.locator('option').filter({hasText: delegateName})).toHaveCount(0);
+        await expect(dialog.locator('[data-permission-recipient] option').filter({hasText: delegateName})).toHaveCount(0);
         expect((await delegate.request.get(`/api/v1/packing-lists/${resource.id}/metadata`, {headers: headers(delegateSession)})).status()).toBe(403);
 
         await dialog.getByRole('tab', {name: 'General', exact: true}).click();
@@ -2048,11 +2051,14 @@ test('frontend creates and duplicates complete lists through the SPA forms with 
     const firstLinks = new RegExp(`/api/v1/access/packing/${originalId}/links\\?offset=0$`);
     const linksStarted = readGate();
     const linksDelivery = readGate();
+    const linksFinished = readGate();
+    let handlingLinks = false;
     let linksStatus: number | undefined;
     let linksFailure: unknown;
 
-    /** Hold delivery of the real first Access-links page while Settings has a pending read. */
+    /** Hold delivery of the real first Access-links page while that tab loads. */
     async function holdSettingsLinks(route: Route): Promise<void> {
+        handlingLinks = true;
         try {
             const response = await route.fetch();
             linksStatus = response.status();
@@ -2062,25 +2068,33 @@ test('frontend creates and duplicates complete lists through the SPA forms with 
         } catch (failure) {
             linksFailure = failure;
             linksStarted.release();
-            throw failure;
-        }
+        } finally { linksFinished.release(); }
     }
 
     await page.route(firstLinks, holdSettingsLinks, {times: 1});
     const settings = page.getByRole('dialog');
+    const actions = settings.getByRole('tab', {name: 'Actions', exact: true});
     const duplicate = settings.getByRole('link', {name: 'Duplicate', exact: true});
+    const createLink = settings.getByRole('button', {name: 'Create link', exact: true});
     try {
         await page.getByRole('button', {name: 'Entity settings', exact: true}).click();
-        await settings.getByRole('tab', {name: 'Actions', exact: true}).click();
+        await settings.getByRole('tab', {name: 'Access', exact: true}).click();
+        await settings.getByRole('tab', {name: 'Permission links', exact: true}).click();
         await linksStarted.promise;
         if (linksFailure) throw linksFailure;
         expect(linksStatus).toBe(200);
+        await expect(settings.locator('[data-loading-skeleton="form"]:visible')).toHaveCount(1);
+        await expect(createLink).toBeHidden();
+        await actions.click();
         await expect(duplicate).toHaveAttribute('href', `/packing/${originalId}/duplicate`);
         await expect(duplicate).toBeDisabled();
         linksDelivery.release();
+        await linksFinished.promise;
+        if (linksFailure) throw linksFailure;
         await expect(duplicate).toBeEnabled();
     } finally {
         linksDelivery.release();
+        if (handlingLinks) await linksFinished.promise;
         await page.unroute(firstLinks, holdSettingsLinks);
     }
     await duplicate.click();
@@ -2430,7 +2444,7 @@ test('frontend overview preserves personal visibility, shared archive state and 
     await owner.getByRole('searchbox').fill(marker + ' standalone');
     await owner.getByRole('button', {name: 'Search', exact: true}).click();
     await expect(owner.locator(`[data-id="${event.id}"]`)).toHaveCount(0);
-    await expect(owner).toContainText('1 matching entities');
+    await expect(owner.locator('[data-overview-matches]')).toHaveText('1 matching entity');
 
     // A near-bottom card menu must stay reachable without scrolling after it opens,
     // including when the keyboard selects its first action.

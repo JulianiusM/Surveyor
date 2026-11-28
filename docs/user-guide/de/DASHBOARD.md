@@ -4,9 +4,9 @@ documentation-metadata
 audience: neue Nutzer; Organisatoren; Teilnehmer
 owner: dashboard feature maintainers
 status: current
-last-verified: 2026-11-24
+last-verified: 2026-11-27
 verification-baseline: docs-baseline-2026-09-06-d14
-verification-scope: current managed collections, separate Access entry, and delegated duplication; other overview guidance retained
+verification-scope: source review of managed-card Access, deletion and the saved commitments views
 source-anchors: src/common/locales/de.json; src/frontend/features/identity/IdentityPage.vue; src/frontend/features/overview/OverviewPage.vue; src/frontend/features/overview/; src/common/locales/; src/frontend/; src/backend/controller/helpController.ts
 heading-anchors: 1:your-overview; 2:open-your-overview; 2:check-the-active-profile; 2:understand-the-two-collections; 2:find-an-item; 3:search; 3:filter-by-type; 2:read-and-open-a-card; 2:open-an-event-s-linked-entities; 2:find-archived-and-hidden-items; 2:hide-or-show-an-item-only-for-yourself; 2:archive-or-restore-for-everyone; 2:use-owner-actions; 2:create-a-new-item; 2:navigation-at-a-glance; 2:troubleshooting; 3:an-expected-item-is-missing; 3:an-overview-page-could-not-load; 3:duplicate-or-delete-is-missing; 3:both-collections-are-empty; 2:related-guides
 next-review: overview-or-navigation-visible-UI-change
@@ -34,6 +34,21 @@ Deine Übersicht gehört zum **aktiven Profil**, nicht zum gesamten Konto.
 
 Prüfe vor dem Erstellen, Anmelden, Abstimmen oder Übernehmen einer Aufgabe den Profilnamen, damit die Aktion der beabsichtigten Person zugeordnet wird.
 
+**Meine Verpflichtungen** öffnet sich im **Zeitplan**. Dort stehen Aufgaben ab heute sowie bevorstehende und
+laufende Veranstaltungsaufenthalte nach Datum. Aufgaben auf Packlisten, Fahrten und Finanzen findest du unter
+**Kein Termin eingetragen**. Unter **Filter** wählst du einen Eintragstyp oder zeigst Einträge mit oder ohne Uhrzeit an.
+Gespeicherte Hinweise stehen auf den Karten. Weitere Details wie die Anteilsberechnung oder einen Rechnungsbeleg
+kannst du aufklappen.
+
+**Alle gespeicherten** gruppiert deine Verpflichtungen nach Liste, Plan, Veranstaltung oder Abrechnungstopf.
+**Nach Veranstaltung** fasst verknüpfte Karten zusammen, wenn **Deine Teilnahmen** die Veranstaltung zu
+diesen Karten anzeigen kann, und sortiert nach dem Anfangsdatum. **Archivierte und ausgeblendete einbeziehen**
+unter **Filter** gilt in allen Ansichten. Standardmäßig gelten die persönlichen Sichtbarkeitseinstellungen aus
+**Deine Teilnahmen**. Für dich eingeblendete Einträge erscheinen auch bei gemeinsamer Archivierung. Ausgeblendete
+Einträge erreichst du über den Filter. Suche nach einem Namen auf einer Karte oder wähle einen Eintragstyp. Bei mehreren
+Seiten bezieht sich die Trefferzahl auf die aktuelle Seite. Mit **Aktualisieren** lädst du die aktuellen Ergebnisse.
+Verfügbare Links öffnen die Seite oder einen Rechnungsbeleg.
+
 ## Die beiden Sammlungen verstehen
 
 Deine Übersicht enthält zwei getrennte Sammlungen. Beide können Umfragen, Aktivitätenpläne, Packlisten, Fahrtenlisten und Veranstaltungen enthalten.
@@ -45,7 +60,7 @@ Deine Übersicht enthält zwei getrennte Sammlungen. Beide können Umfragen, Akt
 
 Ein Eintrag kann in beiden Sammlungen erscheinen, wenn das aktive Profil sowohl teilnimmt als auch verwaltet.
 
-Wenn du Berechtigungen eines Eintrags verwalten darfst, seine Seite aber nicht öffnen kannst, kann er unter **Verwaltbare Einträge** mit **Zugriffseinstellungen öffnen** erscheinen. Damit prüfst du seine Berechtigungen direkt in der Übersicht.
+Um die Berechtigungen eines Aktivitätenplans, einer Packliste, einer Fahrtenliste oder einer Veranstaltung zu prüfen, öffne den Eintrag über seine Karte und wähle **Entitätseinstellungen** → **Zugriff**. Der Bereich **Zugriff** ist verfügbar, wenn dein aktives Profil den Eintrag öffnen und seine Berechtigungen verwalten darf.
 
 Veranstaltungen stehen zusammen mit unabhängigen Umfragen, Plänen und Listen in einem Kartenraster. Gehört ein verknüpfter Plan oder eine Liste zur selben Sammlung und zum selben Haupt- oder ausgeblendeten Bereich wie seine Veranstaltung, findest du ihn über **Verknüpfte Einträge anzeigen** dieser Veranstaltung. Jede Sammlung enthält nur deine relevanten verknüpften Einträge: Eine Veranstaltungsanmeldung fügt nicht automatisch alle zugehörigen Pläne und Listen zu **Deine Teilnahmen** hinzu.
 
@@ -148,7 +163,7 @@ In **Verwaltbare Einträge** können Karten diese Schaltflächen zeigen:
 - **Duplizieren** öffnet ein Erstellungsformular auf Grundlage des Eintrags. Prüfe die kopierten Werte vor dem Anlegen; das Original bleibt unverändert.
 - **Löschen** fragt **Diesen Gegenstand löschen?** und entfernt den Eintrag nach Bestätigung endgültig.
 
-Auf Karten für Veranstaltungen, Aktivitätenpläne, Packlisten und Fahrtenlisten öffnet **Duplizieren** das Formular, wenn dein aktives Profil die entsprechende Berechtigung hat und zu einem vollständigen Konto gehört. Bei Aktivitätenplänen, Packlisten und Fahrtenlisten sehen berechtigte Gäste eine deaktivierte Schaltfläche mit einem Hinweis auf das erforderliche vollständige Konto. Der Eigentümer einer Umfrage kann das Formular öffnen und braucht zum Speichern der Kopie ein vollständiges Konto. Nur der Eigentümer kann einen Eintrag löschen.
+Auf Karten für Veranstaltungen, Aktivitätenpläne, Packlisten und Fahrtenlisten öffnet **Duplizieren** das Formular, wenn dein aktives Profil die entsprechende Berechtigung hat und zu einem vollständigen Konto gehört. Bei Aktivitätenplänen, Packlisten und Fahrtenlisten sehen berechtigte Gäste eine deaktivierte Schaltfläche mit einem Hinweis auf das erforderliche vollständige Konto. Der Eigentümer einer Umfrage kann das Formular öffnen und braucht zum Speichern der Kopie ein vollständiges Konto. **Löschen** setzt den Zugriff auf den Eintrag, die Löschberechtigung und die Voraussetzungen des Eintrags voraus. Bei Umfragen gelten die Regeln für den Eigentümer.
 
 Auf der Funktionsseite zeigt **Entitätseinstellungen** → **Aktionen** die Aktionen, die du dort verwenden kannst. Dazu gehören Duplizieren, endgültiges Löschen und die unterstützten Exporte.
 
@@ -200,7 +215,7 @@ Wähle **Erneut versuchen** neben dem Fehler. Bist du nicht mehr angemeldet, mel
 
 ### Duplizieren oder Löschen fehlt
 
-Prüfe, welches Profil aktiv ist. Wenn **Duplizieren** bei einem Aktivitätenplan, einer Packliste oder einer Fahrtenliste deaktiviert ist, hat dein aktuelles Profil die Berechtigung. Du brauchst noch ein vollständiges Konto. Nur der Eigentümer kann einen Eintrag löschen oder eine Umfrage duplizieren. Öffne den Eintrag oder wähle **Zugriffseinstellungen öffnen**, falls die Schaltfläche angeboten wird.
+Prüfe, welches Profil aktiv ist. Wenn **Duplizieren** bei einem Aktivitätenplan, einer Packliste oder einer Fahrtenliste deaktiviert ist, hat dein aktuelles Profil die Berechtigung. Du brauchst noch ein vollständiges Konto. Bei Umfragen gelten die Regeln für den Eigentümer. Öffne den Eintrag, um die verfügbaren Aktionen in den **Entitätseinstellungen** zu sehen.
 
 ### Beide Sammlungen sind leer
 

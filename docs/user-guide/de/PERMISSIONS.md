@@ -18,69 +18,71 @@ Unter **Zugriff** legst du fest, wer eine Veranstaltung, einen Aktivitätenplan,
 
 ## Zugriff öffnen
 
-Aktivitätenpläne, Packlisten und Fahrtenlisten zeigen ihre eigenen Berechtigungen sowie die allgemeinen Berechtigungen, die sie verwenden. Nach dem Erstellen zeigen diese Editoren einsehbare Einstellungen ohne Änderungsrecht als Werte. Bei Veranstaltungen bleiben die vollständige Liste und die bisherigen Bedienelemente erhalten.
+Veranstaltungen, Aktivitätenpläne, Packlisten und Fahrtenlisten haben unter **Zugriff** dieselbe Auswahl für Aufgaben und Aktionen. Welche Aktionen angeboten werden, hängt vom jeweiligen Eintrag ab. Gespeicherte Einstellungen können auch einsehbar sein, wenn du sie nicht ändern kannst.
 
 ### Beim Erstellen oder Duplizieren
 
-1. Klappe im Formular **Zugriff** auf. Wähle in der Liste **Zugriff** eine Zielgruppe aus.
-2. Öffne **Nutzen**, um festzulegen, was diese Zielgruppe tun darf. Wähle für jede Berechtigung, die du ändern willst, **Erlaubt**, **Verweigern** oder **Erben**.
+1. Klappe im Formular **Zugriff** auf und wähle, für wen die Einstellung gilt.
+2. Wähle eine Aufgabe wie **Öffnen und ansehen** oder **Teilnehmen** und danach die gewünschte Aktion. Mit **Diese Seite öffnen** legst du zum Beispiel fest, wer die Seite öffnen darf. Wähle den Wert unter **Dürfen sie das selbst tun?**.
 3. Sende das Formular ab, um den neuen Eintrag und seine Berechtigungen gemeinsam zu speichern. Beim Zuklappen bleibt dein Entwurf erhalten. Prüfe vor dem Teilen einer Kopie die Einstellungen für den neuen Eintrag.
 
-Mit **Profile suchen**, **Profil auswählen** und **Person hinzufügen** kannst du ein Profil aus einem vollständigen Konto einbeziehen. Mit **Gruppe erstellen**, **Name** und **Mitglied hinzufügen** kannst du schon vor dem Erstellen eine Gruppe vorbereiten.
+Mit **Person suchen**, **Person auswählen** und **Person hinzufügen** kannst du jemanden mit einem Konto einbeziehen. Mit **Gruppe erstellen**, **Name** und **Mitglied hinzufügen** kannst du schon vorher eine Gruppe vorbereiten.
 
 ### Nach dem Erstellen
 
-1. Öffne den Eintrag und wähle **Entitätseinstellungen** → **Zugriff**.
-2. Wähle in der Liste **Zugriff** eine Zielgruppe, eine Person oder eine Gruppe aus. Ändere die verfügbaren Werte unter **Lokale Einstellung**.
-3. Wähle **Änderungen prüfen**, prüfe die Auswirkungen und wähle dann **Speichern**. Wenn sich die Einstellungen inzwischen geändert haben, löse den Konflikt und prüfe deine Änderungen erneut.
+1. Öffne den Eintrag und wähle **Entitätseinstellungen**. Wenn der Dialog mehrere Bereiche zeigt, wähle **Zugriff**.
+2. Öffne **Zielgruppen**, **Gruppen** oder **Personen** und wähle, für wen die Einstellung gilt. Wähle eine Aufgabe und danach die Aktion, für die du etwas ändern möchtest.
+3. Wähle unten im Dialog **Änderungen prüfen**, prüfe die Auswirkungen und wähle dann **Speichern**. Mit **Zurück zu den Änderungen** gelangst du wieder zum Entwurf. Wenn sich die Einstellungen inzwischen geändert haben, löse den Konflikt und prüfe deine Änderungen erneut.
 
 Du brauchst die Berechtigung, den Eintrag zu öffnen, bevor du seine Zugriffseinstellungen verwalten kannst.
 
 ## Eine Zielgruppe einstellen
 
-Wähle unter **Zugriff** eine Zielgruppe aus und ändere die Berechtigung im passenden Abschnitt, meist unter **Nutzen**.
+Öffne **Zielgruppen** und wähle die gewünschte Zielgruppe aus. Wähle eine Aufgabe und eine Aktion. Unter **Dürfen sie das selbst tun?** legst du fest, was diese Personen selbst tun dürfen. Wenn sie über den Zugriff anderer entscheiden sollen, klappe **Dürfen sie den Zugriff anderer darauf ändern?** für dieselbe Aktion auf.
 
 | Auswahl | Bedeutung für die ausgewählte Einstellung |
 |---|---|
 | **Erlaubt** | Diese Einstellung gewährt die Berechtigung. |
 | **Verweigern** | Diese Einstellung verweigert die Berechtigung ausdrücklich. |
-| **Erben** | Andere zutreffende Einstellungen entscheiden über die Berechtigung. |
+| **Hier keine Festlegung** | Andere zutreffende Einstellungen können den Zugriff erlauben oder verwehren. |
 
-**Lokale Einstellung** zeigt den Wert für die ausgewählte Zielgruppe, Person oder Gruppe. **Ihre wirksame Berechtigung** zeigt das Ergebnis für dein aktives Profil unter Berücksichtigung aller passenden Einstellungen. Die beiden Werte können sich unterscheiden.
+Unter **Hier gespeicherte Einstellungen** siehst du alle gespeicherten Erlaubnisse und Verweigerungen für die gewählte Zielgruppe, Gruppe oder Person. Andere Einstellungen können den Zugriff einer Person beeinflussen. **Meinen eigenen Zugriff prüfen** zeigt die aktuellen Ergebnisse für dein aktives Profil zusammen mit den verfügbaren Quellen.
 
-Beim Wechsel zwischen Zielgruppen, Personen und Gruppen bleiben ungespeicherte Änderungen erhalten. Mit **Änderungen prüfen** siehst du vor dem Speichern die Auswirkungen deines Entwurfs. Änderungen an einer Zielgruppe lassen gespeicherte Anmeldungen, Zuordnungen und Rechnungen bestehen.
+Beim Wechsel zwischen Zielgruppen, Personen und Gruppen bleiben ungespeicherte Änderungen erhalten. Öffne **Änderungen im Entwurf** und wähle die Schaltfläche der Zielgruppe, Person, Gruppe oder Aktion, um zu den jeweiligen Einstellungen zurückzukehren. Änderungen an einer Zielgruppe lassen gespeicherte Anmeldungen, Zuordnungen und Rechnungen bestehen.
 
-Mit **Berechtigungsvorlage** bereitest du Berechtigungen für eine bestimmte Aufgabe vor. Mit **Sammeländerung** wählst du eine Einstellung für alle bearbeitbaren Berechtigungen im gewählten Abschnitt. Prüfe die Vorschau, übernimm sie in den Entwurf und prüfe und speichere den Entwurf wie gewohnt.
+Öffne **Mehrere Einstellungen zusammen ändern**. Mit **Mehrere Einstellungen gezielt bearbeiten** änderst du einzelne Zeilen in der Tabelle. Unter **Alle bearbeitbaren Einstellungen unten setzen auf** kannst du einen Wert für alle bearbeitbaren Zeilen der gewählten Zuständigkeit auswählen und mit **Für alle unten übernehmen** anwenden. Nur lesbare Zeilen behalten ihren Wert. **Übliche Einstellungen auswählen** zeigt vor der Übernahme eine Vorschau der festen Auswahl. Prüfe und speichere den fertigen Entwurf.
 
 ## Rechte für eine Person oder Gruppe festlegen
 
-Wähle **Person hinzufügen**, gib einen Suchbegriff unter **Profile suchen** ein, wähle das gewünschte Profil unter **Profil auswählen** und wähle unter der Trefferliste **Person hinzufügen**. Lege die Berechtigungen fest und wähle **Änderungen prüfen** und dann **Speichern**. Wähle für eine vorhandene Person ihren Namen in der Liste **Zugriff**. **Wirksame Berechtigungen für dieses Profil** zeigt die Ergebnisse, die du einsehen darfst.
+Öffne **Personen** und nutze **Person mit Einstellungen suchen**, um jemanden mit gespeicherten Einstellungen zu finden. Um jemanden hinzuzufügen, wähle **Person hinzufügen**, gib unter **Person suchen** einen Suchbegriff ein und wähle den passenden Treffer. Vergleiche den Namen und den Benutzernamen. Bei gleich aussehenden Treffern kannst du sie anhand der angezeigten Kennung unterscheiden. Lege fest, was die Person tun darf, wähle **Änderungen prüfen** und danach **Speichern**. **Wirksame Berechtigungen für dieses Profil** prüft den gespeicherten Zugriff und zeigt die Ergebnisse zusammen an. Wähle die Schaltfläche erneut, um das Ergebnis zuzuklappen.
 
-Wenn mehrere Personen dieselben Berechtigungen erhalten sollen, nutze **Gruppe erstellen** und **Mitglied hinzufügen**. Gib der Gruppe einen Namen und lege ihre Berechtigungen fest. Mit **Person entfernen** entfernst du die Einstellungen für diese Person. Mit **Mitglied entfernen** nimmst du sie aus einer Gruppe. Prüfe die Auswirkungen, denn weitere Einstellungen können weiterhin gelten.
+Öffne **Gruppen** und wähle eine Gruppe, um ihre Einstellungen und die Mitgliederzahl zu sehen. Wenn du die Gruppe verwalten darfst, öffnet **Gruppe bearbeiten** die Mitgliederliste. Wähle **Mitglied hinzufügen** und das gewünschte Profil aus den Suchergebnissen oder nutze **Mitglied entfernen**. Für eine neue Gruppe wähle **Gruppe erstellen**, fülle **Name** aus und lege Mitglieder und Berechtigungen fest. Prüfe und speichere die Änderungen. Um die Einstellungen für ein einzelnes Profil zu entfernen, öffne **Personen** und wähle **Person entfernen**. Andere Einstellungen können weiterhin Zugriff gewähren.
+
+Öffne **Berechtigungslinks** und wähle **Link erstellen**. Wähle eine Aktion und markiere, was die Empfänger damit tun dürfen. Wähle dann **Berechtigung hinzufügen**. Die hinzugefügten Einstellungen bleiben beim Wechsel der Aktion im Entwurf. Lege bei Bedarf die Anzahl der Nutzungen und das Ablaufdatum fest und wähle **Link erstellen**. Mit **Entwurf verwerfen** entfernst du dein vorbereitetes Angebot. Beim gespeicherten Angebot kannst du **Link kopieren** wählen. Empfänger prüfen das Angebot und bestätigen es mit dem gewählten Profil. Um weitere Annahmen zu stoppen, wähle **Link-Einstellungen bearbeiten**, dann **Link deaktivieren** und bestätige die Auswahl. Bereits angenommene Berechtigungen bleiben bestehen.
 
 ## Für wen gilt welche Einstellung?
 
 | Eintrag unter **Zugriff** | Für wen er gilt |
 |---|---|
-| **Alle** | Alle Besucher, auch ohne Profil. |
-| **Personen mit einem Profil** | Personen mit einem Gastprofil oder mit einem Profil aus einem vollständigen Konto. |
-| **Gäste** | Personen mit einem Gastprofil. |
-| **Personen mit einem Konto** | Personen mit einem Profil aus einem vollständigen Konto. |
-| **Teilnehmende** | Profile mit der passenden Veranstaltungsanmeldung. Bei einem verknüpften Plan oder einer Liste kann die Anmeldung für die verknüpfte Veranstaltung maßgeblich sein. |
+| **Alle** | Alle, die die Seite besuchen, auch ohne Anmeldung. |
+| **Alle Eingeloggten** | Personen, die sich als Gast oder mit einem Konto angemeldet haben. |
+| **Als Gast eingeloggt** | Personen, die sich als Gast angemeldet haben. |
+| **Mit Konto eingeloggt** | Personen, die sich mit einem Konto angemeldet haben. |
+| **Angemeldete Teilnehmende** | Personen mit Veranstaltungsanmeldung. Bei einem verknüpften Plan oder einer Liste kann die Anmeldung für die verknüpfte Veranstaltung maßgeblich sein. |
 | Eine Person oder Gruppe mit Namen | Das ausgewählte Profil oder die tatsächlichen Mitglieder der Gruppe. |
 
 Maßgeblich ist das aktive Profil. Ein anderes Profil kann auch im selben Konto andere Rechte haben, etwa als verantwortliches Profil, Gruppenmitglied oder angemeldeter Teilnehmer.
 
 ## Wie das wirksame Ergebnis entsteht
 
-1. Eine konkretere ausdrückliche Einstellung hat in der Regel Vorrang vor einer allgemeinen. Die Einstellung für eine Person kann also Vorrang vor einer Zielgruppeneinstellung haben.
+1. Eine gezieltere ausdrückliche Einstellung hat in der Regel Vorrang. **Alle** ist die allgemeinste Zielgruppe, gefolgt von **Alle Eingeloggten**. Gäste und Personen mit Konto stehen auf derselben Stufe. **Angemeldete Teilnehmende** stehen danach. Eine zutreffende Gruppen- oder persönliche Einstellung kann Vorrang haben.
 2. Widersprechen sich zwei zutreffende Gruppen im selben Eintrag, gilt auf dieser Ebene **Verweigern**. Bei verknüpften Einträgen können auch Einstellungen der Veranstaltung gelten.
-3. **Erben** lässt andere Quellen wirksam. Wenn keine zutreffende Einstellung die Berechtigung gewährt, ist sie nicht verfügbar. Wechselst du von **Verweigern** zu **Erben**, kann eine andere Einstellung den Zugriff wieder erlauben.
+3. **Hier keine Festlegung** lässt andere Einstellungen wirksam. Wenn keine davon den Zugriff erlaubt, bleibt er gesperrt. Hebst du eine Verweigerung auf, kann eine andere Einstellung den Zugriff wieder erlauben.
 4. Das verantwortliche Profil behält seinen geschützten Zugriff. Freigaben übertragen die Verantwortung für den Eintrag nicht.
 
 ### Beispiel für den Vorrang einer persönlichen Einstellung
 
-Du erlaubst Personen mit einem Profil, eine Packliste zu öffnen. Für Alex wählst du bei **Eintrag öffnen** unter **Nutzen** den Wert **Verweigern**. Mit diesem Profil kann Alex die Liste nicht öffnen. Haben **Alle** weiterhin **Eintrag öffnen**, bleibt der Eintrag ohne Profil öffentlich zugänglich. Um diesen Zugriff einzuschränken, ändere die Einstellung für **Alle**.
+Du erlaubst angemeldeten Personen, eine Packliste zu öffnen. Für Alex wählst du bei **Diese Seite öffnen** den Wert **Verweigern**. Mit diesem Profil kann Alex die Liste nicht öffnen. Dürfen **Alle** die Seite öffnen, bleibt sie für Personen ohne Anmeldung öffentlich. Um den öffentlichen Zugriff einzuschränken, ändere die Einstellung für **Alle**.
 
 ## Eine passende Freigabe wählen
 
@@ -95,48 +97,48 @@ Du erlaubst Personen mit einem Profil, eine Packliste zu öffnen. Für Alex wäh
 
 ### Offene Zusammenarbeit
 
-Wähle für **Alle** unter **Nutzen** bei **Eintrag öffnen** den Wert **Erlaubt**, wenn auch Personen ohne Profil den Eintrag öffnen sollen. Erlaube Aktionen, für die ein Profil nötig ist, in der vorgesehenen Zielgruppe. Prüfe die Freigabe mit einem Profil ohne geschützten Zugriff.
+Wähle **Öffnen und ansehen** und erlaube **Diese Seite öffnen** für **Alle**, wenn auch Personen ohne Anmeldung die Seite öffnen sollen. Erlaube Aktionen, für die eine Anmeldung nötig ist, für die vorgesehene Zielgruppe. Prüfe die Freigabe mit einem Profil ohne geschützten Zugriff.
 
 ### Nur Profile vollständiger Konten
 
-Wähle für **Personen mit einem Konto** bei **Eintrag öffnen** unter **Nutzen** den Wert **Erlaubt**. Wähle **Verweigern** für **Alle**, um öffentlichen Zugriff zu sperren, und für **Gäste**, um den Zugriff auf Ebene der Gastzielgruppe zu sperren. Prüfe dann konkretere und geerbte Einstellungen, über die Gäste den Eintrag noch öffnen könnten. Teste den Zugriff ohne Anmeldung, mit einem Gastprofil und mit einem Profil aus einem vollständigen Konto.
+Erlaube **Diese Seite öffnen** für **Mit Konto eingeloggt**. Wähle **Verweigern** für **Alle**, um öffentlichen Zugriff zu sperren, und für **Als Gast eingeloggt**, um den Zugriff auf Ebene der Gastzielgruppe zu sperren. Prüfe konkretere und geerbte Einstellungen, die Gästen den Zugriff noch erlauben könnten. Teste ohne Anmeldung, als Gast und mit einem Konto.
 
 ### Angemeldete Teilnehmende
 
-Verknüpfe den Plan oder die Liste mit der Veranstaltung. Wähle für **Teilnehmende** bei **Eintrag öffnen** unter **Nutzen** den Wert **Erlaubt**. Prüfe, ob allgemeinere Zielgruppen oder andere zutreffende Einstellungen den Zugriff ebenfalls erlauben. Teste den Eintrag mit einem angemeldeten und einem dafür nicht angemeldeten Profil.
+Verknüpfe den Plan oder die Liste mit der Veranstaltung. Erlaube **Diese Seite öffnen** für **Teilnehmende**. Prüfe, ob allgemeinere Zielgruppen oder andere Einstellungen den Zugriff ebenfalls erlauben. Teste mit einer Person, die für die Veranstaltung angemeldet ist, und mit einer Person ohne Anmeldung zur Veranstaltung.
 
 ### Teilnahme mit Lesezugriff
 
-Erlaube **Eintrag öffnen** für die gewünschte Zielgruppe und prüfe einzeln, welche Informationen du zusätzlich freigeben willst. Prüfe für dieselben Personen die Rechte zum Mitwirken, Hinzufügen, Bearbeiten oder Entfernen. Andere Einstellungen für eine Person oder Gruppe können diese Aktionen weiterhin erlauben.
+Erlaube **Diese Seite öffnen** für die gewünschte Zielgruppe und prüfe, welche Informationen du zusätzlich freigeben willst. Prüfe, was diese Personen hinzufügen, bearbeiten oder entfernen dürfen. Andere Einstellungen für eine Person oder Gruppe können diese Aktionen weiterhin erlauben.
 
 ### Teilnehmende dürfen Einträge hinzufügen
 
-Wenn der Eintrag **Einträge hinzufügen** anbietet, erlaube **Eintrag öffnen** und **Einträge hinzufügen** unter **Nutzen** für die gewünschte Zielgruppe. Bearbeiten und Koordinieren kannst du bei Bedarf gesondert erlauben. Zum Hinzufügen wird ein Profil benötigt.
+Erlaube **Diese Seite öffnen** für die gewünschte Zielgruppe. Wähle dann **Teilnehmen** und erlaube **Einträge hinzufügen**, wenn der Eintrag dies anbietet. Bearbeiten und Koordinieren kannst du gesondert erlauben. Zum Hinzufügen müssen sich die Personen anmelden.
 
 ### Aufgaben einzeln übertragen
 
-Erlaube für die Person **Eintrag öffnen** und nur die Aktionen und Informationen, die sie für ihre Aufgabe braucht. Für den Zugang zur **Veranstaltungsverwaltung** ist zum Beispiel **Zuweisungen anderer verwalten** maßgeblich. Für Daten zu Teilnehmenden, Anwesenheit, Kontakten und Ernährung gelten jeweils eigene Berechtigungen. **Veranstaltung konfigurieren** kann auch den Organisatorzugriff auf die Finanzen der Veranstaltung erlauben. Lies dazu [Rechnungspools](INVOICE_POOLS.md), bevor du diese Aufgabe überträgst.
+Erlaube der Person **Diese Seite öffnen** und wähle die Aktionen und Informationen, die sie für ihre Aufgabe braucht. Für den Zugang zur **Veranstaltungsverwaltung** ist zum Beispiel **Zuweisungen anderer verwalten** maßgeblich. Für Daten zu Teilnehmenden, Anwesenheit, Kontakten und Ernährung gelten jeweils eigene Berechtigungen. **Veranstaltung konfigurieren** kann auch den Organisatorzugriff auf die Finanzen der Veranstaltung erlauben. Lies dazu [Rechnungspools](INVOICE_POOLS.md), bevor du diese Aufgabe überträgst.
 
 ### Bearbeiten oder Verknüpfen übertragen
 
-Für Titeländerungen erlaube **Titel bearbeiten** und **Eintrag öffnen** unter **Nutzen**. Wer die allgemeine Beschreibung bearbeiten soll, braucht auch die gesonderte Berechtigung, diese Beschreibung zu lesen.
+Für Titeländerungen erlaube **Diese Seite öffnen**. Wähle dann **Einstellungen ändern** und **Den Titel ändern**. Wer die Beschreibung ändern soll, muss sie auch sehen dürfen.
 
 Zum Verknüpfen nutze **Verknüpfungen mit Veranstaltungen sehen** und **Verknüpfungen mit Veranstaltungen verwalten**. Plan oder Liste und Veranstaltung haben jeweils eigene Voraussetzungen für die konkrete Änderung. Öffne **Verknüpfte Veranstaltung**, wähle die Veranstaltung aus, wähle **Berechtigungsänderungen prüfen** und dann **Veranstaltungsverknüpfung speichern**. Die Auswahl erklärt [Eine Veranstaltung auswählen](EVENTS.md#choose-an-event).
 
 ### Mehrere Zuständigkeiten sicher übertragen
 
-Gehe von den Aufgaben der Person aus. Erlaube **Nutzen** für diese Aufgaben. Wenn die Person auch Berechtigungen anderer ändern soll, gib ihr gezielt die nötige Verwaltungsberechtigung. Das verantwortliche Profil behält seinen geschützten Zugriff und die ihm vorbehaltenen Aktionen.
+Beginne mit dem, was die Person selbst tun muss. Wenn sie auch für andere entscheiden soll, klappe für die jeweilige Aktion **Dürfen sie den Zugriff anderer darauf ändern?** auf und lege fest, welche Entscheidungen sie treffen darf. Das verantwortliche Profil behält seinen geschützten Zugriff und die ihm vorbehaltenen Aktionen.
 
 ## Nutzen, Teilen, Ernennen und Weitergeben
 
-| Abschnitt | Was eine Erlaubnis ermöglicht |
+| Auswahl unter Zugriff | Was eine Erlaubnis ermöglicht |
 |---|---|
-| **Nutzen** | Die Aktion ausführen oder die Informationen lesen, wenn die weiteren Voraussetzungen erfüllt sind. |
-| **Teilen** | Für dieselbe Berechtigung den Wert von **Nutzen** für andere ändern. |
-| **Ernennen** | Für dieselbe Berechtigung den Wert von **Teilen** für andere ändern. |
-| **Weitergeben** | Für dieselbe Berechtigung den Wert von **Ernennen** ändern und, soweit erlaubt, **Weitergeben** gewähren. |
+| **Dürfen sie das selbst tun?** | Die gewählte Aktion ausführen oder die Informationen sehen, wenn die weiteren Voraussetzungen erfüllt sind. Das ist **Nutzen**. |
+| **Dürfen sie anderen erlauben, das zu tun?** | Anderen erlauben oder verwehren, das zu tun. Das ist **Teilen**. |
+| **Dürfen sie bestimmen, wer darüber entscheidet?** | Bestimmen, wer es anderen erlauben oder verwehren darf. Das ist **Ernennen**. |
+| **Dürfen sie bestimmen, wer diese Entscheider auswählt?** | Bestimmen, wer Entscheider auswählt, und diese Befugnis weitergeben. Das ist **Weitergeben**. |
 
-Wer nicht für den Eintrag verantwortlich ist, benötigt zum Ändern einer Berechtigung für andere das eigene wirksame **Nutzen** und die dazugehörige Verwaltungsberechtigung. Andere Berechtigungen bleiben davon unabhängig.
+Wer im Auftrag des verantwortlichen Profils Zugriff für andere ändert, muss die Aktion selbst ausführen dürfen und die passende Entscheidung treffen dürfen. Jede Wahl gilt für die ausgewählte Aktion.
 
 ## Startwerte
 
@@ -146,7 +148,7 @@ Beim Erstellen zeigt **Zugriff** die verfügbaren Startwerte. Wenn **Kein Startw
 
 ## Berechtigungen aus einer verknüpften Veranstaltung
 
-Ein Aktivitätenplan, eine Packliste oder eine Fahrtenliste kann ausgewählte Berechtigungen aus der verknüpften Veranstaltung übernehmen. Öffne **Vom ausgewählten Event geerbte Berechtigungen**, um die Auswahl zu sehen. Bestimmte Verknüpfungsberechtigungen werden automatisch übernommen, wenn das aktive Profil sie in der Veranstaltung hat. Einstellungen der Veranstaltung, Einstellungen des Eintrags und die Veranstaltungsanmeldung können das wirksame Ergebnis beeinflussen.
+Ein Aktivitätenplan, eine Packliste oder eine Fahrtenliste kann ausgewählte Berechtigungen aus der verknüpften Veranstaltung übernehmen. Öffne unter **Zugriff** den Bereich **Von einer verknüpften Veranstaltung**. Wähle eine Aktion und lege fest, welche Rechte übernommen werden. Prüfe die Änderungen und speichere sie. Bestimmte Verknüpfungsberechtigungen werden automatisch übernommen. Die Anmeldung zur Veranstaltung und andere Zugriffseinstellungen können weiterhin beeinflussen, was jemand tun darf.
 
 Eine neue oder entfernte Verknüpfung kann ändern, wer über die Veranstaltung Zugriff erhält. Prüfe die Auswirkungen vor dem Bestätigen. Für den normalen Zugriff auf einen verknüpften Eintrag ist weiterhin dessen eigenes wirksames **Eintrag öffnen** maßgeblich.
 
@@ -160,23 +162,23 @@ Wer einen Eintrag archivieren darf, kann deshalb noch nicht die Veranstaltung wi
 
 ### Der Zugriff bleibt trotz Erben bestehen
 
-**Erben** entfernt die ausdrückliche Entscheidung an dieser Stelle. Eine andere Zielgruppe, Gruppe, persönliche oder geerbte Einstellung kann den Zugriff weiter erlauben. Prüfe dazu die wirksame Berechtigung.
+**Hier keine Festlegung** hebt die gewählte Einstellung auf. Der Zugriff kann weiterhin über eine andere Zielgruppe, Gruppe, persönliche Einstellung oder die verknüpfte Veranstaltung erlaubt sein. Prüfe den gespeicherten Zugriff.
 
 ### Die Quelle des verbleibenden Zugriffs finden
 
-Prüfe zuerst das aktive Profil. Vergleiche unter **Zugriff** die **Lokale Einstellung** mit **Ihre wirksame Berechtigung**. Nutze für eine ausgewählte Person **Wirksame Berechtigungen für dieses Profil**, wenn die Aktion verfügbar ist. Prüfe ihre Zielgruppen, Gruppen und die verknüpfte Veranstaltung. Wenn es um öffentlichen Zugriff geht, prüfe **Alle** und öffne den Link in einem Browser ohne Anmeldung.
+Prüfe zuerst, welches Profil du verwendest. Vergleiche unter **Zugriff** die Wahl für die Aktion mit dem gespeicherten Ergebnis unter **Meinen eigenen Zugriff prüfen**. Um den gespeicherten Zugriff einer anderen Person einzusehen, wähle sie unter **Personen** und nutze **Wirksame Berechtigungen für dieses Profil**, wenn die Aktion verfügbar ist. Prüfe die zugehörigen Zielgruppen, Gruppen und die verknüpfte Veranstaltung. Für den öffentlichen Zugriff prüfe **Alle** und öffne den Link in einem Browser ohne Anmeldung.
 
 ### Ein Profil aus einem vollständigen Konto scheint ein Gastrecht zu haben
 
-**Gäste** gilt für Gastprofile. Prüfe **Personen mit einem Profil** und **Alle**, denn beide gelten auch für Profile aus vollständigen Konten. Prüfe anschließend konkretere Einstellungen.
+**Als Gast eingeloggt** gilt für Personen, die sich als Gast angemeldet haben. Prüfe **Alle Eingeloggten** und **Alle**, denn beide gelten auch für Personen mit Konto. Prüfe anschließend konkretere Einstellungen.
 
 ### Eine Aktion in einer verknüpften Liste oder einem Plan ist nicht verfügbar
 
-Prüfe, ob das aktive Profil für die verknüpfte Veranstaltung angemeldet ist. Prüfe **Eintrag öffnen** und die gewünschte Aktion im Plan oder in der Liste. Wenn die Freigabe aus der Veranstaltung kommen soll, prüfe die Auswahl für die aktuelle Verknüpfung und konkretere Einstellungen.
+Prüfe, ob das aktive Profil für die verknüpfte Veranstaltung angemeldet ist. Prüfe **Diese Seite öffnen** und die gewünschte Aktion im Plan oder in der Liste. Wenn die Freigabe aus der Veranstaltung kommen soll, prüfe die Auswahl für die aktuelle Verknüpfung und konkretere Einstellungen.
 
 ### Ein Organisator kann die Veranstaltungsverwaltung nicht öffnen
 
-Prüfe **Eintrag öffnen** und **Zuweisungen anderer verwalten** unter **Nutzen**. Die Rechte zum Ändern von Freigaben oder Veranstaltungseigenschaften sind vom Zugang zur Verwaltung getrennt.
+Prüfe **Diese Seite öffnen**. Wähle **Die Arbeit organisieren** und prüfe **Zuweisungen anderer verwalten**. Der Zugang zur Verwaltung hat eine eigene Voraussetzung.
 
 ### Eine Person steht unter Zugriff, kann die Aufgabe aber nicht ausführen
 
@@ -184,7 +186,7 @@ Die Auswahl einer Person oder die Gruppenmitgliedschaft legt noch keine Berechti
 
 ### Ein Gast fehlt in der Profilsuche
 
-**Profile suchen** findet Profile aus vollständigen Konten. Wenn das Gastprofil bereits unter **Zugriff** angezeigt wird und du die nötigen Rechte hast, kannst du die vorhandenen Einstellungen bearbeiten. Für Gastprofile im Allgemeinen nutze **Gäste**. Wenn der Abschnitt **Berechtigungslinks** verfügbar ist, kannst du bestimmte Berechtigungen anbieten. Empfänger können sie prüfen und mit dem vorgesehenen Profil ausdrücklich annehmen.
+**Person suchen** findet Personen mit einem Konto. Wenn der Gast bereits unter **Personen** erscheint und du die nötigen Rechte hast, kannst du seine Einstellungen bearbeiten. Für Gäste im Allgemeinen wähle **Als Gast eingeloggt** unter **Zielgruppen**. Mit **Berechtigungslinks** kannst du Zugriff anbieten, den die Empfänger prüfen und annehmen können.
 
 ---
 

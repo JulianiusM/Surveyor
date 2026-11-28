@@ -11,6 +11,9 @@ import type {GuestRegistrationInputContract, PermissionLinkGuestRegistrationInpu
 import type {FrontendRequestScope} from '../../../types/browser/FrontendUiTypes';
 import {useFrontend} from '../../app/context';
 import {ObsoleteRequestError} from '../../app/transport/errors';
+import LoadingSkeleton from '../feedback/LoadingSkeleton.vue';
+import StatusNotice from '../feedback/StatusNotice.vue';
+import PageHeading from '../shell/PageHeading.vue';
 import GuestEntryPage from '../../features/identity/GuestEntryPage.vue';
 import PermissionLinkClaim from './PermissionLinkClaim.vue';
 import {validateNormalizedPermissionLinkClaimPreview} from '../../../../.generated/api/v1/browser/validateNormalizedPermissionLinkClaimPreview.mjs';
@@ -79,13 +82,20 @@ const labels = computed(() => ({effective: {
 </script>
 
 <template>
-    <main class="container py-4">
-        <PermissionLinkClaim v-if="source" :key="context.epoch.value + ':' + visit" :source="source"
-            :presentation="{openUrl: resource => `/${resource.resourceType}/${resource.resourceId}`}"
-            :effective-labels="labels.effective" :responsibility-labels="labels.responsibilities" />
-        <GuestEntryPage v-else-if="guestRegistration" :key="visit" presentation="permission-link" destination="/users/dashboard"
+    <div class="container py-4">
+        <GuestEntryPage v-if="guestRegistration" :key="visit" presentation="permission-link" destination="/users/dashboard"
             title-key="permissions.linkClaim.review" :register-guest="guestRegistration" />
-        <p v-else-if="context.hydrated.value">{{ messages.t(validCredential
-            ? 'common.actorPrerequisite.profile' : 'permissions.linkClaim.unavailable') }}</p>
-    </main>
+        <section v-else class="card bg-dark text-white">
+            <PageHeading class="card-header" :title="messages.t('permissions.linkClaim.title')" icon="bi-link-45deg" />
+            <div class="card-body">
+                <PermissionLinkClaim v-if="source" :key="context.epoch.value + ':' + visit" :source="source"
+                    :presentation="{openUrl: resource => `/${resource.resourceType}/${resource.resourceId}`}"
+                    :effective-labels="labels.effective" :responsibility-labels="labels.responsibilities" />
+                <StatusNotice v-else-if="context.hydrated.value" kind="warning" no-margin>
+                    {{ messages.t(validCredential ? 'common.actorPrerequisite.profile' : 'permissions.linkClaim.unavailable') }}
+                </StatusNotice>
+                <LoadingSkeleton v-else variant="form" :rows="1" />
+            </div>
+        </section>
+    </div>
 </template>

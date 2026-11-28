@@ -35,7 +35,7 @@ import {permissionOperationAllowed} from '../../permissions/reading/reading';
 import {assessPermissionEventRegistration, getLockedPermissionReviewScope} from '../../permissions/review/assessment';
 import {permissionReviewMaterial} from '../../permissions/review/commands';
 import {projectPermissionControlChange, projectPermissionOrganizerRemoval} from '../../permissions/review/projection';
-import {requireEventCancellationWindow} from './registrationDeadline';
+import {eventRegistrationDetailsAvailable, requireEventCancellationWindow} from './registrationDeadline';
 
 /** Qualify current-profile attendance on the supplied manager after the Event and pool locks.
  * Validation uses the existing latest attendance and capacity rules, then locks any needed deadline
@@ -77,11 +77,12 @@ export async function prepareEventAttendanceSave(manager: EntityManager, current
     let bypass: RegistrationLinkUseResult = {ok: false};
     if (deadlinePassed) {
         if (registration) {
-            if (!current.allowRegDateUpdatesAfterDeadline
+            const details = eventRegistrationDetailsAvailable(current, deadlinePassed);
+            if (!details.dates
                 && (registration.arrivalDate !== value.arrivalDate || registration.departureDate !== value.departureDate)) {
                 throw new APIError('Date updates not allowed after deadline has passed', {}, 403, {cause: 'EVENT_DATE_UPDATES_CLOSED'});
             }
-            if (!current.allowRegDietUpdateAfterDeadline && !isDietaryEqual(registration, dietary, allergyNotes, dietComment)) {
+            if (!details.dietary && !isDietaryEqual(registration, dietary, allergyNotes, dietComment)) {
                 throw new APIError('Diet updates not allowed after deadline has passed', {}, 403, {cause: 'EVENT_DIET_UPDATES_CLOSED'});
             }
         } else {

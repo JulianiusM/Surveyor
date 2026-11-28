@@ -40,3 +40,8 @@ export function sqlCoercibleText(expression: string): string {
     // This is expression transport, never identity normalization or binary decoding.
     return `JSON_UNQUOTE(JSON_QUOTE(${expression}))`;
 }
+
+/** Bind the literal lower-case search shared by Overview collections and saved commitments. */
+export function overviewSearchPattern(text: string): string {
+    return `%${text.toLowerCase().replace(/[!%_]/g, '!$&')}%`;
+}

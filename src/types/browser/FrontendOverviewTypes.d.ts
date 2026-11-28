@@ -17,6 +17,60 @@ import type {ApiFailure} from '../../frontend/app/transport/errors';
 
 export type FrontendOverviewQueryField = [name: string, value: string];
 
+/** Label and icon for a readable collection section in the personal Overview. */
+export interface OverviewCollectionProps {
+    title: string;
+    hint: string;
+    icon: string;
+}
+
+/** Let each collection keep the admitted read behind its shared header's Refresh button. */
+export interface OverviewCollectionHeaderProps {
+    refreshAction: FrontendActionState;
+}
+
+export type OverviewCollectionHeaderEmits = {refresh: []};
+
+/** One caller-approved choice in the common Overview filter. */
+export interface OverviewToolbarOption {
+    value: string;
+    label: string;
+}
+
+/** One criterion with its current/default selections and an optional ordinary form field. */
+export type OverviewToolbarFilterKey = 'type' | 'time' | 'archive';
+
+export interface OverviewToolbarFilter {
+    key: OverviewToolbarFilterKey;
+    label: string;
+    value: string;
+    defaultValue: string;
+    options: readonly OverviewToolbarOption[];
+    name?: string;
+}
+
+/** Keep an actual collection total distinct from an opaque cursor's visible page. */
+export interface OverviewToolbarMatch {
+    kind: 'entity' | 'commitment' | 'page';
+    count: number;
+}
+
+/** Pass the collection's current search draft, filters, admitted match count and action state to its common controls. */
+export interface OverviewToolbarProps {
+    title: string;
+    search: string;
+    filters: readonly OverviewToolbarFilter[];
+    match?: OverviewToolbarMatch;
+    state: FrontendActionState;
+    showSearch?: boolean;
+    action?: string;
+    searchName?: string;
+    fields?: readonly FrontendOverviewQueryField[];
+}
+
+/** Forward input and filter intent while the collection owns timing, read scope and recovery. */
+export type OverviewToolbarEmits = {edit: [source: Event]; search: []; filter: [key: OverviewToolbarFilterKey, value: string]};
+
 /**
  * Identify the actual admitted region Query from which its parent collection derives membership aggregates.
  * The captured scope, query key and successful-read timestamp fence current ownership without storing another set of numeric counts.
@@ -38,7 +92,6 @@ export interface FrontendOverviewRegionProps {
     region: OverviewRegionContract['region'];
     active?: boolean;
     collapseId?: string;
-    openPreparedAccess?: (resource: NonNullable<OverviewRegionContract['accessEntries']>[number]['resource']) => void;
 }
 
 /**

@@ -11,6 +11,12 @@ export function mayCancelEventRegistration(event: Event, now = Date.now()): bool
     return Boolean(event.allowRegCancelationAfterDeadline || !event.bindingDeadline || !(Date.parse(event.bindingDeadline) < now));
 }
 
+/** Same detail-change window for an existing registration, its writer and a permission consequence review. */
+export function eventRegistrationDetailsAvailable(event: Event, deadlinePassed = Boolean(event.bindingDeadline && Date.parse(event.bindingDeadline) < Date.now())) {
+    return {dates: !deadlinePassed || event.allowRegDateUpdatesAfterDeadline,
+        dietary: !deadlinePassed || event.allowRegDietUpdateAfterDeadline};
+}
+
 /** Reject closed self-cancellation using the existing source diagnostic, even without a saved row. */
 export function requireEventCancellationWindow(event: Event): void {
     if (!mayCancelEventRegistration(event)) {

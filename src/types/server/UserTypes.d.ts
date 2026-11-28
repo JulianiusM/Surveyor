@@ -8,7 +8,8 @@
  * These declarations add neither authority, a second Session store nor a public account/ORM representation.
  */
 
-import type {EntityCardContract, EntityAdministratorProfileOptionContract, OverviewRegionContract, ProfileMigrationTokenContract} from '../shared/ApiSchemas';
+import type {EntityCardContract, EntityAdministratorProfileOptionContract, NormalizedPermissionContributionRecordContract,
+    NormalizedPermissionOwnContributionQueryContract, OverviewRegionContract, ProfileMigrationTokenContract} from '../shared/ApiSchemas';
 import type {UtilityIdentityRow, EntityType} from '../shared/UtilityTypes';
 
 /*
@@ -30,6 +31,7 @@ import type {UtilityIdentityRow, EntityType} from '../shared/UtilityTypes';
 import type {SelectQueryBuilder, ObjectLiteral, QueryRunner, EntityManager} from 'typeorm';
 
 import type {RegistrationEmailDelivery} from './IdentityTypes';
+import type {ContributionPagePosition} from './FinanceContributionTypes';
 import type {PreparedIdentityEmail} from './EmailTypes';
 import type {PersonalVisibility, ArchivePresentation, ArchiveSnapshotEntry} from './ArchiveTypes';
 import type {Request} from 'express';
@@ -59,9 +61,49 @@ export interface ProfileContributionSources {
 }
 
 /** A seek position for one family of actual nonfinancial relationships on the current Profile. */
-export type ProfileContributionPosition =
+export type ProfileContributionPosition = {readonly root?: string} & (
     {readonly kind: 'packing' | 'drivers-passenger' | 'activity' | 'registrations'; readonly after?: number}
-    | {readonly kind: 'drivers-offer'; readonly after?: string};
+    | {readonly kind: 'drivers-offer'; readonly after?: string});
+
+/** Exact title filter and optionally grouped source order for this own-record page. */
+export interface ProfileContributionPageFilter {
+    readonly q?: string;
+    readonly groupBy?: 'entity';
+    readonly archived?: NormalizedPermissionOwnContributionQueryContract['archived'];
+    readonly archiveEventRead?: SelectQueryBuilder<ObjectLiteral>;
+    readonly time?: 'timed' | 'untimed';
+    readonly eventPlacement?: ProfileContributionEventPlacement;
+}
+
+/** Reuse the ordinary main participation relation when selecting an Event section or standalone records. */
+export interface ProfileContributionEventPlacement {
+    readonly source: OverviewSource;
+    readonly eventId: string | null;
+}
+
+/** Resume one admitted Event by its displayed start day and exact identity. */
+export interface ProfileContributionEventAnchor {
+    readonly id: string;
+    readonly startDate: string;
+}
+
+/** An independently admitted Event for at least one filtered source family. */
+export interface ProfileContributionEventCandidate extends ProfileContributionEventAnchor {
+    readonly title: string;
+    readonly kind: ProfileContributionPosition['kind'] | 'finance';
+}
+
+/** One leg of a root-first seek can start at or strictly beyond the other leg's containing root. */
+export interface ProfileContributionRootBound {
+    readonly rootId: string;
+    readonly inclusive: boolean;
+}
+
+/** Exact key within one Drivers list, independent of whether this Profile offered or joined a ride. */
+export type ProfileGroupedDriversPosition = {readonly rootId: string} & (
+    {readonly kind: 'drivers-offer'; readonly id: string}
+    | {readonly kind: 'drivers-passenger'; readonly id: number}
+);
 
 /** Exact admitted source selection on the same snapshot before graph hydration. */
 export type ProfileContributionSelection =
@@ -71,6 +113,32 @@ export type ProfileContributionSelection =
 /** Raw relation keys from source-only seeks and Event child selection before feature admission. */
 export interface ProfileContributionSourceKey {
     readonly id: string | number;
+    readonly rootId?: string;
+}
+
+/** Private seek position for the two source families that carry actual schedule dates. */
+export interface ProfileScheduledContributionPosition {
+    readonly kind: 'registrations' | 'activity';
+    readonly day: string;
+    readonly timeOrder: number;
+    readonly id: number;
+}
+
+/** Continue inside the dated Schedule or its following bounded undated entity cards. */
+export type ProfileScheduledCommitmentPagePosition =
+    | {readonly phase: 'dated'; readonly after: ProfileScheduledContributionPosition}
+    | {readonly phase: 'undated'; readonly position: ContributionPagePosition};
+
+/** Dated source window before the Schedule presenter appends any eligible undated groups. */
+export interface ProfileScheduledContributionWindow {
+    readonly records: NormalizedPermissionContributionRecordContract[];
+    readonly next?: ProfileScheduledContributionPosition;
+}
+
+/** Bounded source evidence with null day reserved for a defective containing relationship. */
+export interface ProfileScheduledContributionRow extends ProfileContributionSourceKey {
+    readonly day: string | null;
+    readonly timeOrder: string | number;
 }
 
 export type ProfileContributionResourceKey = {readonly id: string};

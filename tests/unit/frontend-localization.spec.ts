@@ -83,9 +83,8 @@ describe('shared request-bound localization', () => {
         expect(createTranslator('de').t('overview.matching', {count: 1})).toBe('1 passender Eintrag');
         expect(createTranslator('de').t('overview.matching', {count: 2})).toBe('2 passende Einträge');
 
-        // Preserve the native English overview caption while other localized messages
-        // continue selecting their complete cardinal forms from the same catalog owner.
-        expect(createTranslator('en').t('overview.matching', {count: 1})).toBe('1 matching entities');
+        expect(createTranslator('en').t('overview.matching', {count: 1})).toBe('1 matching entity');
+        expect(createTranslator('en').t('overview.matching', {count: 2})).toBe('2 matching entities');
     });
 
     /** Interpolate markup-like scalar text literally so translation does not reinterpret or escape caller text. */

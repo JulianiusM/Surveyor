@@ -22,8 +22,8 @@ import {activitySelfAssignmentDeadlineClosed} from '../participation/slots';
  * The current own-assignment operation supplies ordinary Read and Profile prerequisites. The native
  * binding deadline closes both directions. Coordinators use their separately guarded operations.
  */
-export function maySetPermissionActivitySelfAssignment(plan: ActivityPlan, context: PermissionReadContext): boolean {
-    return !activitySelfAssignmentDeadlineClosed(plan) && permissionOperationAllowed(context, 'activity.assignments.own.manage');
+export function maySetPermissionActivitySelfAssignment(plan: ActivityPlan, context: PermissionReadContext, now = Date.now()): boolean {
+    return !activitySelfAssignmentDeadlineClosed(plan, now) && permissionOperationAllowed(context, 'activity.assignments.own.manage');
 }
 
 /**
