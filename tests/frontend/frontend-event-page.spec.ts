@@ -37,7 +37,6 @@ const cleanups: Array<TestValueFactory<Promise<void>>> = [];
 afterEach(async () => {
     for (const cleanup of cleanups.splice(0)) await cleanup();
     vi.restoreAllMocks();
-    vi.unstubAllEnvs();
     document.body.innerHTML = '';
 });
 
@@ -668,25 +667,45 @@ describe('Event page read dependencies', () => {
             }
         });
 
-    it.each(['America/Los_Angeles'])('retranslates civil summary dates and instant deadlines in %s without changing values', async zone => {
-        vi.stubEnv('TZ', zone);
-        const view = createFrontendEventView({bindingDeadline: '2027-06-01T12:34:00Z', timezone: 'Europe/Berlin'});
-        const mounted = await mountFrontendEvent(EventSummary, async () => json(view), {event: view});
-        cleanups.push(mounted.dispose);
-        expect(mounted.wrapper.get('dl dd').text()).toBe('Tuesday, June 1, 2027→Thursday, June 3, 2027');
-        const deadlines = mounted.wrapper.findAll('dl dd').at(-1)!;
-        expect(deadlines.text()).toContain('2:34:00 PM');
-        expect(deadlines.text()).toContain(zone === 'America/Los_Angeles' ? '5:34:00 AM' : zone === 'Asia/Tokyo' ? '9:34:00 PM' : '12:34:00 PM');
+    it.each([
+        {zone: 'UTC', english: '12:34:00 PM', german: '12:34:00'},
+        {zone: 'Europe/Berlin', english: '2:34:00 PM', german: '14:34:00'},
+        {zone: 'America/Los_Angeles', english: '5:34:00 AM', german: '05:34:00'},
+        {zone: 'Asia/Tokyo', english: '9:34:00 PM', german: '21:34:00'},
+    ])('retranslates civil summary dates and instant deadlines in $zone without changing values', async ({zone, english, german}) => {
+        const nativeFormat = Date.prototype.toLocaleString;
 
-        mounted.context.locale.value = 'de';
-        await flushPromises();
-        expect(mounted.wrapper.get('dl dd').text()).toBe('Dienstag, 1. Juni 2027→Donnerstag, 3. Juni 2027');
-        expect(deadlines.text()).toContain('14:34:00');
-        expect(deadlines.text()).toContain(zone === 'America/Los_Angeles' ? '05:34:00' : zone === 'Asia/Tokyo' ? '21:34:00' : '12:34:00');
-        expect(deadlines.text()).not.toContain('June');
-        expect(view.bindingDeadline).toBe('2027-06-01T12:34:00Z');
-        expect(view.timezone).toBe('Europe/Berlin');
-        expect(mounted.request).not.toHaveBeenCalled();
+        /**
+         * Supply this simulated viewer's default zone at the native Date boundary.
+         * Preserve the formatter, locale, options and any explicit Event zone.
+         * A Vitest thread's environment changes do not control its native default zone.
+         */
+        const formatter = vi.spyOn(Date.prototype, 'toLocaleString').mockImplementation(
+            function formatInViewerZone(this: Date, locales, options) {
+                return nativeFormat.call(this, locales, {...options, timeZone: options?.timeZone ?? zone});
+            });
+        try {
+            const view = createFrontendEventView({bindingDeadline: '2027-06-01T12:34:00Z', timezone: 'Europe/Berlin'});
+            const mounted = await mountFrontendEvent(EventSummary, async () => json(view), {event: view});
+            cleanups.push(mounted.dispose);
+            expect(mounted.wrapper.get('dl dd').text()).toBe('Tuesday, June 1, 2027→Thursday, June 3, 2027');
+            const [eventDeadline, viewerDeadline] = mounted.wrapper.findAll('dl dd').at(-1)!.findAll('p');
+            expect(eventDeadline!.text()).toContain('2:34:00 PM');
+            expect(viewerDeadline!.text()).toContain(english);
+
+            mounted.context.locale.value = 'de';
+            await flushPromises();
+            expect(mounted.wrapper.get('dl dd').text()).toBe('Dienstag, 1. Juni 2027→Donnerstag, 3. Juni 2027');
+            expect(eventDeadline!.text()).toContain('14:34:00');
+            expect(viewerDeadline!.text()).toContain(german);
+            expect(eventDeadline!.text()).not.toContain('June');
+            expect(viewerDeadline!.text()).not.toContain('June');
+            expect(view.bindingDeadline).toBe('2027-06-01T12:34:00Z');
+            expect(view.timezone).toBe('Europe/Berlin');
+            expect(mounted.request).not.toHaveBeenCalled();
+        } finally {
+            formatter.mockRestore();
+        }
     });
 
     it.each(['registration', 'dates', 'links'] as const)('refreshes every admitted page section and retains the %s draft', async draftKind => {

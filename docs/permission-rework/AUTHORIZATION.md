@@ -17,6 +17,14 @@ original conversation, not another answer with the same identifier. An agent's i
 check supplies no approval. Superseded instructions, implementation findings and execution evidence are consolidated
 in [HISTORY](history/HISTORY.md); the [plan](IMPLEMENTATION_PLAN.md) owns present status.
 
+## Operative amendment: CI presentation decisions B1–B4 — 2026-11-28
+
+In the CI repair follow-up, the maintainer allowed B1 only if the shared desktop heading has a simple,
+maintainable CSS correction. B2 and B4 were rejected. Loading skeletons provide an immediate, roughly
+matching and mostly static layout. They do not wait for titles or promise the loaded heading's exact height.
+B3 allows shorter German Finance distribution wording that fits the existing controls and reads consistently
+with the other choices. The distribution mode and calculation retain their current behavior.
+
 ## Operative amendment: V8 exact case and V9 declined — 2026-11-28
 
 The maintainer approved V8 for one seventh execution of the existing My commitments Chromium client case with

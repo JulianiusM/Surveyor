@@ -18,6 +18,7 @@ import type {TestValueFactory} from '../../src/types/tests/TestTypes';
 import type {FrontendEntityPresentationWritesPathPaused, FrontendEntityPresentationInputPaused} from '../../src/types/tests/TestFrontendTypes';
 
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
+import {DOMWrapper} from '@vue/test-utils';
 import {flushFrontendPromises as flushPromises} from '../support/frontendAsync';
 import {defineComponent} from 'vue';
 import EntityHeader from '../../src/frontend/components/entity/EntityHeader.vue';
@@ -63,12 +64,15 @@ function createPackingView(): PackingListViewContract {
     };
 }
 
-/** Real dialog controls live in the shared portal, while card controls stay in
- * their section. Resolve both by the exact public label, without private state. */
-function action(label: string): HTMLButtonElement {
-    const button = [...document.querySelectorAll<HTMLButtonElement>('button')]
-        .find(candidate => candidate.textContent?.trim() === label);
+/**
+ * Resolve an enabled dialog control by its visible label across the shared portal.
+ * Return its Vue Test Utils wrapper so a gesture immediately after render uses
+ * the framework's event timestamp handling.
+ */
+function action(label: string) {
+    const button = new DOMWrapper(document.body).findAll('button').find(candidate => candidate.text().trim() === label);
     expect(button, label).toBeDefined();
+    expect(button!.element.disabled, label).toBe(false);
     return button!;
 }
 
@@ -333,7 +337,7 @@ describe('shared automatic archival consumers', () => {
             // Cancel keeps the current archive/schedule unchanged. The shared
             // selector preserves the explicitly fuller Event parent warning.
             confirm.mockReturnValue(false);
-            action('Restore for everyone').click();
+            await action('Restore for everyone').trigger('click');
             await flushPromises();
             const key = consumer === 'Event settings' ? 'event.confirmRestore' : 'event.organizer.confirmRestoreScheduled';
             expect(confirm).toHaveBeenLastCalledWith(mounted.context.messages.value.t(key));
@@ -341,7 +345,7 @@ describe('shared automatic archival consumers', () => {
             expect(settings.archive).toMatchObject({direct: true, autoArchivePaused: false});
 
             confirm.mockReturnValue(true);
-            action('Restore for everyone').click();
+            await action('Restore for everyone').trigger('click');
             await flushPromises();
             const path = consumer === 'Activity settings' ? `/api/v1/activity-plans/${frontendEventId}/restore`
                 : `/api/v1/events/${frontendEventId}/restore`;
@@ -367,13 +371,14 @@ describe('shared automatic archival consumers', () => {
 
         // The shared owner preserves the Settings warning and cancellation.
         confirm.mockReturnValue(false);
-        action('Resume automatic archival').click();
+        const resume = await vi.waitFor(() => action('Resume automatic archival'));
+        await resume.trigger('click');
         await flushPromises();
         expect(writes).toEqual([]);
         expect(confirm).toHaveBeenLastCalledWith(mounted.context.messages.value.t('event.organizer.confirmResumeAutomation'));
 
         confirm.mockReturnValue(true);
-        action('Resume automatic archival').click();
+        await action('Resume automatic archival').trigger('click');
         await flushPromises();
         const path = `/api/v1/events/${frontendEventId}/automatic-archive`;
         expect(writes).toEqual([{path, paused: false}]);
@@ -382,7 +387,8 @@ describe('shared automatic archival consumers', () => {
         // Pausing retains its separate no-confirmation behavior. Fresh GET
         // results update the native Settings action from the saved schedule.
         confirm.mockClear();
-        action('Pause automatic archival').click();
+        const pause = await vi.waitFor(() => action('Pause automatic archival'));
+        await pause.trigger('click');
         await flushPromises();
         expect(confirm).not.toHaveBeenCalled();
         expect(writes).toEqual([{path, paused: false}, {path, paused: true}]);

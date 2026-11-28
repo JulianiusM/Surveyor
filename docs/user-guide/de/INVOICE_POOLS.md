@@ -263,7 +263,7 @@ Unter **Pooleinstellungen** ändern Sie Beschreibung, Verteilungsmodus, **Grunda
 
 | Sichtbare Auswahl | Berechnung |
 |---|---|
-| **Unter Teilnehmenden verteilen** | Beginnt für jeden zugeordneten, nicht befreiten Teilnehmer mit Gewicht 1 und multipliziert es mit seinem Faktor. Gleiche Faktoren ergeben gleiche Anteile. |
+| **Pro Person verteilen** | Beginnt für jeden zugeordneten, nicht befreiten Teilnehmer mit Gewicht 1 und multipliziert es mit seinem Faktor. Gleiche Faktoren ergeben gleiche Anteile. |
 | **Nach Anwesenheitstagen verteilen** | Multipliziert einschließlich gerechnete Anwesenheitstage mit dem jeweiligen Teilnehmerfaktor. |
 | **Nach Übernachtungen verteilen** | Multipliziert die Nächte zwischen Ankunft und Abreise mit dem jeweiligen Faktor. Eine Anmeldung für denselben Tag trägt null Nächte bei. |
 

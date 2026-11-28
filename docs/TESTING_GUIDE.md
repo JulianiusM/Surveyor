@@ -213,7 +213,8 @@ New disposable CI database containers mount their data directory on tmpfs; SQL, 
 schemas are unchanged. This tests live persistence and transactions, not survival of container loss.
 Database-free jobs start no database. Each persistence job owns its own service and
 serializes its files. Routine CI omits V8 coverage overhead; complete runs produce and merge coverage. Reports replay
-results rather than rerunning tests. The nightly workflow selects the full tier at 02:00 UTC and supports manual runs.
+results rather than rerunning tests. The nightly workflow defines a 02:00 UTC schedule for the full tier, which
+GitHub runs from the default branch. The CI workflow also offers `full` through manual dispatch.
 The 10–20 minute routine-CI goal is a measurement target, not a claimed hosted result or an assertion timeout.
 The complete workload also targets less than twenty minutes; that target remains unmet in the retained execution
 evidence. Cold/warm effects and the net Windows cache tradeoff remain unmeasured.
@@ -944,7 +945,7 @@ guarded disposable database following [Database and Migrations](DATABASE.md).
 | `npm run test:integration` | Disposable MariaDB | No | No | Persistence and production-service workflows. |
 | `npm run test:integration:browser` | Caller-owned disposable schema | Caller supplies source server | Chromium | Source-runtime integration; no runner-owned initialization. |
 | `npm test` | Disposable MariaDB | No | Stubbed globals only | All Vitest layers. |
-| `npm run test:ci` | Disposable MariaDB | No | Stubbed globals only | Vitest coverage and JUnit output for CI. |
+| `npm run test:ci` | Disposable MariaDB for integration | See shared preparation above | Stubbed globals only | Routine Vitest selection. The workflow supplies its JUnit and blob reporters. |
 | `npm run e2e:prepare` | Destructive E2E schema reset | Existing `dist/` not used | No | Initialize and seed only. |
 | `npm run e2e` | Destructive E2E schema reset through managed server | Requires existing `dist/` | Chromium | Focused built-application flows. |
 | `npm run e2e:authentication-disabled` | Separate destructive E2E reset through managed server | Requires existing `dist/` | HTTP requests; no page | Approved disabled-login configuration exception. |
@@ -952,24 +953,22 @@ guarded disposable database following [Database and Migrations](DATABASE.md).
 
 ## CI contract
 
-`.github/workflows/ci.yml` uses Node.js 24.15.0 and MariaDB 10.11. Database-free, integration and browser stages run on
-separate runners with their own MariaDB service and dedicated schemas. Each installs the lockfile with `npm ci` and
-writes `tests/.env.test` and `.env.e2e` for those guarded disposable targets.
+The [CI workflow](../.github/workflows/ci.yml) defaults to `ci` for pushes, pull requests, manual dispatch and reusable
+calls. The [nightly workflow](../.github/workflows/nightly.yml) calls it with `full`. The current
+[suite inventory](../tests/suites.json) selects the same application and required tooling files in both tiers.
+`full` adds Vitest coverage collection and merging. The workflow files define exact runtime versions, worker
+limits, selection and report paths.
 
-The two Vitest stages generate inputs, then select their respective project with coverage, JUnit and mergeable
-reports. The database-free stage also runs the Vue-aware test compiler; integration files remain serialized.
-The browser stage builds the application, installs or restores Chromium and runs the isolated client and integrated
-system Playwright suites with separate reports. A client assertion failure does not suppress the independent E2E run.
-The approved disabled-login configuration then owns a separate built-server/reset lifetime and report pair, including
-when ordinary E2E assertions failed. These runners never reset the same schema concurrently.
-Runner/workflow files own exact worker limits, timeouts and preparation order.
+Both tiers build and typecheck once, then share the resulting artifacts with the jobs that consume the build.
+Database-free Vitest and client-browser jobs run without a database. Integration and system-browser jobs use
+isolated disposable MariaDB services. Database-backed jobs write disposable connection settings in
+`tests/.env.test` and `.env.e2e`. The built E2E job gives disabled-login checks their own server and reset lifetime.
+Separate source-runtime browser, MySQL compatibility and executable-tooling jobs run in both tiers.
 
-Reports are uploaded even after failures. A separate collection job replays the Vitest reports and merges coverage
-without rerunning application suites, then performs the configured analysis after successful verification. Separate
-stages retain the same application boundaries; their independence does not permit parallel resets within one schema.
-
-Documentation checks and tooling regressions are absent from this required sequence. Tests of maintained prose,
-images, guide search examples, or documentation completeness live outside application test discovery.
+Jobs upload diagnostics even after failures. The report job replays Vitest blobs without rerunning application
+tests and runs SonarQube when verification passes and the workflow's ref or invocation qualifies. The full tier
+supplies LCOV to eligible scans. Documentation tests run in an independent
+advisory job and do not gate delivery.
 
 Locally, run the layer relevant to the change while iterating. Before release-sensitive or cross-boundary work, reproduce the full sequence as closely as practical.
 

@@ -1176,7 +1176,9 @@ describe('Activity production frontend consumers', () => {
         search.value = 'New role';
         search.dispatchEvent(new Event('input', {bubbles: true}));
         await flushPromises();
-        (document.querySelector('#slotEditorRoleSuggestions button') as HTMLButtonElement).click();
+        const suggestion = new DOMWrapper(document.body).get<HTMLButtonElement>('#slotEditorRoleSuggestions button');
+        expect(suggestion.element.disabled).toBe(false);
+        await suggestion.trigger('click');
         await flushPromises();
         expect(document.body.textContent).toContain('You need Edit Meta permission to create roles for this plan.');
         expect(search.value).toBe('New role');
@@ -1328,8 +1330,16 @@ describe('Activity production frontend consumers', () => {
         await flushPromises();
         const search = document.querySelector<HTMLInputElement>('#slotEditorRoleInput')!;
         search.value = 'x'.repeat(256);
-        search.dispatchEvent(new Event('input', {bubbles: true})); await flushPromises();
-        document.querySelector<HTMLButtonElement>('#slotEditorRoleSuggestions button')!.click(); await flushPromises();
+        search.dispatchEvent(new Event('input', {bubbles: true}));
+        await flushPromises();
+
+        // Let Vue Test Utils deliver the gesture immediately after the new
+        // suggestion renders. Its timestamp handling keeps both listeners active.
+        const dialog = new DOMWrapper(document.body);
+        const overlongSuggestion = dialog.get<HTMLButtonElement>('#slotEditorRoleSuggestions button');
+        expect(overlongSuggestion.element.disabled).toBe(false);
+        await overlongSuggestion.trigger('click');
+        await flushPromises();
         const feedback = document.querySelector('.alert-danger')!;
         expect(feedback.textContent).toContain('Role: Use no more than 255 characters.');
         expect(feedback.classList.contains('frontend-notification')).toBe(true);
@@ -1344,10 +1354,12 @@ describe('Activity production frontend consumers', () => {
         search.value = 'New role';
         search.dispatchEvent(new Event('input', {bubbles: true}));
         await flushPromises();
-        const create = document.querySelector<HTMLButtonElement>('#slotEditorRoleSuggestions button')!;
+        const suggestion = dialog.get<HTMLButtonElement>('#slotEditorRoleSuggestions button');
+        const create = suggestion.element;
         const save = document.querySelector<HTMLButtonElement>('#slotEditorSave')!;
         create.focus();
-        create.click();
+        expect(create.disabled).toBe(false);
+        await suggestion.trigger('click');
         await flushPromises();
         expect(create.disabled).toBe(true);
         expect(create.getAttribute('aria-busy')).toBe('true');

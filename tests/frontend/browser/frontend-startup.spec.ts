@@ -510,6 +510,36 @@ async function expectPhoneRefresh(refresh: Locator, expectedWidth: number, label
     expect(style).toEqual({fontSize: '16px', padding: ['6px', '12px', '6px', '12px']});
 }
 
+/** Check the visible pre-hydration title and action shape and return the header's top edge. */
+async function expectInitialHeadingSkeleton(page: Page, viewportWidth: number): Promise<number> {
+    const loading = page.locator('[data-frontend-initial-loading]');
+
+    // The server must expose one loading status and offer no editable or navigable placeholders.
+    await expect(loading).toBeVisible();
+    await expect(loading.getByRole('status')).toHaveCount(1);
+    await expect(loading.locator('h1, a, button, input, select, textarea')).toHaveCount(0);
+
+    // Check the centered title band and the responsive arrangement of the action band.
+    const header = loading.locator('.frontend-skeleton-page-header');
+    const title = header.locator('.frontend-skeleton-heading');
+    const actions = header.locator('.frontend-skeleton-header-actions');
+    await expect(title).toBeVisible();
+    await expect(actions).toBeVisible();
+    const bounds = (await header.boundingBox())!;
+    const heading = (await title.boundingBox())!;
+    const action = (await actions.boundingBox())!;
+    expect(Math.abs(heading.x + heading.width / 2 - bounds.x - bounds.width / 2)).toBeLessThan(1);
+    if (viewportWidth < 768) {
+        expect(action.y).toBeGreaterThanOrEqual(heading.y + heading.height);
+        expect(action.width).toBeGreaterThan(bounds.width / 2);
+    } else {
+        expect(action.x).toBeGreaterThanOrEqual(heading.x + heading.width);
+        expect(action.y).toBeLessThan(heading.y + heading.height);
+        expect(action.y + action.height).toBeGreaterThan(heading.y);
+    }
+    return bounds.y;
+}
+
 for (const {locale, width} of [{locale: 'en', width: 1280}, {locale: 'de', width: 1280}, {locale: 'de', width: 390}] as const) {
     test(`${locale} profile menu keeps natural desktop width and a complete phone row at ${width}px`, async ({page}) => {
         await page.setViewportSize({width, height: 900});
@@ -524,15 +554,25 @@ for (const {locale, width} of [{locale: 'en', width: 1280}, {locale: 'de', width
         await disclosure.locator('summary').click();
         const menu = disclosure.locator('.dropdown-menu');
         await expect(menu).toBeVisible();
-        const geometry = await menu.evaluate(element => {
+        const geometry = await menu.evaluate(function readProfileMenuGeometry(element) {
+
+            // Measure the rendered labels in the browser's actual system font.
+            // Their inline content and padding determine the intrinsic row width.
             const bounds = element.getBoundingClientRect();
+            const style = getComputedStyle(element);
+            const menuInsets = [style.borderLeftWidth, style.borderRightWidth, style.paddingLeft, style.paddingRight]
+                .reduce((total, value) => total + Number.parseFloat(value), 0);
+            const text = document.createRange();
             return {width: bounds.width, parentWidth: element.parentElement!.getBoundingClientRect().width,
                 left: bounds.left, right: bounds.right, scrollWidth: element.scrollWidth, clientWidth: element.clientWidth,
-                rootFont: Number.parseFloat(getComputedStyle(document.documentElement).fontSize),
+                rootFont: Number.parseFloat(getComputedStyle(document.documentElement).fontSize), menuInsets,
                 rows: [...element.querySelectorAll('.dropdown-item')].map(item => {
                     const style = getComputedStyle(item);
+                    text.selectNodeContents(item);
+                    const textWidth = text.getBoundingClientRect().width;
                     return {height: item.getBoundingClientRect().height, oneLineHeight: Number.parseFloat(style.lineHeight)
-                            + Number.parseFloat(style.paddingTop) + Number.parseFloat(style.paddingBottom)};
+                            + Number.parseFloat(style.paddingTop) + Number.parseFloat(style.paddingBottom),
+                        naturalWidth: textWidth + Number.parseFloat(style.paddingLeft) + Number.parseFloat(style.paddingRight)};
                 })};
         });
         expect(geometry.rows).toHaveLength(5);
@@ -542,9 +582,11 @@ for (const {locale, width} of [{locale: 'en', width: 1280}, {locale: 'de', width
         if (width < 992) expect(Math.abs(geometry.width - geometry.parentWidth)).toBeLessThan(1);
         else {
 
-            // The native English menu fits Bootstrap's10rem floor. German
-            // may grow for its whole labels without inheriting the old14rem gap.
-            if (locale === 'en') expect(geometry.width).toBeLessThanOrEqual(geometry.rootFont * 10 + 1);
+            // Desktop width follows the widest label above Bootstrap's 10rem
+            // floor, with the former 14rem minimum still guarded below.
+            const widestRow = Math.max(...geometry.rows.map(row => row.naturalWidth));
+            const naturalWidth = Math.max(geometry.rootFont * 10, widestRow + geometry.menuInsets);
+            expect(Math.abs(geometry.width - naturalWidth)).toBeLessThan(1);
             expect(geometry.width).toBeLessThan(geometry.rootFont * 14);
         }
         for (const row of geometry.rows) expect(row.height).toBeLessThanOrEqual(row.oneLineHeight + 1);
@@ -1551,16 +1593,17 @@ for (const {width, linked} of [{width: 1280, linked: false}, {width: 1024, linke
         });
         const entry = !linked ? await failStartupModule(page, /\/app\/assets\/entry-client-[^/]+\.js(?:\?|$)/u) : undefined;
         await page.goto(delivery.url, {waitUntil: entry ? 'commit' : 'load'});
-        let initialHeaderHeight: number | undefined;
         if (entry) {
-            await entry.started;
-            initialHeaderHeight = (await page.locator('[data-frontend-initial-loading] .frontend-skeleton-page-header').boundingBox())!.height;
-            if (captureStateScreenshots) await page.screenshot({path: testInfo.outputPath('entity-initial-skeleton.png'), animations: 'disabled'});
-            entry.restore();
+            try {
+                await entry.started;
+                await expectInitialHeadingSkeleton(page, width);
+                if (captureStateScreenshots) await page.screenshot({path: testInfo.outputPath('entity-initial-skeleton.png'), animations: 'disabled'});
+            } finally { entry.restore(); }
         }
         await waitForFrontendHydration(page);
         const title = page.locator('main .card-header h1');
         await expect(title).toHaveText(list.title);
+        await expect(page.locator('[data-frontend-initial-loading]')).toHaveCount(0);
         const header = page.locator('main > section > .card-header');
 
         // The actual Packing heading must paint its bundled glyph at each
@@ -1568,7 +1611,6 @@ for (const {width, linked} of [{width: 1280, linked: false}, {width: 1024, linke
         await expectLocalIconReady(page, header.locator('.bi-bag-check'));
         const bounds = (await header.boundingBox())!;
         const heading = (await title.boundingBox())!;
-        if (initialHeaderHeight !== undefined) expect(Math.abs(bounds.height - initialHeaderHeight)).toBeLessThan(1);
         expect(Math.abs(heading.x + heading.width / 2 - bounds.x - bounds.width / 2)).toBeLessThan(1);
 
         // Desktop actions share the heading; phone navigation and each
@@ -1633,10 +1675,12 @@ for (const {locale, width, admin} of [{locale: 'en', width: 1280, admin: false},
         const action = (await refresh.boundingBox())!;
         if (width >= 768) {
             expect(Math.abs(action.y + action.height / 2 - heading.y - heading.height / 2)).toBeLessThan(1);
+            expect(heading.x + heading.width).toBeLessThanOrEqual(action.x);
 
-            // The approved balanced heading contract also applies when
-            // no parent or settings action is available in either role.
-            expect(Math.abs(heading.x + heading.width / 2 - bounds.x - bounds.width / 2)).toBeLessThan(1);
+            // Unequal intrinsic side tracks leave room for the translated Refresh control.
+            // Require visual balance to within half the shared gap between title and action.
+            const gap = await header.locator('.frontend-page-heading').evaluate(element => Number.parseFloat(getComputedStyle(element).columnGap));
+            expect(Math.abs(heading.x + heading.width / 2 - bounds.x - bounds.width / 2)).toBeLessThan(Math.min(gap / 2, 8));
         } else {
             expect(action.y).toBeGreaterThanOrEqual(heading.y + heading.height);
             await expectPhoneRefresh(refresh, bounds.width - 34, refreshName);
@@ -1778,7 +1822,7 @@ test('lazy navigation shows header progress without inserting a line above the c
 });
 
 for (const {locale, width} of [{locale: 'en', width: 1280}, {locale: 'de', width: 390}, {locale: 'de', width: 767}, {locale: 'de', width: 768}] as const) {
-    test(`profile roster skeleton keeps the actual balanced heading geometry at ${width}px in ${locale}`, async ({page}, testInfo) => {
+    test(`profile roster shows a heading and action skeleton before hydration at ${width}px in ${locale}`, async ({page}, testInfo) => {
         await page.setViewportSize({width, height: 900});
         const profile = {id: '11111111-1111-4111-8111-111111111111', name: 'Profile fixture', isDefault: true};
         const session: Session = {...startupSession(locale), kind: 'account', activeProfile: profile, profiles: [profile],
@@ -1793,11 +1837,13 @@ for (const {locale, width} of [{locale: 'en', width: 1280}, {locale: 'de', width
         try {
             await page.goto(delivery.url, {waitUntil: 'commit'});
             await entry.started;
-            const initial = (await page.locator('[data-frontend-initial-loading] .frontend-skeleton-page-header').boundingBox())!;
+            const initialTop = await expectInitialHeadingSkeleton(page, width);
             if (captureStateScreenshots) await page.screenshot({path: testInfo.outputPath('profile-initial-skeleton.png'), animations: 'disabled'});
             entry.restore();
             await waitForFrontendHydration(page);
             const header = page.locator('main > section > .frontend-page-heading');
+            await expect(header.getByRole('heading', {level: 1})).toBeVisible();
+            await expect(page.locator('[data-frontend-initial-loading]')).toHaveCount(0);
             const label = locale === 'en' ? 'Refresh' : 'Aktualisieren';
             const refresh = header.getByRole('button', {name: label, exact: true});
             await expect(refresh).toBeVisible();
@@ -1811,11 +1857,9 @@ for (const {locale, width} of [{locale: 'en', width: 1280}, {locale: 'de', width
             }
             expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
             if (captureStateScreenshots) await page.screenshot({path: testInfo.outputPath('profile-loaded-header.png'), animations: 'disabled'});
-            expect(Math.abs(loaded.height - initial.height)).toBeLessThan(1);
 
-            // Mobile navigation intentionally collapses only after hydration;
-            // header geometry must not add another shift within the page itself.
-            if (width >= 992) expect(Math.abs(loaded.y - initial.y)).toBeLessThan(1);
+            // Desktop navigation stays expanded through hydration. Keep the page's top edge in place.
+            if (width >= 992) expect(Math.abs(loaded.y - initialTop)).toBeLessThan(1);
         } finally { entry.restore(); }
     });
 }

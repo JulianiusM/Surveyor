@@ -1748,7 +1748,9 @@ test('frontend edits items with conflict review, quick-adds, reorders and remove
     // Gecko may report the 224px minimum as 223.9999847; compare whole CSS pixels
     // while the following viewport checks still protect readable, reachable controls.
     expect(Math.round((await conflict.boundingBox())!.width)).toBeGreaterThanOrEqual(224);
-    await conflict.scrollIntoViewIfNeeded();
+    // Center the panel inside the scrollable table so the viewport check starts
+    // with clearance from its edges, including fractional CSS pixel rounding.
+    await conflict.evaluate(element => element.scrollIntoView({block: 'center', inline: 'center', behavior: 'instant'}));
     await expect(conflict).toBeInViewport({ratio: 1});
     await expect(row.getByRole('button', {name: 'Review changes', exact: true})).toBeInViewport({ratio: 1});
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1)).toBe(true);

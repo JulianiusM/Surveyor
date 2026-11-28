@@ -1518,9 +1518,12 @@ describe('read-only legacy permission conversion preparation', () => {
 
         /** Run the exact settings-aware entry used by npm on the already admitted disposable target. */
         async function runOperator(command: string): Promise<string> {
+
+            // The native CLI emits SQL for the entire baseline. Capture it through
+            // completion and keep the returned stdout available for migration:show.
             const result = await promisify(execFile)(process.execPath,
                 ['--require', require.resolve('ts-node/register'), 'scripts/runMigration.ts', command, 'migrationDataSource.ts'],
-                {env: environment});
+                {env: environment, maxBuffer: 32 * 1024 * 1024});
             return result.stdout;
         }
 

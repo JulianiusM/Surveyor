@@ -2498,13 +2498,8 @@ reuse development or production database names.
 
 The repository does not currently enforce a branch-name pattern or commit-message convention in committed configuration. Follow the maintainer's requested workflow rather than inventing one in documentation.
 
-The CI workflow runs for manual dispatch, reusable calls, and pushes or pull requests on:
-
-```text
-master
-dev
-ts-migration
-```
+The [CI workflow](../.github/workflows/ci.yml) runs for manual dispatch, reusable calls, pushes and pull requests.
+See the [CI contract](TESTING_GUIDE.md#ci-contract) for tier selection and runner boundaries.
 
 Before requesting review, run the checks appropriate to the change. A broad application change normally warrants:
 
@@ -2517,7 +2512,9 @@ npm run e2e
 Documentation reports are optional, not review or delivery prerequisites. Use `npm run docs:check` for maintainer
 feedback; findings, metadata, baseline changes, or unavailable documentation tools must not block application work.
 
-The manual release workflow invokes full CI, updates the requested semantic version, commits the version files, tags the selected ref, builds, and publishes the production archive. Do not manually alter generated release contents as a substitute for changing source and rebuilding.
+The [manual release workflow](../.github/workflows/release.yml) calls CI with its routine default tier, updates the
+requested semantic version, commits the version files, tags the selected ref, builds, and publishes the production
+archive. Do not manually alter generated release contents as a substitute for changing source and rebuilding.
 
 ## Debugging and troubleshooting
 

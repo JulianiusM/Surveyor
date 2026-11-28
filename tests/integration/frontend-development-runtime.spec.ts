@@ -134,11 +134,12 @@ describe('frontend public asset delivery', () => {
 
     /**
      * Run the actual boundary plugin in Vite middleware over public and private fixture sources, including a junction.
-     * Require normal/absolute public URLs in a path with spaces while rejecting encoded, private, dependency and editor escapes.
+     * Require normal/absolute public URLs in a path with spaces and Unicode while rejecting private and malformed requests.
      */
     it('denies private files and dependency directories before real Vite HTTP transforms', async function deniesPrivateHttpFiles() {
         const {createServer} = await import('vite');
-        const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'surveyor-http-boundary with spaces-'));
+        const fixturePrefix = 'surveyor-http-boundary with spaces-ü-';
+        const directory = await fs.mkdtemp(path.join(os.tmpdir(), fixturePrefix));
         const app = express();
         const server = http.createServer(app);
         try {
@@ -164,17 +165,24 @@ describe('frontend public asset delivery', () => {
                 expect(admitted.status).toBe(200);
                 expect(await admitted.text()).toContain('public fixture');
 
-                // Absolute Vite URLs must work in ordinary checkouts with spaces
-                // while encoded separators/aliases still cannot widen ownership.
+                // Match Vite's POSIX join so an absolute fixture path supplies
+                // exactly one separator after @fs on either host platform.
                 const publicFile = path.join(directory, 'src/frontend/entry.ts').split(path.sep).join('/');
-                const absolute = await fetch(origin + encodeURI(`/app/@fs/${publicFile}`));
+                const absolute = await fetch(origin + encodeURI(path.posix.join('/app/@fs/', publicFile)));
                 expect(absolute.status).toBe(200);
                 expect(await absolute.text()).toContain('public fixture');
+
+                // Exercise the same absolute URL form for private files, then
+                // keep an internal repeated slash intact for the rejection case.
                 const privateFile = path.join(directory, 'src/backend/private.ts').split(path.sep).join('/');
+                const privateUrl = encodeURI(path.posix.join('/app/@fs/', privateFile));
+                const malformedPublicUrl = encodeURI(path.posix.join('/app/@fs/', publicFile)
+                    .replace('/src/frontend/entry.ts', '//src/frontend/entry.ts'));
                 for (const target of ['/app/src/backend/private.ts', '/app/src/backend/private.ts?raw',
                     '/app/src/backend/private.ts?url', '/app/src/backend/private.ts.map',
                     '/app/src/frontend/linked/private.ts?raw', '/app/node_modules/private/package.json',
-                    `/app/@fs/${privateFile}?raw`, '/app/@id/private', '/app/@id/__x00__src/backend/private.ts',
+                    privateUrl, `${privateUrl}?raw`, malformedPublicUrl, '/app/@fs/src/frontend/entry.ts',
+                    '/app/@id/private', '/app/@id/__x00__src/backend/private.ts',
                     '/app/src%2fbackend%2fprivate.ts?raw', '/app/src%5cbackend%5cprivate.ts?raw',
                     '/app/src%252fbackend%252fprivate.ts?raw', '/app/src/frontend/%2e%2e/backend/private.ts?raw',
                     `/app/__open-in-editor?file=${encodeURIComponent(privateFile)}`]) {
@@ -185,7 +193,7 @@ describe('frontend public asset delivery', () => {
             } finally { await vite.close(); }
         } finally {
             if (server.listening) await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
-            await removeBoundaryFixture(directory, 'surveyor-http-boundary with spaces-');
+            await removeBoundaryFixture(directory, fixturePrefix);
         }
     });
 
