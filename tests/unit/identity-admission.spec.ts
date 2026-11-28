@@ -260,4 +260,28 @@ describe('shared identity HTTP budgets', () => {
         await expect(owner[operation](request(), response().res)).rejects.toMatchObject({code: 'RATE_LIMITED'});
         await owner[operation](request('192.0.2.2'), response().res);
     });
+
+    /** Verify separate capability and provider limits, client isolation and the installed retry window. */
+    it('isolates capability and provider request budgets', async function verifyCapabilityAndOidcBudgets() {
+        vi.useFakeTimers();
+        const owner = admission({authCapabilityClientLimit: 1, authCapabilityWindowMinutes: 1,
+            authOidcClientLimit: 1, authOidcWindowMinutes: 1});
+
+        // Exhaust the shared capability budget while the same client still has OIDC capacity.
+        await owner.capability(request(), response().res);
+        const blockedCapability = response();
+        await expect(owner.capability(request(), blockedCapability.res)).rejects.toMatchObject({code: 'RATE_LIMITED', status: 429});
+        expect(Number(blockedCapability.headers['Retry-After'])).toBe(60);
+        await owner.oidc(request(), response().res);
+        const blockedOidc = response();
+        await expect(owner.oidc(request(), blockedOidc.res)).rejects.toMatchObject({code: 'RATE_LIMITED', status: 429});
+        expect(Number(blockedOidc.headers['Retry-After'])).toBe(60);
+
+        // Another client retains its own capacity; the first client's counters expire normally.
+        await owner.capability(request('192.0.2.2'), response().res);
+        await owner.oidc(request('192.0.2.2'), response().res);
+        await vi.advanceTimersByTimeAsync(60_001);
+        await owner.capability(request(), response().res);
+        await owner.oidc(request(), response().res);
+    });
 });

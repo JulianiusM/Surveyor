@@ -8,6 +8,7 @@
 import {Router, type Request, type Response} from 'express';
 import {asyncHandler} from '../modules/lib/transport/asyncHandler';
 import {addNextQuery} from '../middleware/referrerUpdater';
+import {getIdentityAdmission} from '../middleware/identityAdmission';
 import {captureApiActor, captureApiSessionAdmission} from '../modules/api/session';
 import {classifyApiError, handleApiProblem, validatedProblemBody} from '../modules/api/problem';
 import {readPreparedPermissionOwnInvoiceProof} from '../controller/eventPoolController';
@@ -132,6 +133,7 @@ router.get('/oidc/login', asyncHandler(/** Apply configured provider admission,
             await applyPageEntry(req, res, state, entry);
             return renderFrontend(res, req.originalUrl, state);
         }
+        await getIdentityAdmission().oidc(req, res);
 
         // Preserve the configured callback and PKCE/state handling; only the final application
         // destination differs. It belongs to the session and is never supplied by the provider.
@@ -146,6 +148,7 @@ router.get('/oidc/login', asyncHandler(/** Apply configured provider admission,
  * The stored return destination is bounded before delivering the current page. */
 router.get('/oidc/callback', asyncHandler(async function completeOidc(req, res) {
     if (!settings.value.oidcEnabled) throw new ExpectedError('OIDC provider is not enabled!', 'error', 500);
+    await getIdentityAdmission().oidc(req, res);
 
     // Consume the application-owned return once; provider parameters never select
     // a destination. The identity controller still owns state/PKCE validation.
@@ -183,6 +186,7 @@ router.get('/reset-password/:token', asyncHandler(/** Read reset-token admission
             // Initial requests and SPA navigation use the same existing controller admission.
             // Render a truthful localized denial before hydration, with no password form; the
             // later API command independently checks expiry/consumption rather than trusting this read.
+            await getIdentityAdmission().capability(req, res);
             await userController.checkPasswordForgotToken(String(req.params.token));
             state.passwordReset = {valid: true};
         } catch (error) {
@@ -213,6 +217,7 @@ router.get('/activate/:token', asyncHandler(/** Apply local-login admission befo
 
         let committed: IdentityCompletionReceipt<FrontendIdentityRedirect>;
         try {
+            await getIdentityAdmission().capability(req, res);
             const actor = await captureApiActor(req);
             const destination = `/users/login?next=${encodeURIComponent(safeFrontendReturn(req.query.next))}&locale=${requestLocale(req)}`;
 

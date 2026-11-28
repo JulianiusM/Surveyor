@@ -153,6 +153,10 @@ export type Settings = {
     authMailRecipientWindowMinutes: number;
     authGuestLookupClientLimit: number;
     authGuestLookupWindowMinutes: number;
+    authCapabilityClientLimit: number;
+    authCapabilityWindowMinutes: number;
+    authOidcClientLimit: number;
+    authOidcWindowMinutes: number;
 };
 
 /**

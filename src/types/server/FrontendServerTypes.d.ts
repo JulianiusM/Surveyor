@@ -9,6 +9,9 @@
 import type {Request} from 'express';
 import type {FrontendBootstrap, FrontendRenderResult} from '../shared/FrontendTypes';
 
+/** Classify a filesystem candidate before static delivery, separating ordinary misses from rejected targets. */
+export type PublicAssetTarget = 'contained' | 'missing' | 'denied';
+
 /**
  * Describe the build-authored Vite chunk fields used by installed document and static-asset delivery.
  * file locates the emitted chunk; optional names, dependency keys and adjacent assets support route preloads,

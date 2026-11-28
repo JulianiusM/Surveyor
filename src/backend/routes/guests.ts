@@ -6,6 +6,7 @@
 
 import {Router, type Request} from 'express';
 import {asyncHandler} from '../modules/lib/transport/asyncHandler';
+import {getIdentityAdmission} from '../middleware/identityAdmission';
 import {captureApiActor} from '../modules/api/session';
 import {renderFrontend} from '../modules/frontendRenderer';
 import type {IdentityCompletionReceipt} from '../../types/server/IdentityTypes';
@@ -29,6 +30,7 @@ router.get('/:guestId/login/:token', asyncHandler(/** Complete the emailed GET
  * denial; adopt durable feedback/session before redirect without another save. */
     async function enterFrontendGuest(req, res) {
         applyPresentationLocale(req);
+        await getIdentityAdmission().capability(req, res);
         const destination = frontendReturn(req, req.query.next);
         let committed: IdentityCompletionReceipt<string>;
         try {

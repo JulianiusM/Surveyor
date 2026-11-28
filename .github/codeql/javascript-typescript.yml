@@ -1,0 +1,4 @@
+# Test servers and synthetic data fixtures live under tests/. Keep the default queries and
+# scan every other source path, including build, migration and release tooling.
+paths-ignore:
+  - 'tests/**'

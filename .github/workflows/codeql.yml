@@ -1,0 +1,43 @@
+# Scan application and tooling source and GitHub Actions with the default CodeQL queries.
+# The JavaScript/TypeScript configuration excludes the test suite and its fixtures.
+name: CodeQL
+
+on:
+  pull_request:
+  push:
+    branches: [dev, master]
+  schedule:
+    - cron: '31 3 * * 3'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  security-events: write
+
+jobs:
+  analyze:
+    name: Analyze (${{ matrix.language }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - language: actions
+            config-file: ''
+          - language: javascript-typescript
+            config-file: ./.github/codeql/javascript-typescript.yml
+    steps:
+      - name: Check out the analysis revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: none
+          config-file: ${{ matrix.config-file }}
+      - name: Analyze and publish results
+        uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          category: /language:${{ matrix.language }}

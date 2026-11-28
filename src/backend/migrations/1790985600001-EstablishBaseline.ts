@@ -119,7 +119,8 @@ function baselineTableDefinition(ddl: string): string {
 
     // Some MySQL configurations repeat the inherited collation on text columns. Inspect only
     // the type prefix, treating quoted ENUM values as tokens and retaining distinct collations.
-    const columnText = /^(`[^`]+` [a-z]+(?:\((?:[^()'\\]|'(?:[^'\\]|''|\\.)*')*\))?)(?: CHARACTER SET (\w+))? COLLATE (\w+)(?=\s|$)/u;
+    // A doubled quote belongs to its literal, so a closing quote cannot begin a doubled quote.
+    const columnText = /^(`[^`]+` [a-z]+(?:\((?:[^()'\\]|'(?:[^'\\]|''|\\.)*'(?!'))*\))?)(?: CHARACTER SET (\w+))? COLLATE (\w+)(?=\s|$)/u;
     const columns = clauses.filter(clause => clause.startsWith('`')).map(clause => {
 
         // A missing explicit table default cannot prove that a column attribute is redundant.

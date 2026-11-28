@@ -135,6 +135,10 @@ const defaults: Settings = {
     authMailRecipientWindowMinutes: 60,
     authGuestLookupClientLimit: 30,
     authGuestLookupWindowMinutes: 15,
+    authCapabilityClientLimit: 60,
+    authCapabilityWindowMinutes: 15,
+    authOidcClientLimit: 60,
+    authOidcWindowMinutes: 15,
 };
 
 // CSV_KEY -> settings key
@@ -211,6 +215,10 @@ const keyMap: Record<string, keyof Settings> = {
     AUTH_MAIL_RECIPIENT_WINDOW_MINUTES: 'authMailRecipientWindowMinutes',
     AUTH_GUEST_LOOKUP_CLIENT_LIMIT: 'authGuestLookupClientLimit',
     AUTH_GUEST_LOOKUP_WINDOW_MINUTES: 'authGuestLookupWindowMinutes',
+    AUTH_CAPABILITY_CLIENT_LIMIT: 'authCapabilityClientLimit',
+    AUTH_CAPABILITY_WINDOW_MINUTES: 'authCapabilityWindowMinutes',
+    AUTH_OIDC_CLIENT_LIMIT: 'authOidcClientLimit',
+    AUTH_OIDC_WINDOW_MINUTES: 'authOidcWindowMinutes',
 };
 
 /** Read the existing explicit true spellings. Empty CSV values and other spellings stay off. */
@@ -271,6 +279,10 @@ const coerce: Partial<Record<keyof Settings, SettingCoercion>> = {
     authMailRecipientWindowMinutes: Number,
     authGuestLookupClientLimit: Number,
     authGuestLookupWindowMinutes: Number,
+    authCapabilityClientLimit: Number,
+    authCapabilityWindowMinutes: Number,
+    authOidcClientLimit: Number,
+    authOidcWindowMinutes: Number,
 };
 
 /** Validate only the newly configured bounds after CSV/environment precedence.

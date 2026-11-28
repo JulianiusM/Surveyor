@@ -225,6 +225,7 @@ router.post('/auth/forgot-password', asyncHandler(async function requestPassword
 router.get('/auth/reset-password', asyncHandler(async function checkPasswordReset(req, res) {
     await admit(req, res, 'checkPasswordReset');
     requireLocalLogin();
+    await getIdentityAdmission().capability(req, res);
 
     // The existing reset GET admits the form only after this same controller check. This
     // read neither consumes the token nor guarantees it will still be valid at submission.
@@ -236,6 +237,7 @@ router.get('/auth/reset-password', asyncHandler(async function checkPasswordRese
 router.post('/auth/reset-password', asyncHandler(async function resetAccountPassword(req, res) {
     await admit(req, res, 'resetAccountPassword');
     requireLocalLogin();
+    await getIdentityAdmission().capability(req, res);
 
     /** Prepare confirmation before password/token consumption becomes final. */
     function prepareResetReply() {
@@ -252,6 +254,7 @@ router.post('/auth/reset-password', asyncHandler(async function resetAccountPass
 router.post('/auth/activate', asyncHandler(async function activateIdentity(req, res) {
     await admit(req, res, 'activateIdentity');
     requireLocalLogin();
+    await getIdentityAdmission().capability(req, res);
 
     /** Validate and serialize completion before consuming this one-time token. */
     function prepareActivationReply() {
@@ -268,6 +271,7 @@ router.post('/auth/activate', asyncHandler(async function activateIdentity(req, 
 /** Bind guest-token login to the admitted context and deliver its prevalidated identity receipt after commit. */
 router.post('/auth/guest-login', asyncHandler(async function loginGuestIdentity(req, res) {
     await admit(req, res, 'loginGuestIdentity');
+    await getIdentityAdmission().capability(req, res);
 
     // Reuse token admission on the locked connection; output failure cannot
     // rotate the original request or leak authority into Express autosave.

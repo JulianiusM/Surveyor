@@ -292,11 +292,17 @@ windows are in minutes and must fit the process timer range. Invalid values fail
 | `AUTH_MAIL_RECIPIENT_WINDOW_MINUTES` | `60` | Recipient identity-mail window. |
 | `AUTH_GUEST_LOOKUP_CLIENT_LIMIT` | `30` | Guest-email lookup requests per client. |
 | `AUTH_GUEST_LOOKUP_WINDOW_MINUTES` | `15` | Guest-email lookup window. |
+| `AUTH_CAPABILITY_CLIENT_LIMIT` | `60` | Password reset checks and submissions, account activation, and guest capability login requests per client across API and document routes. |
+| `AUTH_CAPABILITY_WINDOW_MINUTES` | `15` | Identity capability window. |
+| `AUTH_OIDC_CLIENT_LIMIT` | `60` | OIDC sign-in initiations and callbacks per client, counted in a separate budget. |
+| `AUTH_OIDC_WINDOW_MINUTES` | `15` | OIDC sign-in window. |
 
 Admission occurs before the protected hashing, token replacement, mail preparation or identity writes. The mail budgets
 are shared by signup, guest creation with email, inactive-login activation mail, password recovery and guest recovery.
 Unknown recovery submissions consume the same mail budgets and retain generic recovery confirmation. Guest-email lookup
 keeps its existing admitted result; its independent request budget does not remove that feature.
+Password reset checks and submissions each count toward the capability budget. An ordinary OIDC sign-in counts once
+for initiation and once for callback, so allow at least two requests per client within its OIDC window.
 
 Username/email aliases resolving to one account share its failure bucket. A valid password does not add a credential
 failure, including when activation prevents login; completed login clears the account's earlier failures. Client failure

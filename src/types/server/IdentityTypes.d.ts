@@ -252,7 +252,8 @@ export type IdentityAdmissionLimits = Pick<Settings,
     'authLoginClientLimit' | 'authLoginFailureClientLimit' | 'authLoginAccountLimit' | 'authLoginWindowMinutes'
     | 'authSignupClientLimit' | 'authSignupWindowMinutes' | 'authGuestCreationClientLimit' | 'authGuestCreationWindowMinutes'
     | 'authMailClientLimit' | 'authMailClientWindowMinutes' | 'authMailRecipientLimit' | 'authMailRecipientWindowMinutes'
-    | 'authGuestLookupClientLimit' | 'authGuestLookupWindowMinutes'>;
+    | 'authGuestLookupClientLimit' | 'authGuestLookupWindowMinutes'
+    | 'authCapabilityClientLimit' | 'authCapabilityWindowMinutes' | 'authOidcClientLimit' | 'authOidcWindowMinutes'>;
 
 /** Shared HTTP budgets do not own credentials, identity writes or session state. */
 export interface IdentityAdmission {
@@ -271,6 +272,12 @@ export interface IdentityAdmission {
 
     /** Apply the client Guest-lookup budget without resolving or disclosing any Guest identity. */
     guestLookup(request: Request, response: Response): Promise<void>;
+
+    /** Admit password reset, activation or guest-login capability work without inspecting a token or changing identity. */
+    capability(request: Request, response: Response): Promise<void>;
+
+    /** Admit OIDC initiation or callback work before provider or Session changes using its separate client budget. */
+    oidc(request: Request, response: Response): Promise<void>;
 
     /** Shut down this owner's installed expiry timers; no alternate counter or cleanup job is created. */
     dispose(): void;

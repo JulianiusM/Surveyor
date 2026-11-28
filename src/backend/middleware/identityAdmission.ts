@@ -34,6 +34,8 @@ export function createIdentityAdmission(limits: IdentityAdmissionLimits): Identi
         mailClient: createRule(limits.authMailClientLimit, limits.authMailClientWindowMinutes),
         mailRecipient: createRule(limits.authMailRecipientLimit, limits.authMailRecipientWindowMinutes),
         lookup: createRule(limits.authGuestLookupClientLimit, limits.authGuestLookupWindowMinutes),
+        capability: createRule(limits.authCapabilityClientLimit, limits.authCapabilityWindowMinutes),
+        oidc: createRule(limits.authOidcClientLimit, limits.authOidcWindowMinutes),
     };
 
     /** Match the established proxy-derived address and the installed IPv6 subnet policy. */
@@ -102,6 +104,16 @@ export function createIdentityAdmission(limits: IdentityAdmissionLimits): Identi
         await admit(rules.lookup, request, response, clientKey(request));
     }
 
+    /** Bound capability work across API and document arrivals before any token is checked or consumed. */
+    async function capability(request: Request, response: Response): Promise<void> {
+        await admit(rules.capability, request, response, clientKey(request));
+    }
+
+    /** Bound provider initiation and callbacks separately without reading the protocol state or provider identity. */
+    async function oidc(request: Request, response: Response): Promise<void> {
+        await admit(rules.oidc, request, response, clientKey(request));
+    }
+
     /** Reserve before token replacement or mail preparation, including unknown recipients. */
     async function mail(request: Request, response: Response, recipient: string): Promise<void> {
         await admit(rules.mailClient, request, response, clientKey(request));
@@ -117,7 +129,7 @@ export function createIdentityAdmission(limits: IdentityAdmissionLimits): Identi
         // Store shutdown owns timer cleanup; no second counter or expiry job survives.
         for (const rule of Object.values(rules)) rule.store.shutdown();
     }
-    return {login, signup, guestCreation, guestLookup, mail, dispose};
+    return {login, signup, guestCreation, guestLookup, capability, oidc, mail, dispose};
 }
 
 /** Reuse installed middleware initialization, expiry, counting and bounded 429 delivery. */

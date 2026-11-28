@@ -1123,6 +1123,7 @@ describe('SPA profile workflows', () => {
         expectPrivateCache(context);
     });
 
+    /** Exercise deliberate token issuance and verify that revisiting the page cannot replay it. */
     it('issues once from the actual warm Show link, never from Back/Forward, and offers explicit issuance without intent', async function issuesFromDeliberateLink() {
         let issued = 0;
         const {host, context, request, router} = await mounted(undefined, '/', async function handleTokenWorkflow(input) {
@@ -1160,14 +1161,21 @@ describe('SPA profile workflows', () => {
         router.forward();
         await flushPromises();
         expect(router.currentRoute.value.path).toBe('/users/profile/migrate/request');
+
+        // Forward completes before the destination can enable issuance on its admitted visit.
+        const explicit = await vi.waitFor(function findEnabledIssueButton() {
+            const button = Array.from(host.querySelectorAll<HTMLButtonElement>('main button'))
+                .find(candidate => text(candidate) === context.messages.value.t('profile.showMigrationToken'));
+            expect(button?.disabled).toBe(false);
+            return button!;
+        });
         expect(issued).toBe(1);
         expect(host.querySelector('h3')).toBeNull();
-        const explicit = Array.from(host.querySelectorAll<HTMLButtonElement>('main button')).find(button => text(button) === context.messages.value.t('profile.showMigrationToken'))!;
-        expect(explicit).not.toBeUndefined();
+
+        // The rendered token confirms that the explicit click completed through the real command owner.
         explicit.click();
-        await flushPromises();
+        await vi.waitFor(() => expect(host.querySelector('h3')?.textContent).toBe(token + '-second'));
         expect(issued).toBe(2);
-        expect(host.querySelector('h3')?.textContent).toBe(token + '-second');
         expect(request.mock.calls.filter(([input]) => (input as Request).method === 'POST')).toHaveLength(2);
         expectPrivateCache(context);
     });

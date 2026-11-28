@@ -10,23 +10,38 @@ import express from 'express';
 import type {RequestHandler} from 'express';
 import fs from 'node:fs';
 import path from 'node:path';
+import type {PublicAssetTarget} from '../../types/server/FrontendServerTypes';
 
 /**
- * Test whether filename's current physical target stays within the configured public directory.
- * Compare realpathSync(filename) with path.resolve(directory), deliberately retaining the configured
- * root spelling so an aliased root cannot silently become another tree. Reject escape/absolute-relative
- * paths and node_modules segments, returning false on filesystem failure. This is a containment check,
- * not source existence stability, file-type validation or authorization to choose a different public root.
+ * Check whether a relative path names the public root or one of its descendants on this platform.
  */
-export function isPublicFile(directory: string, filename: string): boolean {
-    try {
+function isWithinRoot(relative: string): boolean {
+    return relative !== '..' && !relative.startsWith('..' + path.sep) && !path.isAbsolute(relative);
+}
 
-        // Compare the actual file with the intended root rather than resolving
-        // that root into a potentially private symlink destination as well.
-        const relative = path.relative(path.resolve(directory), fs.realpathSync(filename));
-        return relative !== '..' && !relative.startsWith('..' + path.sep) && !path.isAbsolute(relative)
+/** Check lexical containment before reading the filesystem, then classify the current physical target.
+ * Retain the configured root spelling so a junction at the root cannot expose another tree. An absent
+ * target can fall through to another route, while inaccessible or out-of-tree targets must never be served.
+ */
+function checkPublicTarget(root: string, filename: string): PublicAssetTarget {
+    if (!isWithinRoot(path.relative(root, filename))) return 'denied';
+
+    // Keep the apparent and physical path checks separate: an in-tree filename
+    // can point through a link into a different tree or a dependency directory.
+    try {
+        const relative = path.relative(root, fs.realpathSync(filename));
+        const withinPublicTree = isWithinRoot(relative)
             && !relative.split(path.sep).some(segment => segment.toLowerCase() === 'node_modules');
-    } catch { return false; }
+        return withinPublicTree ? 'contained' : 'denied';
+    } catch (error) {
+        const code = (error as NodeJS.ErrnoException).code;
+        return code === 'ENOENT' || code === 'ENOTDIR' ? 'missing' : 'denied';
+    }
+}
+
+/** Test the current containment of one asset or compressed representation selected by a caller. */
+export function isPublicFile(directory: string, filename: string): boolean {
+    return checkPublicTarget(path.resolve(directory), filename) === 'contained';
 }
 
 /**
@@ -41,27 +56,28 @@ export function createPublicAssets(directory: string): RequestHandler {
 
     /**
      * Admit one request's existing file and implicit index before the captured Express static handler runs.
-     * Decode pathname once; malformed URI, other methods, NUL input or absent files retain ordinary static
-     * handling. Existing escaping/redirected targets receive 404 no-store, otherwise delegate without changing
-     * req.url. This checks current physical paths only; Express owns streaming and later file-change errors.
+     * Decode Express's parsed pathname once and retain its handling of malformed input and other methods.
+     * Absent files fall through, denied files receive 404 no-store, and Express streams admitted files
+     * without a URL rewrite. The public root remains a deployment-owned tree.
      */
     return function servePublicAsset(req, res, next): void {
 
-        // Express remains responsible for malformed URI/method diagnostics. Decode
-        // only its pathname once so encoded separators receive the same root check.
+        // Use the same parsed pathname as express.static. In particular, the
+        // request target can contain an origin or query outside the pathname.
         let pathname: string;
-        try { pathname = decodeURIComponent(req.url.split('?', 1)[0]!); }
+        try { pathname = decodeURIComponent(req.path); }
         catch { original(req, res, next); return; }
         if (!['GET', 'HEAD'].includes(req.method) || pathname.includes('\0')) {
             original(req, res, next);
             return;
         }
-        const filename = path.resolve(root, '.' + pathname);
+        const filename = path.resolve(root, '.' + path.sep + pathname);
 
-        // An absent target cannot disclose a file. Preserve static fallthrough
-        // instead of intercepting a legitimate document/API route at this layer.
-        if (!fs.existsSync(filename)) { original(req, res, next); return; }
-        if (!isPublicFile(root, filename)) {
+        // Fall through directly for missing files. Only a verified target may
+        // reach the streaming handler, even if a file appears after this check.
+        const target = checkPublicTarget(root, filename);
+        if (target === 'missing') { next(); return; }
+        if (target === 'denied') {
             res.status(404).set('Cache-Control', 'no-store').end();
             return;
         }
@@ -69,7 +85,8 @@ export function createPublicAssets(directory: string): RequestHandler {
         // Express may select index.html after a directory request. Check that
         // implicit filename too; validating the directory alone is insufficient.
         const index = path.join(filename, 'index.html');
-        if (fs.existsSync(index) && !isPublicFile(root, index)) {
+        const indexTarget = checkPublicTarget(root, index);
+        if (indexTarget === 'denied') {
             res.status(404).set('Cache-Control', 'no-store').end();
             return;
         }
