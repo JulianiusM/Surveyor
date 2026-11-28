@@ -199,6 +199,29 @@ describe('shared identity HTTP budgets', () => {
         await owner.mail(request('192.0.2.4'), response().res, 'unknown@example.test');
     });
 
+    /** Verify early recovery client admission and the shared normalized recipient limit. */
+    it('charges recovery clients before recipient lookup without charging them twice', async function admitsRecoveryMailInOrder() {
+        const owner = admission({authMailClientLimit: 2, authMailRecipientLimit: 1});
+
+        // Checking a recipient must leave the same client with its second attempt available.
+        const firstRecipient = await owner.admitMailClient(request(), response().res);
+        await firstRecipient(' Recovery@EXAMPLE.test ');
+        const secondRecipient = await owner.admitMailClient(request(), response().res);
+
+        // The second request counts even while lookup is pending, and its admitted
+        // recipient check can still finish after the client has exhausted its budget.
+        const blockedClient = response();
+        await expect(owner.admitMailClient(request(), blockedClient.res)).rejects.toMatchObject({code: 'RATE_LIMITED', status: 429});
+        expect(Number(blockedClient.headers['Retry-After'])).toBeGreaterThan(0);
+        await secondRecipient('different@example.test');
+
+        // Ordinary identity mail sees the same normalized recipient pressure from another client.
+        const blockedRecipient = response();
+        await expect(owner.mail(request('192.0.2.2'), blockedRecipient.res, 'recovery@example.test'))
+            .rejects.toMatchObject({code: 'RATE_LIMITED', status: 429, params: {}});
+        expect(Number(blockedRecipient.headers['Retry-After'])).toBeGreaterThan(0);
+    });
+
     /**
      * Delay an old reservation's real store read across expiry, then prove its release cannot subtract a newer
      * window's failure.

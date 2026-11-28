@@ -6,7 +6,7 @@
  */
 
 import {afterEach, describe, expect, it, vi} from 'vitest';
-import express from 'express';
+import express, {type Request, type Response} from 'express';
 import http from 'node:http';
 import {randomInt} from 'node:crypto';
 import path from 'node:path';
@@ -17,6 +17,7 @@ import {frontendDevelopmentServer, initializeFrontendDevelopment} from '../../sr
 import {createFrontendAssets} from '../../src/backend/modules/frontendAssets';
 import {frontendBoundary} from '../../src/backend/modules/frontendBoundary';
 import {createPublicAssets} from '../../src/backend/modules/publicAssets';
+import settings from '../../src/backend/modules/settings';
 
 /** Restore per-case environment choices after their owned Vite/listener cleanup has run. */
 afterEach(() => { vi.unstubAllEnvs(); });
@@ -85,6 +86,82 @@ async function removeBoundaryFixture(directory: string, prefix: string): Promise
 
 /** Register installed-file, source-HTTP/build ownership and representation-negotiation stories on isolated real owners. */
 describe('frontend public asset delivery', () => {
+
+    /** Exercise both real file limiters over loopback HTTP and prove exhausted requests skip file delivery. */
+    it('bounds public assets and private downloads independently before serving files', async function boundsFileDelivery() {
+
+        // The middleware captures limits at import. Give this fixture one request
+        // per bucket without mutating the production values shared by other cases.
+        const limits = {...settings.value, publicAssetClientLimit: 1, publicAssetWindowMinutes: 1,
+            privateDownloadClientLimit: 1, privateDownloadWindowMinutes: 1};
+        const configured = vi.spyOn(settings, 'value', 'get').mockReturnValue(limits);
+        const {publicAssetLimiter, privateDownloadLimiter} = await import('../../src/backend/middleware/requestFileRateLimit.js')
+            .finally(() => configured.mockRestore());
+        const fixturePrefix = 'surveyor-file-admission-';
+        const directory = await fs.mkdtemp(path.join(os.tmpdir(), fixturePrefix));
+        const publicRoot = path.join(directory, 'public');
+        const privateFile = path.join(directory, 'report.txt');
+        const app = express();
+        const server = http.createServer(app);
+        try {
+
+            // Observe each handler entry around real Express file delivery. Only
+            // the existing private limiter selects the exhausted API response.
+            await fs.mkdir(publicRoot);
+            await fs.writeFile(path.join(publicRoot, 'fixture.js'), 'public fixture');
+            await fs.writeFile(privateFile, 'private fixture');
+            const servePublic = vi.fn(createFrontendAssets(publicRoot));
+
+            /** Send the fixture's fixed private file when its limiter admits the request. */
+            const servePrivate = vi.fn(function sendPrivateFixture(_request: Request, response: Response): void {
+                response.sendFile(privateFile);
+            });
+            app.use('/app', publicAssetLimiter, servePublic);
+            app.use(createPublicAssets(publicRoot, publicAssetLimiter));
+            app.get('/api/v1/fixture-download', privateDownloadLimiter, servePrivate);
+            app.get('/', (_request, response) => response.status(204).end());
+            app.use((_request, response) => response.sendStatus(404));
+            const origin = await listenFrontendFixture(server);
+            const publicUrl = origin + '/app/fixture.js';
+            const privateUrl = origin + '/api/v1/fixture-download';
+
+            // Exhaust public capacity first. The same client can still fetch one
+            // private download before that independent budget is also exhausted.
+            const publicFile = await fetch(publicUrl);
+            expect(publicFile.status).toBe(200);
+            expect(await publicFile.text()).toBe('public fixture');
+            const deniedPublic = await fetch(publicUrl);
+            expect(deniedPublic.status).toBe(429);
+            expect(deniedPublic.headers.get('content-type')).toContain('text/plain');
+            expect(Number(deniedPublic.headers.get('retry-after'))).toBeGreaterThan(0);
+            expect(await deniedPublic.text()).toBe('Too many requests');
+            expect(servePublic).toHaveBeenCalledTimes(1);
+
+            // General static delivery shares the public budget. An index-free
+            // public root still falls through to the application homepage.
+            const deniedGeneralAsset = await fetch(origin + '/fixture.js');
+            expect(deniedGeneralAsset.status).toBe(429);
+            await deniedGeneralAsset.text();
+            expect((await fetch(origin + '/')).status).toBe(204);
+
+            const privateFileResponse = await fetch(privateUrl);
+            expect(privateFileResponse.status).toBe(200);
+            expect(await privateFileResponse.text()).toBe('private fixture');
+            const deniedPrivate = await fetch(privateUrl);
+            expect(deniedPrivate.status).toBe(429);
+            expect(deniedPrivate.headers.get('content-type')).toContain('application/problem+json');
+            expect(Number(deniedPrivate.headers.get('retry-after'))).toBeGreaterThan(0);
+            expect(await deniedPrivate.json()).toMatchObject({code: 'RATE_LIMITED', status: 429});
+            expect(servePrivate).toHaveBeenCalledTimes(1);
+        } finally {
+
+            // Close the listener before removing its files and reset only the
+            // loopback key used by these isolated limiter instances.
+            if (server.listening) await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
+            await Promise.all([publicAssetLimiter.resetKey('127.0.0.1'), privateDownloadLimiter.resetKey('127.0.0.1')]);
+            await removeBoundaryFixture(directory, fixturePrefix);
+        }
+    });
 
     /**
      * Mount both production static owners over a synthetic installed tree containing real private-target junctions.

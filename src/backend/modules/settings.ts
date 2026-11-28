@@ -119,6 +119,12 @@ const defaults: Settings = {
     activityArrivalDeparturePenalty: 0.2,
     activityMaxDurationDays: 366,
 
+    // Keep normal browser asset bursts independent from permission-protected file requests.
+    publicAssetClientLimit: 2400,
+    publicAssetWindowMinutes: 1,
+    privateDownloadClientLimit: 600,
+    privateDownloadWindowMinutes: 1,
+
     // Every identity entry consumes the same configured admission owners; limits
     // never depend on a browser component or on a submitted password value.
     authLoginClientLimit: 30,
@@ -201,6 +207,10 @@ const keyMap: Record<string, keyof Settings> = {
     ACTIVITY_SWAP_OPTIMIZATION_ITERATIONS: "activitySwapOptimizationIterations",
     ACTIVITY_ARRIVAL_DEPARTURE_PENALTY: "activityArrivalDeparturePenalty",
     ACTIVITY_MAX_DURATION_DAYS: 'activityMaxDurationDays',
+    PUBLIC_ASSET_CLIENT_LIMIT: 'publicAssetClientLimit',
+    PUBLIC_ASSET_WINDOW_MINUTES: 'publicAssetWindowMinutes',
+    PRIVATE_DOWNLOAD_CLIENT_LIMIT: 'privateDownloadClientLimit',
+    PRIVATE_DOWNLOAD_WINDOW_MINUTES: 'privateDownloadWindowMinutes',
     AUTH_LOGIN_CLIENT_LIMIT: 'authLoginClientLimit',
     AUTH_LOGIN_FAILURE_CLIENT_LIMIT: 'authLoginFailureClientLimit',
     AUTH_LOGIN_ACCOUNT_LIMIT: 'authLoginAccountLimit',
@@ -265,6 +275,10 @@ const coerce: Partial<Record<keyof Settings, SettingCoercion>> = {
     autoArchiveEnabled: coerceBooleanSetting,
     autoArchiveAfterDays: Number,
     activityMaxDurationDays: Number,
+    publicAssetClientLimit: Number,
+    publicAssetWindowMinutes: Number,
+    privateDownloadClientLimit: Number,
+    privateDownloadWindowMinutes: Number,
     authLoginClientLimit: Number,
     authLoginFailureClientLimit: Number,
     authLoginAccountLimit: Number,
@@ -325,7 +339,8 @@ function validateProductionBounds(target: Settings): void {
             }
             continue;
         }
-        if (!environmentKey.startsWith('AUTH_') && environmentKey !== 'ACTIVITY_MAX_DURATION_DAYS') continue;
+        if (!environmentKey.startsWith('AUTH_') && !environmentKey.startsWith('PUBLIC_ASSET_')
+            && !environmentKey.startsWith('PRIVATE_DOWNLOAD_') && environmentKey !== 'ACTIVITY_MAX_DURATION_DAYS') continue;
         const value = target[settingsKey];
         if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 1) {
             throw new Error(`${environmentKey} must be a positive safe integer`);

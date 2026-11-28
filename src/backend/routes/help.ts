@@ -13,6 +13,7 @@ import {fetchHelpDoc, fetchHelpIndex, fetchHelpSearch, resolveHelpAssetSource} f
 import {ExpectedError} from '../modules/lib/errors';
 import {resolveFrontendHelpQuery} from '../../common/lib/helpNavigation';
 import {bootstrap} from '../middleware/frontendDocuments';
+import {publicAssetLimiter} from '../middleware/requestFileRateLimit';
 
 const router = Router();
 
@@ -32,7 +33,7 @@ async function renderHelpFrontend(req: Request, res: Response): Promise<void> {
 router.get('/', asyncHandler(renderHelpFrontend));
 
 /** Serve only a validated regular asset in the request's selected corpus, with language/nosniff headers; actual absence is localized 404. */
-router.get('/assets/:assetName', asyncHandler(async function readFrontendHelpAsset(req, res) {
+router.get('/assets/:assetName', publicAssetLimiter, asyncHandler(async function readFrontendHelpAsset(req, res) {
     const locale = requestLocale(req);
     const source = resolveHelpAssetSource(String(req.params.assetName), locale);
     if (!source) throw new ExpectedError(createTranslator(locale).t('help.notFound'), 'error', 404, {}, {messageKey: 'help.notFound'});

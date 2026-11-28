@@ -47,10 +47,10 @@ export function isPublicFile(directory: string, filename: string): boolean {
 /**
  * Create Express static middleware for directory with physical containment checks on existing targets.
  * Retain the resolved root and ordinary static handler. The returned handler checks decoded GET/HEAD
- * paths and any implicit index before delegation, preserving existing fallthrough and native parser
- * diagnostics. Construction reads no request and creates no Session; callers own the public-root selection.
+ * paths and any implicit index before delegation. A caller may require request admission before serving a
+ * contained target. Missing files and a root without an index retain fallthrough to application routes.
  */
-export function createPublicAssets(directory: string): RequestHandler {
+export function createPublicAssets(directory: string, admitFile?: RequestHandler): RequestHandler {
     const root = path.resolve(directory);
     const original = express.static(root);
 
@@ -60,7 +60,7 @@ export function createPublicAssets(directory: string): RequestHandler {
      * Absent files fall through, denied files receive 404 no-store, and Express streams admitted files
      * without a URL rewrite. The public root remains a deployment-owned tree.
      */
-    return function servePublicAsset(req, res, next): void {
+    return function servePublicAsset(req, res, next) {
 
         // Use the same parsed pathname as express.static. In particular, the
         // request target can contain an origin or query outside the pathname.
@@ -90,6 +90,21 @@ export function createPublicAssets(directory: string): RequestHandler {
             res.status(404).set('Cache-Control', 'no-store').end();
             return;
         }
-        original(req, res, next);
+
+        // The application homepage can share this mount. A public root without
+        // an index must not spend asset capacity or block the homepage route.
+        if (!admitFile || (filename === root && indexTarget === 'missing')) {
+            original(req, res, next);
+            return;
+        }
+
+        /** Hand an admitted target to Express static or forward an admission failure to the app error handler. */
+        return admitFile(req, res, function serveAdmittedAsset(error?: unknown): void {
+
+            // An admission error belongs to the app's error pipeline. Only a
+            // successful callback can begin a second handler's response.
+            if (error) { next(error); return; }
+            original(req, res, next);
+        });
     };
 }

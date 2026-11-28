@@ -155,8 +155,11 @@ export interface IdentityLinkOptions {
     credentialAdmission?: IdentityCredentialAdmission;
 
     /** Admit delivery pressure for the actual recipient before token replacement or mail preparation; rejection aborts that operation. */
-    beforeIdentityMail?: (recipient: string) => Promise<void>;
+    beforeIdentityMail?: IdentityMailRecipientAdmission;
 }
+
+/** Check one resolved or fallback recipient before preparing identity mail or replacing its token. */
+export type IdentityMailRecipientAdmission = (recipient: string) => Promise<void>;
 
 /** Optional transport admission check immediately before an asynchronous identity operation commits. */
 export interface IdentityTransitionOptions extends IdentityLinkOptions {
@@ -266,6 +269,9 @@ export interface IdentityAdmission {
 
     /** Apply the separate Guest-creation client budget before the existing Guest workflow runs. */
     guestCreation(request: Request, response: Response): Promise<void>;
+
+    /** Admit the mail client before lookup and return the recipient check for the same request. */
+    admitMailClient(request: Request, response: Response): Promise<IdentityMailRecipientAdmission>;
 
     /** Apply client and opaque normalized-recipient delivery budgets before identity mail/token replacement. */
     mail(request: Request, response: Response, recipient: string): Promise<void>;

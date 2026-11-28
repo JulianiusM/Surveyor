@@ -211,13 +211,16 @@ router.post('/auth/forgot-password', asyncHandler(async function requestPassword
     await admit(req, res, 'requestPasswordReset');
     requireLocalLogin();
 
+    // Reject exhausted clients before opening the locked recovery transaction.
+    const beforeIdentityMail = await getIdentityAdmission().admitMailClient(req, res);
+
     /** Prepare identical generic confirmation for known and unknown account requests. */
     function prepareRecoveryReply() {
         return prepareValidatedJson(req, 'requestPasswordReset', 200, {changed: true});
     }
     const committed = await userController.requestPasswordResetWithSession(req.body.username, req,
         {frontend: true, next: req.body.next, context: req.apiActor!.context, prepareResult: prepareRecoveryReply,
-            beforeIdentityMail: identityMailAdmission(req, res)});
+            beforeIdentityMail});
     sendPreparedJson(req, res, committed.result);
 }));
 
@@ -289,8 +292,12 @@ router.post('/auth/guest-login', asyncHandler(async function loginGuestIdentity(
 /** Normalize a recovery address for the existing mail workflow and return only its generic acknowledgement, without exposing matched guests. */
 router.post('/auth/guest-recovery', asyncHandler(async function recoverGuestIdentity(req, res) {
     await admit(req, res, 'recoverGuestIdentity');
+
+    // Admit the client before reading guest matches. The controller checks the
+    // resolved or fallback recipient before building the recovery mail.
+    const beforeIdentityMail = await getIdentityAdmission().admitMailClient(req, res);
     await userController.recoverGuestAccount(req.body.email.trim().toLowerCase(),
-        {frontend: true, next: req.body.next, beforeIdentityMail: identityMailAdmission(req, res)});
+        {frontend: true, next: req.body.next, beforeIdentityMail});
     sendValidatedJson(req, res, 'recoverGuestIdentity', 200, {changed: true});
 }));
 

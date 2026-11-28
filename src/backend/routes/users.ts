@@ -9,6 +9,7 @@ import {Router, type Request, type Response} from 'express';
 import {asyncHandler} from '../modules/lib/transport/asyncHandler';
 import {addNextQuery} from '../middleware/referrerUpdater';
 import {getIdentityAdmission} from '../middleware/identityAdmission';
+import {privateDownloadLimiter} from '../middleware/requestFileRateLimit';
 import {captureApiActor, captureApiSessionAdmission} from '../modules/api/session';
 import {classifyApiError, handleApiProblem, validatedProblemBody} from '../modules/api/problem';
 import {readPreparedPermissionOwnInvoiceProof} from '../controller/eventPoolController';
@@ -50,7 +51,7 @@ router.get('/dashboard', asyncHandler(async function renderOverviewFrontend(req,
 }));
 
 /** Deliver an owned invoice proof without requiring ordinary admission to its Event. */
-router.get('/dashboard/contributions/pools/:poolId/invoices/:invoiceId/proof',
+router.get('/dashboard/contributions/pools/:poolId/invoices/:invoiceId/proof', privateDownloadLimiter,
     asyncHandler(async function downloadOwnContributionProof(req, res) {
         const {poolId, invoiceId} = req.params;
         const proof = await readPreparedPermissionOwnInvoiceProof({poolId: String(poolId), invoiceId: String(invoiceId)},

@@ -29,6 +29,7 @@ import {applyPageEntry, bootstrap} from './frontendDocuments';
 import {createHeaderHandler, createPermissionHeaderHandler} from './entityHeaderDownloadHandler';
 import {paramHandler} from './paramHandler';
 import {getIdentityAdmission} from './identityAdmission';
+import {privateDownloadLimiter} from './requestFileRateLimit';
 import type {ApiOperationId, ApiResponseBody, ApiSuccessStatus, PreparedApiJsonResponse} from '../../types/shared/ApiTypes';
 import type {RegistrationEmailDelivery} from '../../types/server/IdentityTypes';
 
@@ -129,7 +130,7 @@ export function createPreparedOrdinaryApiRouter<Type extends EntityType, Root ex
     }));
 
     /** Apply the same ordinary Read to the confined header bytes. */
-    router.get(`${resourcePath}/header`, asyncHandler(async function getOrdinaryHeader(request, response) {
+    router.get(`${resourcePath}/header`, privateDownloadLimiter, asyncHandler(async function getOrdinaryHeader(request, response) {
         const admission = captureApiSessionAdmission(request);
         const actor = await requireApiContext(request, response);
         validateOperationRequest(request, operations.header);
@@ -287,7 +288,7 @@ export function createPermissionResourceDocumentRouter<Type extends EntityType, 
     organizerEntry?: GuestFlowOrganizerEntryReader): Router {
     const router = createGuestFlowRouter(flow, createPermissionResourceEntryReader(flow, organizerEntry));
     paramHandler('headerId', router, undefined, flow.config.entityType);
-    router.get('/:headerId/header', createPermissionHeaderHandler(flow.config.entityType));
+    router.get('/:headerId/header', privateDownloadLimiter, createPermissionHeaderHandler(flow.config.entityType));
     return router;
 }
 
@@ -310,7 +311,7 @@ export function createSurveyDocumentRouter<Root extends EntityBase>(flow: GuestF
     // Headers use a different parameter name but the same document UUID/404
     // boundary; the controller remains the sole reader and grant owner.
     paramHandler('headerId', router, undefined, flow.config.entityType);
-    router.get('/:headerId/header', createHeaderHandler(header));
+    router.get('/:headerId/header', privateDownloadLimiter, createHeaderHandler(header));
     return router;
 }
 
@@ -443,7 +444,7 @@ export function createSurveyGuestFlowApiRouter<Root extends EntityBase>(flow: Gu
     }));
 
     /** Serve only a controller-admitted stored image through the confined binary adapter. */
-    router.get(`${resourcePath}/header`, asyncHandler(async function getHeader(request, response) {
+    router.get(`${resourcePath}/header`, privateDownloadLimiter, asyncHandler(async function getHeader(request, response) {
 
         // A stored Profile is required before resolving the Survey image path.
         const actor = await requireApiContext(request, response, true);

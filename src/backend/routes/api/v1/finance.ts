@@ -25,6 +25,7 @@ import {APIError} from '../../../modules/lib/errors';
 import settings from '../../../modules/settings';
 import {allocateInvoiceProofUpload, finishInvoiceProofRequest} from '../../../modules/invoice/proofs/proofs';
 import {readPermissionEventFinance, readPermissionEventInvoiceProof} from '../../../modules/invoice/reading/reading';
+import {privateDownloadLimiter} from '../../../middleware/requestFileRateLimit';
 
 const organizerPath = '/organizer';
 const uploadProof = prepareFileUploader(settings.value.invoiceDir, true, true, allocateInvoiceProofUpload).single('proof');
@@ -238,7 +239,7 @@ export function createPreparedEventFinanceRouter(): Router {
     }));
 
     /** Resolve an independently admitted invoice proof and send it through the configured-root binary transport, never JSON. */
-    router.get('/pools/:poolId/invoices/:invoiceId/proof', asyncHandler(async function getEventInvoiceProof(req, res) {
+    router.get('/pools/:poolId/invoices/:invoiceId/proof', privateDownloadLimiter, asyncHandler(async function getEventInvoiceProof(req, res) {
         const actor = await financeActor(req, res);
         validateOperationRequest(req, 'getEventInvoiceProof');
         const eventId = String(req.params.eventId);

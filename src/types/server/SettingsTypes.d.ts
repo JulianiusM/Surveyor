@@ -138,6 +138,12 @@ export type Settings = {
     /** Maximum inclusive duration for new or expanded Activity plans and full requirement workflows. */
     activityMaxDurationDays: number;
 
+    /** Per-client budgets for built frontend/Help assets and for headers/invoice proofs. */
+    publicAssetClientLimit: number;
+    publicAssetWindowMinutes: number;
+    privateDownloadClientLimit: number;
+    privateDownloadWindowMinutes: number;
+
     /** Shared HTTP abuse budgets; every limit/window is a positive safe integer. */
     authLoginClientLimit: number;
     authLoginFailureClientLimit: number;

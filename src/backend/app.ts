@@ -29,6 +29,7 @@ import settings from './modules/settings';
 import {frontendDevelopmentMiddleware} from './modules/frontendDevelopment';
 import {createFrontendAssets} from './modules/frontendAssets';
 import {createPublicAssets} from './modules/publicAssets';
+import {publicAssetLimiter} from './middleware/requestFileRateLimit';
 import apiRouter, {handleApiError} from './routes/api';
 import indexRouter from './routes';
 import usersRouter from './routes/users';
@@ -62,7 +63,7 @@ app.use(frontendDevelopmentMiddleware);
 
 // The development server runs source TS, while both frontend builds share their normal dist outputs.
 // Select frontend encodings before the general public root can serve /app files.
-app.use('/app', createFrontendAssets(path.resolve(__dirname, '../../dist/public/app')));
+app.use('/app', publicAssetLimiter, createFrontendAssets(path.resolve(__dirname, '../../dist/public/app')));
 
 // An old document may request a chunk removed by a release. Keep missing assets
 // outside document rendering so its recovery can observe the real failed load.
@@ -71,7 +72,7 @@ app.use('/app', createFrontendAssets(path.resolve(__dirname, '../../dist/public/
 app.use('/app', function missingFrontendAsset(_req, res) {
     res.status(404).set('Cache-Control', 'no-store').type('text/plain').send('Not found');
 });
-app.use(createPublicAssets(path.join(__dirname, '../public')));
+app.use(createPublicAssets(path.join(__dirname, '../public'), publicAssetLimiter));
 
 // ensure dataSource is initialized before this
 const sessionStore = createSessionStore(AppDataSource.manager);

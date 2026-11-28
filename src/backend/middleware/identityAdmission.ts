@@ -9,7 +9,9 @@ import {createHmac, randomBytes} from 'node:crypto';
 import rateLimit, {ipKeyGenerator, MemoryStore} from 'express-rate-limit';
 import type {Request, Response} from 'express';
 import type {AugmentedRequest} from 'express-rate-limit';
-import type {IdentityAdmission, IdentityAdmissionLimits, IdentityLoginAdmission, AdmissionRule, FailureReservation} from '../../types/server/IdentityTypes';
+import type {
+    AdmissionRule, FailureReservation, IdentityAdmission, IdentityAdmissionLimits, IdentityLoginAdmission, IdentityMailRecipientAdmission,
+} from '../../types/server/IdentityTypes';
 import {ApiProblem} from '../modules/api/errors';
 import settings from '../modules/settings';
 
@@ -114,13 +116,24 @@ export function createIdentityAdmission(limits: IdentityAdmissionLimits): Identi
         await admit(rules.oidc, request, response, clientKey(request));
     }
 
-    /** Reserve before token replacement or mail preparation, including unknown recipients. */
-    async function mail(request: Request, response: Response, recipient: string): Promise<void> {
+    /** Charge the shared client budget and return the recipient check that can run after recovery lookup. */
+    async function admitMailClient(request: Request, response: Response): Promise<IdentityMailRecipientAdmission> {
         await admit(rules.mailClient, request, response, clientKey(request));
 
-        // Matching email spellings share delivery pressure without changing the
-        // submitted value used by the existing identity or mail operation.
-        await admit(rules.mailRecipient, request, response, opaque('mail:' + recipient.trim().toLowerCase()));
+        /** Charge the shared budget for the resolved recipient without changing the delivery address. */
+        async function admitRecipient(recipient: string): Promise<void> {
+
+            // Matching email spellings share delivery pressure. Keep only the
+            // opaque key, including when recovery supplies an unknown recipient.
+            await admit(rules.mailRecipient, request, response, opaque('mail:' + recipient.trim().toLowerCase()));
+        }
+        return admitRecipient;
+    }
+
+    /** Charge both mail budgets together when the caller already has the recipient. */
+    async function mail(request: Request, response: Response, recipient: string): Promise<void> {
+        const admitRecipient = await admitMailClient(request, response);
+        await admitRecipient(recipient);
     }
 
     /** Release this owner's installed expiry timers together at its own disposal. */
@@ -129,7 +142,7 @@ export function createIdentityAdmission(limits: IdentityAdmissionLimits): Identi
         // Store shutdown owns timer cleanup; no second counter or expiry job survives.
         for (const rule of Object.values(rules)) rule.store.shutdown();
     }
-    return {login, signup, guestCreation, guestLookup, capability, oidc, mail, dispose};
+    return {login, signup, guestCreation, guestLookup, capability, oidc, admitMailClient, mail, dispose};
 }
 
 /** Reuse installed middleware initialization, expiry, counting and bounded 429 delivery. */

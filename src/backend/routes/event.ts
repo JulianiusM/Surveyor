@@ -21,6 +21,7 @@ import {captureApiActor, captureApiSessionAdmission} from '../modules/api/sessio
 import {ApiProblem} from '../modules/api/errors';
 import {handleApiProblem} from '../modules/api/problem';
 import {createPermissionResourceDocumentRouter} from '../middleware/guestFlowFactory';
+import {privateDownloadLimiter} from '../middleware/requestFileRateLimit';
 import {eventFlow} from './eventFlow';
 import {isUuidIdentity} from '../../common/lib/uuid';
 
@@ -61,7 +62,7 @@ export function createPreparedEventDocumentRouter(): Router {
     }), handleApiProblem);
 
     /** Keep the proof's own payer boundary and file confinement through the prepared reader. */
-    prepared.get(invoiceProofPath, asyncHandler(async function downloadPermittedInvoiceProof(req, res) {
+    prepared.get(invoiceProofPath, privateDownloadLimiter, asyncHandler(async function downloadPermittedInvoiceProof(req, res) {
         const admission = captureApiSessionAdmission(req);
         const file = await readPermissionEventInvoiceProof(String(req.params.eventId),
             String(req.params.poolId), Number(req.params.invoiceId), admission);

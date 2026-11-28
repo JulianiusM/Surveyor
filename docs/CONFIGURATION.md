@@ -299,8 +299,8 @@ windows are in minutes and must fit the process timer range. Invalid values fail
 
 Admission occurs before the protected hashing, token replacement, mail preparation or identity writes. The mail budgets
 are shared by signup, guest creation with email, inactive-login activation mail, password recovery and guest recovery.
-Unknown recovery submissions consume the same mail budgets and retain generic recovery confirmation. Guest-email lookup
-keeps its existing admitted result; its independent request budget does not remove that feature.
+Password and guest recovery enforce the client budget before looking up accounts. Unknown recovery submissions consume
+the same mail budgets and retain generic recovery confirmation. Guest-email lookup retains its independent budget.
 Password reset checks and submissions each count toward the capability budget. An ordinary OIDC sign-in counts once
 for initiation and once for callback, so allow at least two requests per client within its OIDC window.
 
@@ -317,6 +317,20 @@ one-hop proxy trust and IPv6 address grouping; keep direct access to the applica
 
 Counters are expiring, in-process state for the supported single application process. They reset on process restart and
 are not shared between replicas. They do not establish a distributed deployment budget or replace proxy controls.
+
+### Asset and download request budgets
+
+| Setting | Built-in default | Used for |
+|---|---|---|
+| `PUBLIC_ASSET_CLIENT_LIMIT` | `2400` | Requests per client across built `/app` assets, files served from the general public directory, and Help images. |
+| `PUBLIC_ASSET_WINDOW_MINUTES` | `1` | Shared window for public asset requests. |
+| `PRIVATE_DOWNLOAD_CLIENT_LIMIT` | `600` | Requests per client across document and API header and invoice proof downloads. |
+| `PRIVATE_DOWNLOAD_WINDOW_MINUTES` | `1` | Shared window for protected file requests. |
+
+Use positive integers for these settings. Requests over either budget receive HTTP 429 with a `Retry-After` delay.
+The two budgets are independent of authentication and administrator search. Clients behind a shared address share
+their allowances. The counters are process-local and use the same one-hop proxy trust described in
+[Reverse proxy and TLS](OPERATIONS.md#reverse-proxy-and-tls).
 
 ### Persistent files and retention
 
