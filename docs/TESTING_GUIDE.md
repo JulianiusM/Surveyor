@@ -494,12 +494,13 @@ They change no server setting and impose no such requirement on deployment. Use 
 these checks do not certify another engine/version. The source-browser configuration selects its source-server
 boundary explicitly. See the [database guide](DATABASE.md#repository-verification-environment).
 
-The managed system server receives explicit larger identity-admission limits because its independent actors share
-one loopback address and seeded account. The runner configuration owns those fixture budgets; focused admission
+The managed system server receives larger identity and public asset budgets because its independent actors and browser
+contexts share one loopback address and seeded account. The runner configuration owns those fixture budgets. Focused admission
 checks exercise exhaustion, expiry, shared identifiers and retry feedback using small limits.
 
 Windows defaults to one system worker after native worker exits were observed in parallel runs. Other platforms
-retain Playwright's default selection; Linux CI explicitly selects two workers, and CLI overrides remain available.
+retain Playwright's default selection, and CLI overrides remain available. Linux CI runs shard 1 with one worker so
+another test cannot alter shared audience state during a review and confirmation. The other E2E shards use two workers.
 This bounded local mode takes longer while retaining real concurrent actors within individual tests. It changes no
 assertion deadline, retry or validation. A successful serial run does not establish the native exit's cause or
 guarantee that it cannot recur.

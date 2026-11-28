@@ -70,13 +70,14 @@ export default defineConfig({
             // System fixtures must never send activation/recovery mail externally.
             E2E_SMTP_HOST: '127.0.0.1', E2E_SMTP_PORT: '1', E2E_SMTP_SECURE: 'false', E2E_SMTP_POOL: 'false',
 
-            // Independent workflow actors share one loopback client and seeded
-            // account. Keep admission active with explicit fixture-sized budgets;
-            // focused admission checks exercise exhaustion with small limits.
+            // Independent workflow actors and cold browser contexts share one
+            // loopback client and seeded account. Keep admission active with
+            // fixture-sized budgets; dedicated checks exercise exhaustion.
             E2E_AUTH_LOGIN_CLIENT_LIMIT: '10000', E2E_AUTH_LOGIN_FAILURE_CLIENT_LIMIT: '10000',
             E2E_AUTH_LOGIN_ACCOUNT_LIMIT: '10000', E2E_AUTH_SIGNUP_CLIENT_LIMIT: '10000',
             E2E_AUTH_GUEST_CREATION_CLIENT_LIMIT: '10000', E2E_AUTH_MAIL_CLIENT_LIMIT: '10000',
             E2E_AUTH_MAIL_RECIPIENT_LIMIT: '10000', E2E_AUTH_GUEST_LOOKUP_CLIENT_LIMIT: '10000',
+            E2E_PUBLIC_ASSET_CLIENT_LIMIT: '10000',
         },
         url: `${BASE_URL}/healthz`,
 
