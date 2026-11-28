@@ -1,7 +1,23 @@
+/*
+ * Copyright 2026 Julian Malovanij
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
 import express, {Request, Response} from 'express';
 
-import eventController from '../../controller/eventController';
-import {createEntityAdminApiRouter} from "../../middleware/adminApiFactory";
+import eventController, {getEventLinkOptions} from '../../controller/eventController';
+import {createEntityAdminApiRouter, createEntityArchiveApiRouter} from "../../middleware/adminApiFactory";
 import {createEntityHeaderUpdateRouter} from "../../middleware/entityHeaderUpdateHandler";
 import {apiParamHandler} from "../../middleware/paramHandler";
 import {
@@ -26,9 +42,18 @@ const permFct = getPermFct(resFct, entityName);
 const itemPermFct: ItemGetter = getItemFromEntityPermFct(async () => [], resFct);
 
 apiParamHandler('id', app, eventService.getEventById, entityName);
+// Collection discovery must precede /:id middleware, otherwise link-options is loaded as a UUID.
+app.get('/link-options', asyncHandler(async function linkOptions(req: Request, res: Response) {
+    res.set('Cache-Control', 'no-store');
+    const result = await getEventLinkOptions(req.query, req.session);
+    renderer.respondWithSuccessDataJson(res, 'Events found', result);
+}));
 app.use("/:id", attachPermBundle(permFct, itemPermFct));
 
 createEntityAdminApiRouter(app, entityName, permFct)
+// Event archival governs its attached roots through inherited state. Register commands for
+// this resolved event only; attached records and file retention keep their existing workflows.
+createEntityArchiveApiRouter(app, entityName, resFct);
 createEntityHeaderUpdateRouter(app, permFct, resFct, eventController.updateHeaderImg, eventController.deleteHeaderImg);
 
 // Register current user to event

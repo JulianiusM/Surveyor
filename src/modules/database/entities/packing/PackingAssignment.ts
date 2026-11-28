@@ -1,67 +1,43 @@
-import {Column, Entity, Index, JoinColumn, ManyToOne, PrimaryGeneratedColumn, RelationId,} from "typeorm";
-import {Guest} from "../user/Guest";
-import {User} from "../user/User";
+/*
+ * Copyright 2026 Julian Malovanij
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+import {Entity, JoinColumn, ManyToOne, RelationId,} from "typeorm";
+import {DefaultNumericEntityItemAssignment} from "../abstract/ProfileEntityItemAssignment";
 import {PackingItem} from "./PackingItem";
 import {PackingList} from "./PackingList";
 
-@Index("uk_packing_assignment_guest", ["item", "guest"], {unique: true})
-@Index("uk_packing_assignment_user", ["item", "user"], {unique: true})
 @Entity("packing_assignments", {schema: "surveyor"})
-export class PackingAssignment {
-    @PrimaryGeneratedColumn({type: "int", name: "id"})
-    id!: number;
-
-    @Column("timestamp", {
-        name: "created_at",
-        default: () => "CURRENT_TIMESTAMP",
-    })
-    createdAt: Date;
-
-    @Column("timestamp", {
-        name: "updated_at",
-        default: () => "CURRENT_TIMESTAMP",
-    })
-    updatedAt: Date;
-
-    @RelationId((a: PackingAssignment) => a.user)
-    userId?: number;
-
-    @ManyToOne(() => User, {
-        onDelete: "CASCADE",
-        onUpdate: "RESTRICT",
-    })
-    @JoinColumn([{name: "user_id", referencedColumnName: "id"}])
-    user?: User;
-
-    @RelationId((a: PackingAssignment) => a.guest)
-    guestId?: string;
-
-    @ManyToOne(() => Guest, {
-        onDelete: "CASCADE",
-        onUpdate: "RESTRICT",
-    })
-    @JoinColumn([{name: "guest_id", referencedColumnName: "id"}])
-    guest?: Guest;
+export class PackingAssignment extends DefaultNumericEntityItemAssignment {
+    @RelationId((a: PackingAssignment) => a.entity)
+    entityId!: string;
 
     @RelationId((a: PackingAssignment) => a.item)
     itemId!: string;
 
     @ManyToOne(
         () => PackingItem,
-        (packingItems) => packingItems.packingAssignments,
         {onDelete: "CASCADE", onUpdate: "CASCADE"}
     )
     @JoinColumn([{name: "item_id", referencedColumnName: "id"}])
     item!: PackingItem;
 
-    @RelationId((a: PackingAssignment) => a.list)
-    listId!: string;
-
     @ManyToOne(
         () => PackingList,
-        (packingLists) => packingLists.packingAssignments,
-        {onDelete: "CASCADE", onUpdate: "RESTRICT"}
+        {onDelete: "CASCADE", onUpdate: "CASCADE"}
     )
-    @JoinColumn([{name: "list_id", referencedColumnName: "id"}])
-    list!: PackingList;
+    @JoinColumn([{name: "entity_id", referencedColumnName: "id"}])
+    entity!: PackingList;
 }

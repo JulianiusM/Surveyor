@@ -1,27 +1,27 @@
-import {Column, Entity, JoinColumn, ManyToOne, PrimaryGeneratedColumn, RelationId, Unique} from "typeorm";
+/*
+ * Copyright 2026 Julian Malovanij
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+import {Entity, JoinColumn, ManyToOne, RelationId, Unique} from "typeorm";
+import {NumericBase} from "../abstract/TrackedBase";
 import {ActivityAssignment} from "./ActivityAssignment";
 import {ActivityRole} from "./ActivityRole";
 
 @Unique("unique_act_ass_role_map", ["assignment", "role"])
 @Entity("activity_assignment_roles", {schema: "surveyor"})
-export class ActivityAssignmentRole {
-    @PrimaryGeneratedColumn({type: "int", name: "id"})
-    id!: number;
-
-    @Column("timestamp", {
-        name: "created_at",
-        nullable: true,
-        default: () => "CURRENT_TIMESTAMP",
-    })
-    createdAt: Date | null;
-
-    @Column("timestamp", {
-        name: "updated_at",
-        nullable: true,
-        default: () => "CURRENT_TIMESTAMP",
-    })
-    updatedAt: Date | null;
-
+export class ActivityAssignmentRole extends NumericBase {
     @RelationId((aa: ActivityAssignmentRole) => aa.assignment)
     assignmentId!: number;
 
@@ -36,7 +36,7 @@ export class ActivityAssignmentRole {
     @RelationId((aa: ActivityAssignmentRole) => aa.role)
     roleId!: number;
 
-    @ManyToOne(() => ActivityRole, (roles) => roles.activityAssignmentRoles, {
+    @ManyToOne(() => ActivityRole, {
         onDelete: "RESTRICT",
         onUpdate: "CASCADE",
     })

@@ -1,63 +1,37 @@
-import {Column, Entity, JoinColumn, ManyToOne, OneToMany, PrimaryGeneratedColumn, RelationId,} from "typeorm";
-import type {EntityBase} from "../../../../types/UserTypes";
+/*
+ * Copyright 2026 Julian Malovanij
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+import {Entity, JoinColumn, ManyToOne, OneToMany, RelationId,} from "typeorm";
+import {DefaultEntity} from "../abstract/BaseEntity";
 import {Event} from "../event/Event";
-import {User} from "../user/User";
 import {DriversAssignment} from "./DriversAssignment";
 import {DriversItem} from "./DriversItem";
 
 @Entity("drivers_lists", {schema: "surveyor"})
-export class DriversList implements EntityBase {
-    @PrimaryGeneratedColumn("uuid", {name: "id"})
-    id!: string;
-
-    @Column("varchar", {name: "title", length: 255})
-    title!: string;
-
-    @Column("text", {name: "description", nullable: true})
-    description?: string | null;
-
-    @Column("varchar", {name: "header_img", length: 255, nullable: true})
-    headerImg?: string | null;
-
-    @Column("timestamp", {
-        name: "created_at",
-        nullable: true,
-        default: () => "CURRENT_TIMESTAMP",
-    })
-    createdAt: Date | null;
-
-    @Column("timestamp", {
-        name: "updated_at",
-        default: () => "CURRENT_TIMESTAMP",
-    })
-    updatedAt: Date;
-
-    @OneToMany(
-        () => DriversAssignment,
-        (driversAssignments) => driversAssignments.list
-    )
-    driversAssignments: DriversAssignment[];
-
-    @OneToMany(() => DriversItem, (driversItems) => driversItems.list)
-    driversItems: DriversItem[];
-
-    @RelationId((a: DriversList) => a.owner)
-    ownerId!: number;
-
-    @ManyToOne(() => User, {
-        onDelete: "CASCADE",
-        onUpdate: "CASCADE",
-    })
-    @JoinColumn([{name: "owner_id", referencedColumnName: "id"}])
-    owner!: User;
-
-    @RelationId((a: DriversList) => a.event)
+export class DriversList extends DefaultEntity {
+    @RelationId((r: DriversList) => r.event)
     eventId?: string;
 
-    @ManyToOne(() => Event, (event) => event.driversLists, {
-        onDelete: "CASCADE",
-        onUpdate: "CASCADE",
-    })
+    @ManyToOne(() => Event, {onDelete: "CASCADE", onUpdate: "CASCADE"})
     @JoinColumn([{name: "event_id", referencedColumnName: "id"}])
     event?: Event;
+
+    @OneToMany(() => DriversItem, (item) => item.entity)
+    items: DriversItem[];
+
+    @OneToMany(() => DriversAssignment, (assignment) => assignment.entity)
+    assignments: DriversAssignment[];
 }

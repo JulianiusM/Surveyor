@@ -1,619 +1,412 @@
 # Testing Guide
+<!--
+documentation-metadata
+audience: developers; maintainers; AI agents
+owner: test maintainers
+status: current
+last-verified: 2026-09-16
+verification-baseline: docs-baseline-2026-09-06-d14
+verification-scope: archival test routing and explicit E2E automation configuration reviewed from source; execution evidence reported separately; non-blocking documentation policy and optional report/test routing; D12 Vitest and Playwright discovery, layer contracts, environment loading, MariaDB guardrails, E2E lifecycle, current factories/keywords/support paths, commands, coverage, and CI behavior; D14 help authoring, rendered semantic, contextual navigation, and release packaging coverage
+source-anchors: tests/unit/entity-archival.spec.ts; tests/frontend/entity-archive.spec.ts; tests/frontend/entity-cards-overview.spec.ts; tests/integration/entity-archival.spec.ts; tests/e2e/archival.spec.ts; package.json; package-lock.json; vitest.config.mts; playwright.config.ts; tsconfig.test.json; tests/env.load.ts; tests/support/env.ts; tests/support/database.ts; tests/unit/; tests/frontend/; tests/integration/; tests/e2e/; tests/factories/; tests/keywords/; scripts/e2e.db.init.ts; tests/.env.test.example; .env.e2e.example; .github/workflows/ci.yml; tests/unit/help-documentation.spec.ts; tests/e2e/help-experience.spec.ts; scripts/check-help-documentation.mjs
+next-review: test-layout-command-or-help-validation-change
+-->
 
-This document provides a comprehensive guide to testing in the Surveyor application, covering our data-driven and
-keyword-driven testing approaches.
+Surveyor uses two runners with four test layers:
 
-## Table of Contents
+- **Vitest unit tests** for isolated server-side production logic.
+- **Vitest frontend tests** for deterministic browser helpers and DOM-adjacent behavior without starting the application.
+- **Vitest integration tests** for production services and selected controllers against a real disposable MariaDB schema.
+- **Playwright E2E tests** for critical HTTP, session, route, render, and browser-facing workflows against the built application.
 
-- [Overview](#overview)
-- [Testing Approaches](#testing-approaches)
-- [Test Structure](#test-structure)
-- [Writing Tests](#writing-tests)
-- [Running Tests](#running-tests)
-- [Best Practices](#best-practices)
+The test file suffix is `*.spec.ts`. Runner configuration and the repository tree are the source of truth for inventory; do not hard-code test counts in documentation.
 
-## Overview
+## Safety first
 
-The Surveyor test suite uses a combination of data-driven and keyword-driven testing approaches to ensure:
+The test suites rebuild databases:
 
-1. **Maintainability**: Separation of test data from test logic
-2. **Reusability**: Shared test keywords and data across multiple tests
-3. **Readability**: High-level, business-focused test descriptions
-4. **Coverage**: Comprehensive testing through parameterized test cases
-5. **Consistency**: Standardized patterns across all test types
+- Integration setup calls `AppDataSource.synchronize(true)` for each integration suite.
+- E2E setup clears its database and recreates the schema from entities.
 
-## Testing Approaches
+The guards require:
 
-### Data-Driven Testing
-
-Data-driven testing separates test data from test logic, enabling:
-
-- Multiple test cases from a single test function
-- Easy addition of new test scenarios without code changes
-- Clear test data management and organization
-
-**Example:**
-
-```typescript
-// Test data (in tests/data/controller/surveyData.ts)
-export const preprocessCreateData = [
-    {
-        description: 'normalizes combos and trims strings',
-        input: {title: '  My Survey  ', description: '', combinations: [...]},
-        expected: {title: 'My Survey', description: null, combinations: [...]},
-    },
-    {
-        description: 'handles single combination',
-        input: {title: 'Single', description: 'Test', combinations: [...]},
-        expected: {title: 'Single', description: 'Test', combinations: [...]},
-    },
-];
-
-// Test (in tests/controller/survey.controller.test.ts)
-test.each(preprocessCreateData)(
-    '$description',
-    ({input, expected}) => {
-        const result = preprocessCreate(input);
-        expect(result).toEqual(expected);
-    }
-);
+```text
+TEST_DB_NAME contains "test"
+E2E_DB_NAME contains "e2e"
 ```
 
-### Keyword-Driven Testing
+Those name checks reduce risk but do not prove that a database is disposable. Use dedicated local schemas and credentials with no privileges outside those schemas. Never point test settings at development, staging, or production data.
 
-Keyword-driven testing uses reusable, high-level test actions (keywords) to compose tests:
+## Prerequisites
 
-- Abstract implementation details behind meaningful actions
-- Enable test code reuse across multiple test files
-- Make tests read like business requirements
+Match CI for reproducibility:
 
-**Example:**
+- Node.js 24.15.0
+- MariaDB 10.11
+- Dependencies installed with `npm ci`
+- Chromium installed through Playwright for E2E
 
-```typescript
-// Keywords (in tests/keywords/middleware/middlewareKeywords.ts)
-export async function expectMiddlewareSuccess(
-    middleware: any,
-    session: any,
-    resource: any
-): Promise<void> {
-    const app = buildMiddlewareApp(middleware, {session, resource});
-    const response = await makeGetRequest(app);
-    verifyMiddlewareAllows(response);
-}
+## Vitest setup
 
-// Test usage
-test('allows when user owns resource', async () => {
-    await expectMiddlewareSuccess(
-        requireOwner(),
-        {user: {id: 1}},
-        {ownerId: 1}
-    );
-});
+### 1. Create the integration database
+
+Example:
+
+```sql
+CREATE DATABASE surveyor_test CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+CREATE USER 'surveyor_test'@'127.0.0.1' IDENTIFIED BY 'replace-this-password';
+GRANT ALL PRIVILEGES ON surveyor_test.* TO 'surveyor_test'@'127.0.0.1';
+FLUSH PRIVILEGES;
 ```
 
-## Test Structure
-
-### Directory Organization
-
-```
-tests/
-├── data/                   # Test data (data-driven testing)
-│   ├── unit/              # Unit test data
-│   ├── controller/        # Controller test data
-│   ├── middleware/        # Middleware test data
-│   ├── database/          # Database integration test data
-│   ├── e2e/              # E2E test data
-│   ├── builders/         # Test data builders
-│   └── fixtures/         # Fixed test data sets
-├── keywords/              # Test keywords (keyword-driven testing)
-│   ├── common/           # Shared keywords
-│   ├── controller/       # Controller test keywords
-│   ├── middleware/       # Middleware test keywords
-│   ├── database/         # Database test keywords
-│   └── e2e/             # E2E test keywords
-├── client/               # Frontend tests (no backend required)
-│   ├── unit/            # Pure logic frontend tests
-│   ├── ui/              # DOM behavior tests
-│   ├── flows/           # Multi-step frontend flows
-│   ├── msw/             # MSW server and API handlers
-│   └── mocks/           # Frontend test mocks
-├── unit/                 # Backend unit tests
-├── controller/           # Controller tests
-├── middleware/           # Middleware tests
-├── database/             # Database integration tests
-├── e2e/                 # End-to-end tests (Playwright)
-└── util/                # Test utilities and mocks
-```
-
-### Test Data Files
-
-Test data files export arrays of test cases:
-
-```typescript
-// tests/data/controller/surveyData.ts
-export const preprocessCreateData = [
-    {
-        description: 'test case description',
-        input: { /* input data */},
-        expected: { /* expected output */},
-    },
-    // ... more test cases
-];
-
-export const preprocessCreateErrorData = [
-    {
-        description: 'error case description',
-        input: { /* input that should cause error */},
-        errorType: 'ValidationError',
-        errorMessage: /pattern/i,
-    },
-    // ... more error cases
-];
-```
-
-### Keyword Files
-
-Keyword files export reusable test functions:
-
-```typescript
-// tests/keywords/common/controllerKeywords.ts
-export function setupMock(mockFn: jest.Mock, returnValue?: any): void {
-    if (returnValue !== undefined) {
-        mockFn.mockResolvedValue(returnValue);
-    }
-}
-
-export function verifyMockCall(mockFn: jest.Mock, ...args: any[]): void {
-    expect(mockFn).toHaveBeenCalledWith(...args);
-}
-```
-
-## Writing Tests
-
-### Unit Tests
-
-Unit tests focus on testing individual functions in isolation:
-
-1. **Import test data and keywords**:
-
-```typescript
-import {utilTestData} from '../data/unit/utilData';
-import {verifyResult} from '../keywords/common/controllerKeywords';
-```
-
-2. **Use data-driven approach**:
-
-```typescript
-describe('toLocalISODate', () => {
-    test.each(toLocalISODateData)('$description', ({input, expected}) => {
-        const result = toLocalISODate(input);
-        verifyResult(result, expected);
-    });
-});
-```
-
-### Controller Tests
-
-Controller tests verify business logic with mocked services:
-
-1. **Setup mocks using keywords**:
-
-```typescript
-import {setupMock, verifyMockCall} from '../keywords/common/controllerKeywords';
-
-setupMock(surveyService.createSurveyTx as jest.Mock, 'survey-123');
-```
-
-2. **Use data-driven tests**:
-
-```typescript
-test.each(createEntityData)(
-    '$description',
-    async ({userId, payload, expectedServiceCall, mockReturnValue}) => {
-        setupMock(surveyService.createSurveyTx as jest.Mock, mockReturnValue);
-        const result = await createEntity(userId, payload);
-        verifyResult(result, mockReturnValue);
-        verifyMockCall(surveyService.createSurveyTx as jest.Mock, ...);
-    }
-);
-```
-
-### Middleware Tests
-
-Middleware tests verify request/response handling:
-
-1. **Use middleware keywords**:
-
-```typescript
-import {
-    expectMiddlewareSuccess,
-    expectMiddlewareFailure,
-} from '../keywords/middleware/middlewareKeywords';
-```
-
-2. **Test with data**:
-
-```typescript
-test.each(requireOwnerSuccessData)(
-    '$description',
-    async ({session, resource, additional}) => {
-        await expectMiddlewareSuccess(requireOwner(), session, resource, additional);
-    }
-);
-```
-
-### Database Tests
-
-Database integration tests verify database operations:
-
-1. **Use database keywords**:
-
-```typescript
-import {
-    createTestEntity,
-    verifyEntityExists,
-    cleanupTestData,
-} from '../keywords/database/databaseKeywords';
-```
-
-2. **Test with real database**:
-
-```typescript
-test('creates entity with valid data', async () => {
-    const id = await createTestEntity({title: 'Test'});
-    await verifyEntityExists(id, {title: 'Test'});
-});
-```
-
-3. **UUID Handling in Tests**:
-   Database entities with UUID primary keys require valid UUIDs. **Never use simple strings** like `'item-1'` or
-   `'test-id'` in test data.
-
-**Correct approach** - Generate UUIDs at runtime:
-
-```typescript
-import {v4 as uuidv4} from 'uuid';
-
-test.each(testData)('$description', async (testCase) => {
-    // Generate UUIDs for items at runtime
-    const itemIdMap = new Map<string, string>();
-    testCase.items.forEach(item => {
-        itemIdMap.set(item.id, uuidv4());
-    });
-
-    // Map items to use real UUIDs
-    const items = testCase.items.map(item => ({
-        ...item,
-        id: itemIdMap.get(item.id)!
-    }));
-
-    // Use mapped items in service calls
-    await createItems(listId, items);
-
-    // Map expected results using itemIdMap
-    const expectedIds = testCase.expectedIds.map(id => itemIdMap.get(id)!);
-    expect(actualIds).toEqual(expectedIds);
-});
-```
-
-**Why this pattern?**
-
-- Entities use `@PrimaryGeneratedColumn("uuid")` which requires valid UUID format
-- Test data should use readable IDs ('item-1', 'pack-item-1') for clarity
-- Runtime mapping provides both readability and database compatibility
-
-### E2E Tests
-
-E2E tests verify complete user workflows using Playwright. They follow the same data-driven and keyword-driven patterns
-as other tests.
-
-1. **Use test data and keywords**:
-
-```typescript
-// Import test data with all constants
-import {surveyCreationData} from '../data/e2e/surveyData';
-import {testCredentials, authUrls, formFields, successMessages, selectors} from '../data/e2e/authData';
-
-// Import keywords
-import {loginUser} from '../keywords/e2e/authKeywords';
-import {createSurvey, generateEntityTitle} from '../keywords/e2e/entityKeywords';
-
-// Data-driven test using for loop (Playwright pattern)
-for (const data of surveyCreationData) {
-    test(data.description, async ({page}) => {
-        await loginUser(page, testCredentials.username, testCredentials.password);
-        const surveyTitle = generateEntityTitle(data.title);
-        await page.goto(data.createUrl);
-        await createSurvey(page, surveyTitle, data.surveyDescription, data.submitButtonText);
-        await page.waitForURL((url) => data.expectedRedirectPattern.test(url.pathname));
-    });
-}
-```
-
-2. **Test data structure with all constants externalized**:
-
-```typescript
-// Common constants (authData.ts)
-export const authUrls = {
-    login: '/users/login',
-    register: '/users/register',
-    dashboard: '/users/dashboard',
-};
-
-export const formFields = {
-    username: 'username',
-    password: 'password',
-};
-
-export const successMessages = {
-    accountActivated: 'Your account has been activated',
-};
-
-export const selectors = {
-    alertSuccess: '.alert, .alert-success',
-    alertDanger: '.alert, .alert-danger, [role="alert"]',
-};
-
-// Entity creation data
-export const surveyCreationData = [
-    {
-        description: 'can create a new survey with valid data',
-        createUrl: '/survey/create',
-        title: 'E2E Survey',
-        surveyDescription: 'Test survey description',
-        submitButtonText: /create.*survey/i,
-        expectedRedirectPattern: /\/(users\/dashboard|survey\/[\w-]*-[\w-]+)/,
-        verifyTitleInPage: true,
-        titleSelector: 'h1',
-    },
-];
-```
-
-3. **Consolidated success/failure data**:
-
-```typescript
-// Single array with flag indicating expected outcome
-export const loginData = [
-    {
-        description: 'rejects wrong credentials',
-        url: authUrls.login,
-        username: 'invalid_user',
-        password: 'wrong_password',
-        shouldSucceed: false,
-        expectedUrl: /\/users\/login/,
-        expectedAlert: true,
-    },
-    {
-        description: 'logs in with valid credentials',
-        url: authUrls.login,
-        username: testCredentials.username,
-        password: testCredentials.password,
-        shouldSucceed: true,
-        expectedUrl: /\/users\/dashboard/,
-    },
-];
-
-// Test uses conditional logic based on data
-for (const data of loginData) {
-    test(data.description, async ({page}) => {
-        await page.goto(data.url);
-        await fillLoginForm(page, data.username, data.password);
-
-        if (data.shouldSucceed) {
-            await expect(page).toHaveURL(data.expectedUrl);
-        } else {
-            await verifyErrorAlert(page);
-        }
-    });
-}
-```
-
-4. **Use keywords for common operations**:
-
-```typescript
-// Authentication keyword
-await loginUser(page, username, password);
-
-// Entity management keywords
-await navigateToEntityCreatePage(page, 'survey', expectedUrl, expectedHeading);
-await verifyUnauthenticatedRedirect(page, targetUrl, expectedRedirectUrl);
-await verifyDashboardEmptyState(page, accordionId, buttonText, expectedEmptyText);
-
-// Navigation keywords
-await verifyLinkVisible(page, linkName);
-await navigateThroughSteps(page, steps);
-
-// Validation keywords
-await verifyErrorMessage(page, selector, expectedText);
-await verifyFieldRequired(page, fieldName);
-```
-
-5. **E2E test organization**:
-
-- Test files: `tests/e2e/*.test.ts`
-- Test data: `tests/data/e2e/*.ts` (includes all URLs, selectors, messages, field names)
-- Test keywords: `tests/keywords/e2e/*.ts`
-- Database helpers: `tests/keywords/e2e/dbKeywords.ts`
-- **Zero hardcoded strings** - All constants defined in data files
-
-## Running Tests
-
-### All Tests
+### 2. Create `tests/.env.test`
 
 ```bash
+cp tests/.env.test.example tests/.env.test
+```
+
+Then set the dedicated credentials:
+
+```dotenv
+TEST_DB_HOST=127.0.0.1
+TEST_DB_PORT=3306
+TEST_DB_USER=surveyor_test
+TEST_DB_PASSWORD=replace-this-password
+TEST_DB_NAME=surveyor_test
+TEST_DB_LOGGING=false
+```
+
+`tests/env.load.ts` loads the root `.env`, then `tests/.env.test`, then optional `tests/.env.test.local`. Each dotenv load fills values that are still unset. It then maps `TEST_DB_*` to the ordinary `DB_*` names before application modules import the production datasource.
+
+Process-level environment variables therefore remain authoritative. Keep application development and integration-test database values separate and verify the final target before running database-backed tests.
+
+### 3. Run the desired layer
+
+```bash
+npm run test:unit
+npm run test:frontend
+npm run test:quick
+npm run test:integration
 npm test
 ```
 
-### Specific Test Suite
+`npm test` runs every Vitest layer, including MariaDB integration tests. It is not a database-free shortcut. `npm run test:quick` is the database-free unit-plus-frontend command.
 
-```bash
-npm test -- tests/unit/util.test.ts
-npm test -- tests/controller/survey.controller.test.ts
+The package `pretest`, `pretest:integration`, and `pretest:ci` hooks regenerate `src/modules/database/__index__.ts` before their corresponding commands. The layer-specific unit and frontend scripts do not have dedicated pre-hooks, but those suites do not initialize the database.
+
+## Vitest configuration
+
+`vitest.config.mts` discovers:
+
+```text
+tests/unit/**/*.spec.ts
+tests/frontend/**/*.spec.ts
+tests/integration/**/*.spec.ts
 ```
 
-### Watch Mode
+The configuration uses the Node environment, loads `tests/support/env.ts`, and keeps file-level parallelism disabled. Sequential test files are required because integration suites independently rebuild the same disposable schema.
 
-```bash
-npm run test:watch
-```
+Coverage uses V8 and includes `src/**/*.ts`, excluding migrations, generated database metadata, and declaration-only type files. The CI command writes text, LCOV, JSON, and JUnit outputs.
 
-### With Coverage
+## Layer contracts
 
-```bash
-npm test -- --coverage
-```
+### Unit tests
 
-### E2E Tests
+Use `tests/unit/` when the subject can be exercised without MariaDB, an Express application, filesystem mutation, SMTP, OIDC discovery, or a real browser.
 
-```bash
-npm run e2e
-npm run e2e:headed  # With browser visible
-npm run e2e:ui      # With Playwright UI
-```
+Good subjects include:
 
-## Best Practices
+- pure transformations and formatting;
+- permission-mask helpers;
+- allocation and requirements algorithms;
+- email rendering that returns text/HTML without sending;
+- API input normalization utilities; and
+- deterministic job-state helpers.
 
-### Test Data
-
-1. **Organize by category**: Keep test data files organized by test type
-2. **Use descriptive names**: Name test cases clearly (use `description` field)
-3. **Cover edge cases**: Include boundary conditions, empty inputs, invalid data
-4. **Avoid duplication**: Reuse test data where possible
-5. **Use builders**: Leverage test data builders for complex objects
-
-### Test Keywords
-
-1. **Single responsibility**: Each keyword should do one thing well
-2. **Composable**: Design keywords to be composed into complex scenarios
-3. **Clear naming**: Use action-oriented names (create*, verify*, setup*)
-4. **Return useful data**: Return values that enable further assertions
-5. **Handle errors gracefully**: Include error handling in keywords
-
-### Test Code
-
-1. **Use data-driven tests**: Prefer `test.each()` over multiple similar tests
-2. **Use keywords**: Abstract common operations into reusable keywords
-3. **Clear assertions**: Use descriptive keywords like `verifyResult()`
-4. **Minimal mocking**: Mock only external dependencies
-5. **Clean setup/teardown**: Use `beforeEach`/`afterEach` for test isolation
-
-### Naming Conventions
-
-**Test Data**:
-
-- `*Data.ts` - test data files
-- `*SuccessData` - success scenario test cases
-- `*FailureData` - failure scenario test cases
-- `*ErrorData` - error condition test cases
-
-**Keywords**:
-
-- `*Keywords.ts` - keyword files
-- `create*` - create entities or data
-- `verify*` - verify conditions or state
-- `setup*` - setup test preconditions
-- `expect*` - expect specific outcomes
-- `cleanup*` - cleanup test data
-
-**Test Files**:
-
-- `*.test.ts` - test files
-- `*.refactored.test.ts` - temporary refactored version (before replacement)
-- `*.backup` - backup of original test (kept for reference)
-
-### Test Coverage
-
-- Aim for high coverage of critical paths
-- Cover both success and failure scenarios
-- Include edge cases and boundary conditions
-- Test error handling and validation
-- Focus on behavior, not implementation
-
-### Migration Guidelines
-
-When migrating existing tests to data-driven/keyword-driven approach:
-
-1. **Analyze current tests**: Identify patterns and repetition
-2. **Extract test data**: Move hard-coded values to data files
-3. **Create keywords**: Extract common operations into keywords
-4. **Refactor tests**: Rewrite tests using data and keywords
-5. **Verify coverage**: Ensure new tests cover same scenarios (or more)
-6. **Run tests**: Verify all tests pass
-7. **Compare metrics**: Check that coverage is maintained or improved
-8. **Replace original**: Replace original test file with refactored version
-
-## Examples
-
-### Complete Unit Test Example
+A current factory-backed pattern is:
 
 ```typescript
-// tests/data/unit/utilData.ts
-export const toLocalISODateData = [
-    {
-        description: 'converts UTC date to YYYY-MM-DD format',
-        input: new Date(Date.UTC(2025, 5, 1, 12, 23, 45)),
-        expected: '2025-06-01',
-    },
-    // ... more cases
-];
+import {describe, expect, it} from 'vitest';
+import {buildDateTotals} from '../../src/modules/lib/util';
+import {createDateTotalsCase} from '../factories/dateTotalsFactory';
 
-// tests/unit/util.test.ts
-import {toLocalISODateData} from '../data/unit/utilData';
-
-describe('toLocalISODate', () => {
-    test.each(toLocalISODateData)('$description', async ({input, expected}) => {
-        const {toLocalISODate} = await importWithMocks();
-        const result = toLocalISODate(input);
-        expect(result).toBe(expected);
+describe('event registration date totals', () => {
+    it('counts registrations across the event window', () => {
+        const testCase = createDateTotalsCase();
+        expect(buildDateTotals(
+            testCase.eventStart,
+            testCase.eventEnd,
+            testCase.registrations,
+        )).toEqual(testCase.expectedTotals);
     });
 });
 ```
 
-### Complete Controller Test Example
+Prefer production inputs/outputs over private helper call sequences.
+
+### Frontend tests
+
+Use `tests/frontend/` for browser TypeScript that can be tested deterministically without navigation through a running server. The Vitest environment is still Node, so tests install only the minimal `window`, `document`, storage, element, or event stubs required by the production helper.
+
+Good subjects include:
+
+- form serialization and dynamic row behavior;
+- permission-bundle interpretation;
+- client-side date/status display decisions;
+- UI helper state transitions; and
+- local-storage behavior.
+
+Do not assume a global browser DOM. Save and restore every global installed by the test so one frontend spec cannot contaminate another.
+
+### Integration tests
+
+Use `tests/integration/` when correctness depends on TypeORM mappings, transactions, constraints, relationships, persisted queries, or coordination among production service functions. Selected controller orchestration may also be exercised when it can be called directly with production-shaped data and without constructing a full HTTP stack.
+
+Integration suites use the real `AppDataSource` and production entity metadata. They do not replace TypeORM repositories with general-purpose mocks.
+
+The standard lifecycle is:
 
 ```typescript
-// tests/data/controller/surveyData.ts
-export const createEntityData = [
-    {
-        description: 'creates survey with basic data',
-        userId: 42,
-        payload: {title: 'Test', description: 'Desc', combinations: [...]},
-        expectedServiceCall: {userId: 42, title: 'Test', ...},
-        mockReturnValue: 'survey-123',
-    },
-];
+import {afterAll, beforeAll, describe, expect, it} from 'vitest';
+import {
+    closeIntegrationDatabase,
+    initializeIntegrationDatabase,
+} from '../support/database';
 
-// tests/controller/survey.controller.test.ts
-import {createEntityData} from '../data/controller/surveyData';
-import {setupMock, verifyMockCall, verifyResult} from '../keywords/common/controllerKeywords';
+beforeAll(async () => {
+    await initializeIntegrationDatabase();
+});
 
-test.each(createEntityData)(
-    '$description',
-    async ({userId, payload, expectedServiceCall, mockReturnValue}) => {
-        setupMock(surveyService.createSurveyTx as jest.Mock, mockReturnValue);
-        const result = await createEntity(userId, payload);
-        verifyResult(result, mockReturnValue);
-        verifyMockCall(surveyService.createSurveyTx as jest.Mock, ...);
-    }
-);
+afterAll(async () => {
+    await closeIntegrationDatabase();
+});
+
+describe('a persisted workflow', () => {
+    it('writes and reloads production entities', async () => {
+        // Arrange through tests/factories and production service functions.
+        // Act through the public workflow operation.
+        // Assert persisted state and user-visible projections.
+    });
+});
 ```
 
-## Contributing
+Each integration file owns a clean schema for its suite. Do not rely on rows created by another spec file. Use `tests/factories/` for valid production-shaped entities/inputs and remove arbitrary sleeps or ordering assumptions.
 
-When contributing tests:
+Narrow spies are appropriate at an external side-effect boundary when the database workflow is the subject. The existing invoice integration suite, for example, spies on the mail-sending function while preserving the production database services. Keep such replacements local, restore them, and assert the observable notification contract.
 
-1. Follow the data-driven and keyword-driven patterns (backend)
-2. Use MSW and Testing Library for frontend tests
-3. Add test data to appropriate data files
-4. Create or reuse keywords for common operations
-5. Write clear, descriptive test case descriptions
-6. Ensure tests are isolated and repeatable
-7. Update this documentation if adding new patterns
+### E2E tests
 
-## Resources
+Use `tests/e2e/` for a critical journey that requires the actual built server, middleware order, cookies/session state, redirects, Pug rendering, or public route/API behavior.
 
-- [Jest Documentation](https://jestjs.io/docs/getting-started)
-- [Playwright Documentation](https://playwright.dev/)
-- [MSW Documentation](https://mswjs.io/docs/)
-- [Testing Library](https://testing-library.com/docs/)
-- [Frontend Testing Guide](tests/client/README.md)
+Playwright is configured for Chromium. Its managed web server runs:
+
+```text
+npm run e2e:init
+```
+
+That command initializes the E2E database and starts `dist/server.js`; it does not build the application. Build first.
+
+The E2E suite currently uses `APIRequestContext` heavily for focused HTTP workflows. This is still E2E coverage because requests pass through the real built application, routes, middleware, session store, and database.
+
+Use E2E sparingly for high-value flows. Avoid reproducing every service-level edge case in the slowest layer.
+
+## E2E setup
+
+### 1. Create the E2E database
+
+```sql
+CREATE DATABASE surveyor_e2e CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+CREATE USER 'surveyor_e2e'@'127.0.0.1' IDENTIFIED BY 'replace-this-password';
+GRANT ALL PRIVILEGES ON surveyor_e2e.* TO 'surveyor_e2e'@'127.0.0.1';
+FLUSH PRIVILEGES;
+```
+
+### 2. Create `.env.e2e`
+
+```bash
+cp .env.e2e.example .env.e2e
+```
+
+Update the dedicated credentials and seeded local account. Keep:
+
+```dotenv
+NODE_ENV=e2e
+APP_PORT=3001
+ROOT_URL=http://localhost:3001
+LOCAL_LOGIN_ENABLED=1
+OIDC_ENABLED=0
+E2E_DB_NAME=surveyor_e2e
+```
+
+The initializer also requires `E2E_ADMIN_USERNAME`, `E2E_ADMIN_EMAIL`, and `E2E_ADMIN_PASSWORD`. It maps the E2E settings through the normal application settings loader when the built server starts.
+
+Playwright's managed server defaults `E2E_AUTO_ARCHIVE_ENABLED` to `false` so historical fixtures remain stable. The
+example environment makes this choice explicit. Override it only for an intentional automatic-archival workflow;
+manual archive/restore and personal-visibility E2E tests run normally with the automatic job disabled.
+
+By default, the initializer recreates the schema from entity metadata and skips historical migrations. Set `E2E_RUN_MIGRATIONS=true` only for an explicit migration exercise whose database and migration expectations have been reviewed.
+
+### 3. Install Chromium and run
+
+```bash
+npx playwright install --with-deps chromium
+npm run build
+npm run e2e
+```
+
+Playwright starts and stops the server according to `playwright.config.ts`. Outside CI, it may reuse a server already responding at the configured base URL. Stop unrelated processes or verify the responding instance before trusting the result.
+
+Useful alternatives:
+
+```bash
+npm run e2e:prepare   # reset/recreate/seed only
+npm run e2e:init      # prepare, then start the compiled application
+npm run test:all      # all Vitest layers, build, then Playwright
+```
+
+## Factories, keywords, fixtures, and support
+
+| Directory | Contract |
+|---|---|
+| `tests/factories/` | Build valid production-shaped inputs, entities, expected projections, and E2E form data. |
+| `tests/keywords/` | Reusable workflow and assertion functions shared by specs. |
+| `tests/fixtures/` | Static fixture assets or seed material. |
+| `tests/support/` | Runner environment loading and integration database lifecycle. |
+
+Use a factory when several tests share a non-trivial valid shape. Keep overrides explicit so the important difference is visible in the spec. Use a keyword when several tests repeat a meaningful public workflow, not merely to hide all arrange/act/assert details.
+
+Do not create a new helper path in documentation before it exists in the repository.
+
+## Choosing the layer
+
+| Behavior | Primary layer | Add a broader layer when... |
+|---|---|---|
+| Pure calculation or normalization | Unit | it also depends on persistence or rendered controls |
+| Browser helper with stubbed globals | Frontend | real Pug wiring, navigation, or session state matters |
+| Service transaction or relationship | Integration | middleware/route admission is part of the risk |
+| Controller using production services | Integration | full request parsing, cookies, redirect, or view rendering matters |
+| Authentication, guest, route, or critical creation flow | E2E | keep lower-layer edge cases too |
+| Documentation label/path contract | Optional advisory documentation report | Keep application-behavior tests separate from maintained wording and images. |
+
+A change may need several layers, but more layers are not automatically better. Protect each distinct failure mode at the cheapest stable seam.
+
+## Archival coverage
+
+`tests/unit/entity-archival.spec.ts` protects UTC inclusive-date boundaries, direct/inherited state, personal placement,
+settings, and scheduling. `tests/frontend/entity-archive.spec.ts` and `entity-cards-overview.spec.ts` cover explicit
+commands, success/failure handling, and independent main/archive filters. Keep time deterministic and use `TZ=UTC`,
+matching CI and the datasource contract.
+
+Persistence and concurrency belong in `tests/integration/entity-archival.spec.ts` against the guarded real MariaDB
+schema. Preserve real entity metadata and exercise parent inheritance, durable restore, membership/privacy, target
+deletion cleanup, conditional automatic updates, and unchanged business/file references. Mock only true external
+side effects; file-preservation fixtures must not run invoice retention while asserting archival behavior.
+
+`tests/e2e/archival.spec.ts` covers the actual session/API/render/browser boundaries, including collapsed sections,
+private placement, authorized lifecycle actions, and inherited event state. Schema synchronization in these suites
+does not validate migration SQL: separately rehearse `AddEntityArchival1789862400000` against an existing-schema copy
+and the supported fresh-schema bootstrap. Follow [Database and Migrations](DATABASE.md) and prove the disposable target
+before either rehearsal. Documentation reports remain advisory and are not substitutes for these application checks.
+
+## Assertions and isolation
+
+- Assert user-visible output, returned domain data, persisted state, emitted email contract, or permission result.
+- Avoid assertions on repository-call counts or private implementation order unless that order itself is the contract.
+- Use unique identifiers or factory defaults that make failures readable.
+- Freeze or inject time for deadline/retention behavior where production functions allow it.
+- Close database connections and restore globals/spies in teardown.
+- Never make a test depend on a previous spec file.
+- Keep external network services out of Vitest; OIDC provider interoperability belongs in a controlled integration environment, while local OIDC helpers can be isolated around their inputs.
+
+## Command matrix
+
+| Command | Database | Build | Browser | Intended use |
+|---|---|---|---|---|
+| `npm run test:unit` | No | No | No | Isolated server logic. |
+| `npm run test:frontend` | No | No | Stubbed globals only | Browser helper logic. |
+| `npm run test:quick` | No | No | Stubbed globals only | Fast local regression pass. |
+| `npm run test:integration` | Disposable MariaDB | No | No | Persistence and production-service workflows. |
+| `npm test` | Disposable MariaDB | No | Stubbed globals only | All Vitest layers. |
+| `npm run test:ci` | Disposable MariaDB | No | Stubbed globals only | Vitest coverage and JUnit output for CI. |
+| `npm run e2e:prepare` | Destructive E2E schema reset | Existing `dist/` not used | No | Initialize and seed only. |
+| `npm run e2e` | Destructive E2E schema reset through managed server | Requires existing `dist/` | Chromium | Focused built-application flows. |
+| `npm run test:all` | Both disposable schemas | Yes | Chromium | Full local sequence. |
+
+## CI contract
+
+`.github/workflows/ci.yml` uses Node.js 24.15.0 and MariaDB 10.11. It:
+
+1. Installs the lockfile with `npm ci`.
+2. Creates and grants dedicated `surveyor_test` and `surveyor_e2e` schemas.
+3. Writes `tests/.env.test` and `.env.e2e`.
+4. Runs `npm run test:ci` with application Vitest coverage and JUnit output.
+5. Builds the application.
+6. Installs or restores Chromium.
+7. Runs `npm run e2e` with application Playwright reports.
+8. Uploads reports and coverage artifacts.
+9. Runs the configured SonarQube scan.
+
+Documentation checks and tooling regressions are absent from this required sequence. Tests of maintained prose,
+images, guide search examples, or documentation completeness live outside application test discovery.
+
+Locally, run the layer relevant to the change while iterating. Before release-sensitive or cross-boundary work, reproduce the full sequence as closely as practical.
+
+## Troubleshooting
+
+### Integration tests refuse the database
+
+Confirm that `TEST_DB_NAME` contains `test`, points to a disposable schema, and that the user can drop/create tables in that schema. Check for a conflicting process-level `TEST_DB_*` value loaded before the file.
+
+### Integration suites interfere with one another
+
+Do not enable Vitest file parallelism. Each suite rebuilds the shared schema; the committed configuration deliberately serializes files.
+
+### E2E initialization refuses the database
+
+Confirm that `E2E_DB_NAME` contains `e2e`. Do not weaken the guard or reuse another environment's database.
+
+### Playwright reports an unavailable server
+
+Run `npm run build`, verify `.env.e2e`, confirm MariaDB is reachable, and check that the configured port is free. The managed server waits for `/healthz`.
+
+### A unit/frontend-only command cannot import generated database metadata
+
+Prefer importing the production module actually under test without crossing the database bootstrap boundary. When a test legitimately needs entity metadata or the full package pre-hook, run `npm run generate` first or use `npm test`.
+
+### CI passes a layer that fails locally
+
+Compare Node.js, MariaDB, environment files, process-level variables, generated output, Chromium version, and whether an old server is being reused. The workflow files and lockfile are the reproducibility baseline.
+
+## Help runtime tests and optional documentation reports
+
+The normal unit suite in `tests/unit/help-documentation.spec.ts` now tests the executable renderer against synthetic
+fixtures: fixed source paths, traversal rejection, metadata stripping, heading generation, URI/HTML rejection, and
+contextual route mapping. It must work even when the maintained documentation directory is absent. The normal
+Playwright test in `tests/e2e/help-experience.spec.ts` checks the application navbar's contextual link, not a guide's
+contents. Neither requires real guide text, images, wording, or a reviewed source fingerprint.
+
+Checks of the actual guides are retained under `tests/documentation/`, not silently deleted or marked passing.
+The optional configurations there are separate from the application Vitest and Playwright discovery paths.
+
+```bash
+npm run docs:check
+npm run docs:check:strict
+npm run docs:check:help
+npm run docs:test:tooling
+npm run docs:test:content
+npm run docs:test:browser
+```
+
+All of these report commands are advisory and exit zero on findings and tool failures. Their logs and JSON under
+`artifacts/documentation/` preserve the actual child exits and distinguish findings from incomplete execution.
+The strict command broadens the reported concepts; it is not an enforcement switch.
+
+The first four commands need no dependency installation or database. Content reports use installed Vitest and marked.
+Browser reports require the existing build, installed Chromium, controlled environment, and disposable E2E database
+specified above. They reuse the normal managed-server configuration, including its destructive E2E initialization.
+They are not invoked by application CI, application test scripts, or the release prerequisite chain.
+
+An offline help-authoring finding does not disable the runtime security guard. Unsafe Markdown continues to be rejected
+by the running help renderer. Application-security regressions remain real failures; documentation quality does not.
+
+Use findings to improve guides or record follow-up work without delaying application delivery. Visual changes still
+require the individual inspection practice in [In-App Help Visuals](HELP_VISUALS.md), not an automated delivery gate.

@@ -1,6 +1,23 @@
-import {Column, Entity, JoinColumn, ManyToOne, OneToMany, PrimaryGeneratedColumn, RelationId,} from "typeorm";
-import type {InvoicePoolDistribution, InvoicePoolStatus} from "../../../../types/InvoicePoolTypes";
+/*
+ * Copyright 2026 Julian Malovanij
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+import {Column, Entity, JoinColumn, ManyToOne, OneToMany, RelationId,} from "typeorm";
+import type {InvoicePoolCalculationSnapshot, InvoicePoolDistribution, InvoicePoolStatus} from "../../../../types/InvoicePoolTypes";
 import {currencyTransformer} from "../../transformers";
+import {UuidBase} from "../abstract/TrackedBase";
 import {Event} from "./Event";
 import {EventInvoice} from "./EventInvoice";
 import {EventInvoiceShare} from "./EventInvoiceShare";
@@ -11,10 +28,7 @@ import {EventPoolTakeover} from "./EventPoolTakeover";
 export const InvoicePoolDistributions = ['EQUAL', 'TIME_BASED', 'NIGHTS'];
 
 @Entity("event_invoice_pools", {schema: "surveyor"})
-export class EventInvoicePool {
-    @PrimaryGeneratedColumn("uuid", {name: "id"})
-    id!: string;
-
+export class EventInvoicePool extends UuidBase {
     @ManyToOne(() => Event, (event) => event.eventRegBypassLinks, {onDelete: "CASCADE", onUpdate: "CASCADE"})
     @JoinColumn([{name: "event_id", referencedColumnName: "id"}])
     event!: Event;
@@ -29,8 +43,26 @@ export class EventInvoicePool {
     @Column("text", {name: "description", nullable: true})
     description?: string | null;
 
-    @Column("enum", {name: "status", enum: ["OPEN", "CLOSED"], default: "OPEN"})
+    // ORGANIZER_ONLY accepts organizer costs while participant submissions are disabled. Both
+    // uncalculated states may be created directly and closed without a submission-access transition.
+    @Column("enum", {name: "status", enum: ["OPEN", "CLOSED", "ORGANIZER_ONLY"], default: "OPEN"})
     status!: InvoicePoolStatus;
+
+    @Column("tinyint", {name: "needs_recalculation", default: 0})
+    needsRecalculation!: boolean;
+
+    // Reject calculations based on inputs that changed while the calculation was running.
+    @Column("int", {name: "calculation_revision", unsigned: true, default: 0})
+    calculationRevision!: number;
+
+    @Column("json", {name: "calculation_snapshot", nullable: true})
+    calculationSnapshot!: InvoicePoolCalculationSnapshot | null;
+
+    @Column("tinyint", {name: "send_calculation_emails", default: 1})
+    sendCalculationEmails!: boolean;
+
+    @Column("tinyint", {name: "round_up_shares", default: 1})
+    roundUpShares!: boolean;
 
     @Column("enum", {name: "distribution_method", enum: InvoicePoolDistributions, default: "EQUAL"})
     distributionMethod!: InvoicePoolDistribution;
@@ -120,7 +152,7 @@ export class EventInvoicePool {
     })
     surchargeOffsetAmount!: number;
 
-    // Sum of invoices plus additional per-person charges
+    // Signed invoice total minus adjustments redistributed within the pool.
     @Column("decimal", {
         name: "payable_amount",
         precision: 10,
@@ -132,12 +164,6 @@ export class EventInvoicePool {
 
     @Column("timestamp", {name: "closed_at", nullable: true})
     closedAt?: Date | null;
-
-    @Column("timestamp", {name: "created_at", default: () => "CURRENT_TIMESTAMP"})
-    createdAt!: Date;
-
-    @Column("timestamp", {name: "updated_at", default: () => "CURRENT_TIMESTAMP"})
-    updatedAt!: Date;
 
     @OneToMany(() => EventInvoice, (invoice) => invoice.pool)
     invoices!: EventInvoice[];

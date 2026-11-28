@@ -1,3 +1,19 @@
+/*
+ * Copyright 2026 Julian Malovanij
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
 import {Response} from 'express';
 import type {Severity} from "../types/ErrorTypes";
 
@@ -28,6 +44,7 @@ export default {
     renderWithMessage,
     renderWithMessageData,
     renderWithData,
+    renderWithDataToString,
 
     //Default response
     respond,
@@ -129,6 +146,20 @@ function render(res: Response, page: string) {
 
 function renderWithData(res: Response, page: string, data?: any) {
     renderWithMessageData(res, page, undefined, undefined, data);
+}
+
+/**
+ * Render a layout-free view through Express so fragments share ordinary Pug escaping,
+ * common request locals, and the explicit data channel. The caller owns the response
+ * envelope; callback rendering does not send a second HTTP response.
+ */
+function renderWithDataToString(res: Response, page: string, data?: unknown): Promise<string> {
+    return new Promise(function renderFragment(resolve, reject) {
+        res.render(page, {status: undefined, message: undefined, data}, function completeFragment(error: Error | null, html: string) {
+            if (error) reject(error);
+            else resolve(html);
+        });
+    });
 }
 
 function renderWithMessage(res: Response, page: string, status: Status, message?: string) {

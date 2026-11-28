@@ -1,7 +1,23 @@
+/*
+ * Copyright 2026 Julian Malovanij
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
 import express, {Request, Response} from 'express';
 
 import controller from "../../controller/packingController";
-import {createEntityAdminApiRouter} from "../../middleware/adminApiFactory";
+import {createEntityAdminApiRouter, createEntityArchiveApiRouter, createEntityPropertyApiRouter} from "../../middleware/adminApiFactory";
 import {attachAssignRoutes} from '../../middleware/assignFlowFactory';
 import {createEntityHeaderUpdateRouter} from "../../middleware/entityHeaderUpdateHandler";
 
@@ -43,16 +59,23 @@ apiParamHandler('assignId', app, packingService.getPackingAssignmentById, assign
 app.use("/:id", attachPermBundle(permFct, itemPermFct));
 
 createEntityAdminApiRouter(app, entityName, permFct)
+// Undated lists still support manual archival and event inheritance. Resolve the target
+// through the existing :id loader and leave lifecycle authorization to the shared controller.
+createEntityArchiveApiRouter(app, entityName, resFct);
+createEntityPropertyApiRouter(app, entityName, resFct, controller.updateProperties);
 
 app.post('/:id/description', requirePermissionApi(permFct, PERM.EDIT_DESC), asyncHandler(async (req: Request, res: Response) => {
-    const msg = await controller.updateDescription(resFct(req).id, req.body);
+    const msg = await controller.updateDescription(resFct(req).id, req.body, resFct(req).eventId ?? null);
     renderer.respondWithSuccessJson(res, msg);
 }))
 
 /* Assign / Unassign identical to packing routes … */
 /* ───────────────── ASSIGN / UNASSIGN (JSON) ───────────────── */
 
-attachAssignRoutes(app, controller.getAssignmentAccessMapping());
+attachAssignRoutes(app, controller.getAssignmentAccessMapping(), {
+    middleware: [requirePermissionApi(permFct, PERM.ACCESS_VIEW)],
+    resolveItemEntityId: async (itemId) => (await packingService.getPackingItemById(itemId))?.entityId,
+});
 createEntityHeaderUpdateRouter(app, permFct, resFct, controller.updateHeaderImg, controller.deleteHeaderImg);
 
 /* ───────────────── REORDER (Owner) ────────────────────────── */

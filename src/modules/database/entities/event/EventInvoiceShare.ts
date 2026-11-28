@@ -1,13 +1,27 @@
-import {Column, Entity, JoinColumn, ManyToOne, PrimaryGeneratedColumn, RelationId} from "typeorm";
+/*
+ * Copyright 2026 Julian Malovanij
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+import {Column, Entity, JoinColumn, ManyToOne, RelationId} from "typeorm";
+import {currencyTransformer} from "../../transformers";
+import {NumericBase} from "../abstract/TrackedBase";
 import {EventInvoicePool} from "./EventInvoicePool";
 import {EventRegistration} from "./EventRegistration";
-import {currencyTransformer} from "../../transformers";
 
 @Entity("event_invoice_shares", {schema: "surveyor"})
-export class EventInvoiceShare {
-    @PrimaryGeneratedColumn({type: "int", name: "id"})
-    id!: number;
-
+export class EventInvoiceShare extends NumericBase {
     @ManyToOne(() => EventInvoicePool, (pool) => pool.shares, {onDelete: "CASCADE", onUpdate: "CASCADE"})
     @JoinColumn([{name: "pool_id", referencedColumnName: "id"}])
     pool!: EventInvoicePool;
@@ -30,7 +44,13 @@ export class EventInvoiceShare {
     })
     baseShareAmount!: number;
 
-    @Column("decimal", {name: "extra_amount", precision: 10, scale: 2, default: "0.00", transformer: currencyTransformer})
+    @Column("decimal", {
+        name: "extra_amount",
+        precision: 10,
+        scale: 2,
+        default: "0.00",
+        transformer: currencyTransformer
+    })
     extraAmount!: number;
 
     // Amount of the participant's own invoices credited against their share
@@ -43,7 +63,17 @@ export class EventInvoiceShare {
     })
     invoiceCreditAmount!: number;
 
-    // Store the fully burdened total (base + extras) that the payer owes
+    // Signed payments already carried into this calculation; negative amounts are payouts.
+    @Column("decimal", {
+        name: "payment_credit_amount",
+        precision: 10,
+        scale: 2,
+        default: "0.00",
+        transformer: currencyTransformer,
+    })
+    paymentCreditAmount!: number;
+
+    // Remaining amount after invoice credits and payments from previous calculations.
     @Column("decimal", {name: "share_amount", precision: 10, scale: 2, transformer: currencyTransformer})
     shareAmount!: number;
 
@@ -58,7 +88,4 @@ export class EventInvoiceShare {
 
     @Column("timestamp", {name: "paid_at", nullable: true})
     paidAt?: Date | null;
-
-    @Column("timestamp", {name: "created_at", default: () => "CURRENT_TIMESTAMP"})
-    createdAt!: Date;
 }

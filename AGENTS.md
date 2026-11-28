@@ -1,454 +1,163 @@
 # AI Agent Guide for Surveyor
-
-This document provides guidance for AI coding agents working on the Surveyor project. Whether you're using GitHub
-Copilot, Cursor, Claude, or another AI assistant, this guide will help you understand the project structure and
-conventions.
-
-## Project Overview
-
-Surveyor is a TypeScript-based event and collaboration management application with comprehensive testing and
-documentation. The project uses:
-
-- **Backend**: Express.js + TypeORM + MariaDB
-- **Frontend**: Pug templates + Bootstrap + Vanilla TypeScript
-- **Testing**: Jest (unit/integration) + Playwright (E2E) + MSW (frontend mocking)
-- **Language**: TypeScript with strict type checking
-- **Testing Approach**: Data-driven and keyword-driven patterns
-
-## Quick Start for AI Agents
-
-1. **Read the documentation first**:
-    - [README.md](README.md) - Project setup and quick start
-    - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) - System architecture and design
-    - [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) - Development workflow and guidelines
-    - [docs/TESTING_GUIDE.md](docs/TESTING_GUIDE.md) - Comprehensive testing guide
-    - [.github/copilot-instructions.md](.github/copilot-instructions.md) - GitHub Copilot-specific instructions
-
-2. **Understand the documentation structure**:
-    - **Developer docs**: `docs/` directory - architecture, development, testing
-    - **User guides**: `docs/user-guide/` - end-user documentation
-    - **AI-specific**: `.github/copilot-instructions.md` and this file
-
-3. **Understand the testing approach**:
-    - All tests use **data-driven** and **keyword-driven** patterns
-    - Test data externalized to `tests/data/`
-    - Reusable keywords in `tests/keywords/`
-    - See [docs/TESTING_GUIDE.md](docs/TESTING_GUIDE.md) for comprehensive patterns
-
-4. **Follow the conventions**:
-    - TypeScript for all code
-    - Async/await over promises
-    - Interfaces over types
-    - Always create migrations for database changes
-    - Data-driven testing for all new tests
-    - NEVER commit anything included in .gitignore, especially not generated files (like __index__.ts, *.ge.js, ...)
-
-## Key Directories
-
-```
-surveyor/
-├── docs/                # Documentation
-│   ├── README.md            # Documentation index
-│   ├── ARCHITECTURE.md      # System architecture
-│   ├── DEVELOPMENT.md       # Development guide
-│   ├── TESTING_GUIDE.md     # Testing documentation
-│   ├── TEST_REVIEW.md       # Test quality review
-│   ├── FRONTEND_TESTING.md  # Frontend testing guide
-│   ├── user-guide/          # End-user documentation
-│   └── archive/             # Historical documents
-├── src/
-│   ├── controller/      # Business logic controllers
-│   ├── middleware/      # Express middleware
-│   ├── migrations/      # TypeORM database migrations
-│   ├── modules/         # Application modules
-│   │   ├── activity/    # Activity plan logic
-│   │   ├── database/    # Database entities and services
-│   │   └── lib/         # Utility libraries
-│   ├── public/          # Static assets
-│   │   ├── js/          # Client-side TypeScript
-│   │   │   ├── core/    # Core utilities
-│   │   │   ├── shared/  # Shared UI behaviors
-│   │   │   └── modules/ # Feature widgets
-│   │   └── style/       # SASS stylesheets
-│   ├── routes/          # Express routes
-│   ├── views/           # Pug templates
-│   └── server.ts        # Application entry point
-├── tests/
-│   ├── client/          # Frontend tests (Jest + MSW)
-│   ├── controller/      # Controller tests
-│   ├── database/        # Database integration tests
-│   ├── e2e/             # End-to-end tests (Playwright)
-│   ├── middleware/      # Middleware tests
-│   ├── unit/            # Backend unit tests
-│   ├── data/            # Test data (data-driven testing)
-│   ├── keywords/        # Test keywords (keyword-driven testing)
-│   └── util/            # Test utilities and mocks
-└── scripts/             # Build and utility scripts
-```
-
-## Coding Conventions
-
-### TypeScript
-
-```typescript
-// ✅ Good: Async/await
-async function getUser(id: number): Promise<User> {
-    return await userRepository.findOne({where: {id}});
-}
-
-// ❌ Bad: Promises
-function getUser(id: number): Promise<User> {
-    return userRepository.findOne({where: {id}}).then(user => user);
-}
-
-// ✅ Good: Interface
-interface CreateUserDto {
-    username: string;
-    email: string;
-    password: string;
-}
-
-// ❌ Bad: Type (for object shapes)
-type CreateUserDto = {
-    username: string;
-    email: string;
-    password: string;
-};
-```
-
-### Database
-
-```typescript
-// ✅ Good: Always create migrations
-// 1. Create migration file in src/migrations/
-// 2. Define up() and down() operations
-// 3. Test both directions
-
-// ❌ Bad: Never use synchronize in production
-{
-    synchronize: true  // DON'T DO THIS
-}
-
-// ✅ Good: Timezone-aware dates
-@CreateDateColumn({type: 'datetime', precision: 0, default: () => 'CURRENT_TIMESTAMP'})
-createdAt
-:
-Date;
-```
-
-### Testing
-
-```typescript
-// ✅ Good: Data-driven test
-import {loginTestData} from '../data/controller/authData';
-
-test.each(loginTestData)('$description', async ({input, expected}) => {
-    const result = await login(input);
-    expect(result).toEqual(expected);
-});
-
-// ❌ Bad: Hard-coded test data
-test('logs in user', async () => {
-    const result = await login({username: 'test', password: 'pass123'});
-    expect(result).toBeDefined();
-});
-
-// ✅ Good: Keyword-driven test
-import {loginUser, verifyDashboard} from '../keywords/e2e/authKeywords';
-
-test('successful login shows dashboard', async ({page}) => {
-    await loginUser(page, 'testuser', 'password');
-    await verifyDashboard(page);
-});
-
-// ❌ Bad: Inline test actions
-test('successful login shows dashboard', async ({page}) => {
-    await page.goto('/users/login');
-    await page.fill('input[name="username"]', 'testuser');
-    await page.fill('input[name="password"]', 'password');
-    await page.click('button[type="submit"]');
-    await expect(page).toHaveURL('/users/dashboard');
-});
-```
-
-## Common Tasks
-
-### Adding a New Feature
-
-1. **Plan the feature**:
-    - Identify required database changes
-    - Design the API/controller interface
-    - Plan test coverage
-
-2. **Database changes** (if needed):
-   ```bash
-   # Create migration
-   npm run typeorm migration:create src/migrations/AddFeatureName
-   
-   # Edit migration file
-   # Test migration
-   npm run typeorm migration:run
-   npm run typeorm migration:revert
-   ```
-
-3. **Implement the feature**:
-    - Create/update entities in `src/modules/database/entities/`
-    - Create service layer in module
-    - Create controller endpoints
-    - Add validation and error handling
-
-4. **Write tests** (in order):
-    - Unit tests for business logic
-    - Controller tests for orchestration
-    - Database tests for data operations
-    - E2E tests for user workflows
-
-5. **Update documentation**:
-    - Update README.md if user-facing
-    - Update TESTING.md if new patterns introduced
-    - Add comments for complex logic
-
-### Writing Tests
-
-**Always use the data-driven and keyword-driven approach:**
-
-1. **Create test data**:
-   ```typescript
-   // tests/data/controller/featureData.ts
-   export const createFeatureData = [
-       {
-           description: 'creates feature with valid input',
-           input: { name: 'Test', value: 42 },
-           expected: { id: 'feature-123', name: 'Test', value: 42 },
-       },
-       // More test cases...
-   ];
-   ```
-
-2. **Create/reuse keywords**:
-   ```typescript
-   // tests/keywords/common/controllerKeywords.ts
-   export function setupMock(mockFn: jest.Mock, returnValue: any): void {
-       mockFn.mockResolvedValue(returnValue);
-   }
-   ```
-
-3. **Write the test**:
-   ```typescript
-   // tests/controller/feature.test.ts
-   import { createFeatureData } from '../data/controller/featureData';
-   import { setupMock, verifyResult } from '../keywords/common/controllerKeywords';
-   
-   test.each(createFeatureData)('$description', async (testCase) => {
-       setupMock(service.create, testCase.expected);
-       const result = await controller.create(testCase.input);
-       verifyResult(result, testCase.expected);
-   });
-   ```
-
-### Fixing a Bug
-
-1. **Write a failing test** that reproduces the bug
-2. **Fix the bug** with minimal changes
-3. **Verify the test passes**
-4. **Run full test suite** to ensure no regressions
-5. **Update documentation** if the bug revealed unclear behavior
-
-## Testing Requirements
-
-### Test Coverage
-
-- **Unit tests**: All business logic functions
-- **Controller tests**: All endpoints and validation
-- **Middleware tests**: All authentication and authorization
-- **Database tests**: All CRUD operations and complex queries
-- **E2E tests**: All user-facing workflows
-
-### Test Organization
-
-- Place test files in appropriate directory (`tests/unit/`, `tests/controller/`, etc.)
-- Create test data in `tests/data/<type>/` matching test file name
-- Use or create keywords in `tests/keywords/<type>/`
-- Mock external dependencies (database in unit/controller, OIDC, email)
-
-### E2E Test Specifics
-
-- **Authentication**: Use `loginUser()` keyword, not inline login
-- **Navigation**: Use `navigateToEntityCreatePage()` and similar keywords
-- **Validation**: Use `verifyErrorMessage()`, `verifyFieldRequired()` keywords
-- **Database**: Use `dbKeywords.ts` for token/query helpers
-- **Data**: Externalize ALL constants (URLs, selectors, messages) to data files
-
-## Environment Setup
-
-### Development
-
-```bash
-npm install
-npm run build
-npm run server  # Runs server + client watch
-```
-
-### Testing
-
-**Quick start - run all tests:**
-
-```bash
-npm run test:all
-```
-
-This one command sets up everything and runs all tests (Jest + E2E). Perfect for CI or comprehensive testing.
-
-**Options:**
-
-- `npm run test:all -- --skip-deps` - Skip npm install
-- `npm run test:all -- --skip-build` - Skip building
-- `npm run test:all -- --skip-e2e` - Skip E2E tests
-
-**Individual test commands:**
-
-```bash
-# Jest tests only (fast)
-npm test
-npm run test:quick
-
-# E2E tests only (requires build + database)
-npm run build
-npm run e2e:prepare
-npm run e2e
-```
-
-### Database
-
-Tests use two databases:
-
-- `surveyor_test` - Unit and integration tests
-- `surveyor_e2e` - E2E tests (name must contain 'e2e')
-
-Configuration:
-
-- `tests/.env.test` - Unit/integration test config
-- `.env.e2e` - E2E test config
-
-The `test:all` script automatically sets up and configures both databases.
-
-## CI/CD
-
-The project uses GitHub Actions for CI:
-
-- Runs on push/PR to main branches
-- Sets up MariaDB 10.11
-- Runs all tests (Jest + Playwright)
-- Uploads coverage and test reports
-
-See `.github/workflows/ci.yml` for details.
-
-## Security Considerations
-
-- **Never commit secrets**: Use environment variables
-- **Hash passwords**: Use bcryptjs
-- **Validate input**: Use express-validator
-- **Sanitize output**: Escape user content in views
-- **Update dependencies**: Keep packages current
-- **Review changes**: Run security scans before committing
-
-## Best Practices for AI Agents
-
-1. **Understand before coding**: Read existing code to understand patterns
-2. **Maintain consistency**: Follow existing conventions and styles
-3. **Test thoroughly**: Write tests for all changes
-4. **Document clearly**: Update docs when adding features or patterns
-5. **Ask when unclear**: If requirements are ambiguous, ask for clarification
-6. **Minimize changes**: Make the smallest change that solves the problem
-7. **Verify correctness**: Run linters, tests, and build before committing
-
-## Common Pitfalls
-
-❌ **Don't**:
-
-- Use `synchronize: true` in database config
-- Hard-code test data in test files
-- Duplicate test actions instead of using keywords
-- Skip writing tests
-- Ignore TypeScript errors
-- Commit environment files (`.env`, `.env.e2e`)
-- Mix inline styles/scripts in Pug templates
-- Use `any` type excessively
-
-✅ **Do**:
-
-- Create migrations for schema changes
-- Externalize test data to data files
-- Use keywords for reusable test actions
-- Write tests for all code changes
-- Fix TypeScript errors
-- Use environment variables for config
-- Keep presentation logic in templates, business logic in controllers
-- Use proper TypeScript types
-
-## Getting Help
-
-- **Documentation**: Check README.md, TESTING.md, and this file first
-- **Examples**: Look at existing code for patterns
-- **Tests**: Existing tests show correct usage patterns
-- **Comments**: Code comments explain complex logic
-
-## Agent-Specific Notes
-
-### GitHub Copilot
-
-See [.github/copilot-instructions.md](.github/copilot-instructions.md) for Copilot-specific instructions and patterns.
-
-### Other AI Agents
-
-This file serves as the primary guide. Read it along with:
-
-- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for system design
-- [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) for development workflow
-- [docs/TESTING_GUIDE.md](docs/TESTING_GUIDE.md) for testing patterns
-- Existing code for implementation examples
-
-## Documentation Structure
-
-Surveyor has comprehensive, well-organized documentation:
-
-### For Developers
-
-- **[docs/README.md](docs/README.md)** - Documentation navigation
-- **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)** - System architecture
-- **[docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)** - Development workflow
-- **[docs/TESTING_GUIDE.md](docs/TESTING_GUIDE.md)** - Testing documentation
-- **[docs/TEST_REVIEW.md](docs/TEST_REVIEW.md)** - Test quality review (⭐⭐⭐⭐⭐)
-- **[docs/FRONTEND_TESTING.md](docs/FRONTEND_TESTING.md)** - Frontend testing
-
-### For End Users
-
-- **[docs/user-guide/](docs/user-guide/)** - Complete user documentation
-    - Getting started, dashboard, surveys, events, packing, activities, drivers
-
-### For AI Agents
-
-- **This file** - General AI agent guidance
-- **[.github/copilot-instructions.md](.github/copilot-instructions.md)** - Copilot-specific
-- **[.github/copilot/](..github/copilot/)** - Modular Copilot guidelines
-
-## Contributing Guidelines
-
-When making changes:
-
-1. **Analyze**: Understand the problem and existing code
-2. **Plan**: Outline your approach
-3. **Implement**: Make minimal, focused changes
-4. **Test**: Write/update tests, verify all tests pass
-5. **Document**: Update documentation if needed
-6. **Review**: Check code quality, security, and best practices
-
-## Version Information
-
-- **Node.js**: >= 24
-- **TypeScript**: Latest stable
-- **MariaDB**: >= 10.4
-- **Playwright**: Latest stable
-- **Jest**: Latest stable
-
-For license information, see [README.md](README.md).
+<!--
+documentation-metadata
+audience: AI coding agents; maintainers
+owner: project maintainers
+status: current
+last-verified: 2026-10-03
+verification-baseline: docs-baseline-2026-09-06-d14
+verification-scope: explicit controller-owned checks and pure DBAL/no context-specific service errors; explicit maintainer requirements for human readability, purposeful comments, existing formatting and module reuse, declaration-file contracts, renderer data, and deletion boundaries; non-blocking documentation policy and optional report/test routing; D13 repository-wide agent contract, source precedence, change boundaries, test selection, database safety, documentation rules, and canonical-reference routing; D14 implemented fixed-source in-app help validation and maintained visual-asset rules
+source-anchors: docs/DOCUMENTATION_POLICY.md; README.md; docs/ARCHITECTURE.md; docs/DEVELOPMENT.md; docs/TESTING_GUIDE.md; docs/CONFIGURATION.md; docs/DATABASE.md; docs/OPERATIONS.md; docs/UPGRADING.md; docs/PERMISSIONS_REFERENCE.md; docs/DOCUMENTATION_MIGRATION_STATUS.md; package.json; repository-tree; scripts/check-help-documentation.mjs; docs/HELP_VISUALS.md
+next-review: AI-instruction-or-help-trust-boundary-change
+-->
+
+This is the repository-wide entry point for coding agents. It intentionally contains only durable rules. Current
+commands, versions, paths, architecture, and operating procedures belong in the canonical documents linked below and
+in executable repository configuration, not in duplicated AI summaries.
+
+## Authority and evidence
+
+For repository facts, follow the order defined in the [documentation policy](docs/DOCUMENTATION_POLICY.md):
+
+1. Feature-specific executable behavior and tests, including routes, controllers, services, entities, views, browser
+   code, package scripts, and workflows.
+2. Explicit maintainer or product decisions.
+3. References generated directly from implementation sources.
+4. Canonical maintained user, maintainer, and operator documentation.
+5. AI instruction files, including this one.
+
+The user-requested scope still governs the task. Do not use an AI summary to override current code, tests, an explicit
+decision, or a canonical document. When sources disagree, inspect the affected implementation and record the conflict
+rather than silently choosing the most convenient statement.
+
+Deliberate feature differences are part of the product contract. A transient implementation defect is not. During
+this documentation migration, record such defects once in
+[`docs/documentation-remediation.yml`](docs/documentation-remediation.yml), keep the details in migration-control
+material, and write product documentation for the coherent working contract. Do not spread temporary warnings or
+workarounds through user, operator, maintainer, or AI documentation.
+
+## Start every task by narrowing the scope
+
+1. Read the request and the relevant canonical document from the routing table below.
+2. Inspect the current implementation and tests for the exact feature or boundary being changed.
+3. Check the working tree and preserve unrelated user changes.
+4. Identify affected boundaries: database, authorization, files, UI labels, tests, user help, maintainer guidance,
+   operator procedures, and AI summaries.
+5. Make the smallest coherent change. Do not refactor unrelated code or invent a new architecture while solving a
+   localized task.
+
+A documentation-only task may inspect source and tests but must not alter runtime behavior. The only exception is a
+separately authorized, explicitly targeted change to the in-app help integration itself.
+
+## Canonical routing
+
+| Task | Canonical starting point |
+|---|---|
+| Understand or start the repository | [Project README](README.md) |
+| Understand runtime and module boundaries | [Architecture](docs/ARCHITECTURE.md) |
+| Follow development patterns or add a feature | [Development Guide](docs/DEVELOPMENT.md) |
+| Select, configure, or run tests | [Testing Guide](docs/TESTING_GUIDE.md) |
+| Change settings or authentication configuration | [Configuration Reference](docs/CONFIGURATION.md) |
+| Change entities, migrations, or database operations | [Database and Migrations](docs/DATABASE.md) |
+| Change permissions or administration behavior | [Permission System Reference](docs/PERMISSIONS_REFERENCE.md) |
+| Change production deployment, storage, backup, or recovery | [Production Operations](docs/OPERATIONS.md) and [Upgrading and Rolling Back](docs/UPGRADING.md) |
+| Change end-user behavior or visible labels | [In-app user guides](docs/user-guide/) plus the relevant Pug and browser code |
+| Change documentation structure or trust assumptions | [Documentation Policy](docs/DOCUMENTATION_POLICY.md) |
+| Continue the documentation migration | [Migration Status](docs/DOCUMENTATION_MIGRATION_STATUS.md) and [remediation backlog](docs/documentation-remediation.yml) |
+
+Use `package.json`, runner configuration, workflows, and the repository tree as the authority for current script and
+path inventories. Do not copy dependency versions, test counts, branch lists, or command matrices into AI files.
+
+## Implementation rules
+
+- Follow the neighboring implementation before introducing a new pattern. Surveyor uses practical route, controller,
+  functional database-service, entity, middleware, Pug, and browser-module boundaries described in the architecture
+  guide.
+- Treat human readability, DRY, separation of concerns, a single source of truth, and information hiding as acceptance
+  criteria. Reuse an existing controller, service, or middleware module when its responsibility already fits; keep
+  coherent behavior together instead of adding thin modules or exposing persistence internals to their callers.
+- Preserve strict TypeScript behavior and existing local style. Choose an interface or type alias according to the
+  existing contract; do not apply blanket style slogans that conflict with nearby code.
+- Document nontrivial behavior generously with purposeful comments explaining intent, data flow, constraints, and
+  concurrency or authorization decisions. Keep comments current and make the code understandable to a human maintainer.
+- Apply the same commenting standard to Pug templates and mixins: explain parameters, required render data, conditional
+  branches, shared versus personal state, and the DOM hooks consumed by browser modules. Use unbuffered Pug comments.
+- Prefer descriptive named helpers and straightforward control flow over excessive or nested anonymous functions.
+  Short callbacks are appropriate when they remain easy to follow. Preserve neighboring formatting and avoid unrelated
+  formatting changes.
+- Put shared type-only contracts in `.d.ts` files under `src/types/`, following the existing declaration-file pattern.
+  Keep executable code in `.ts` modules and implementation-only details inside their owning module.
+- Pass optional feature and page state through the renderer's `data` object and explicit Pug mixin arguments.
+  `res.locals` is for established common request infrastructure, not an additional feature-state channel.
+- Keep visible labels, form field names, routes, controller parsing, and user documentation aligned.
+- Enforce authentication, authorization, validation, and ownership on the server. UI visibility is not an authorization
+  boundary.
+- Controllers own business checks, authorization decisions, validation, and context-specific errors. Database
+  services are pure DBAL: queries, locks, transactions, and persistence only. They must not throw `APIError`,
+  `ExpectedError`, or other request/UI-specific errors. When a check depends on locked data, invoke the controller's
+  named operation inside the service-managed transaction; do not move the check into the service or outside the lock.
+- Keep authoritative archival, personal overview visibility, actual hard deletion, and file retention separate.
+  Archiving or restoring must not delete business records or files. Preserve the simple repository deletion in each
+  feature's existing service; do not route permanent deletion through archival coordination helpers.
+- Do not hand-edit or commit generated or ignored outputs. Regenerate them through the repository scripts when a
+  verification step requires them.
+- Never commit credentials, local environment files, uploaded data, reports, or other ignored runtime state.
+
+## One test-selection rule
+
+**Use the cheapest stable test layer that protects the observable behavior; add another layer only when the risk crosses
+that layer's boundary.** Do not require unit, integration, frontend, and E2E coverage for every change.
+
+| Layer | Use it when the behavior requires this boundary |
+|---|---|
+| `tests/unit/` | Isolated production logic with no database, HTTP application, external service, or real browser. |
+| `tests/frontend/` | Browser helpers or DOM behavior that can run with explicit, restored globals under Vitest. |
+| `tests/integration/` | TypeORM persistence, entity relationships, transactions, or selected controller orchestration against the guarded disposable MariaDB schema. |
+| `tests/e2e/` | A critical built-application workflow whose route, middleware, session, rendering, and database integration matter together. |
+
+`npm run test:quick` is the database-free unit-plus-frontend check. `npm test` includes the database-backed integration
+suite. Read the testing guide before running integration or E2E commands because both suites rebuild their selected
+schemas.
+
+Test production behavior rather than test-only helpers or private implementation details. When persistence is the
+behavior under test, use the real TypeORM metadata and disposable integration database instead of repository or core
+service mocks. A narrow replacement at a true external side-effect boundary is acceptable when it keeps the production
+workflow intact.
+
+## One database and migration rule
+
+**A persistent schema change requires the matching entity change and a reviewed migration for existing installations.**
+Use Surveyor's settings-aware package wrappers and the procedures in the database guide. Verify the effective database
+target before every schema-changing command.
+
+Never use schema synchronization, schema drop, or test reset procedures against production, staging, shared
+development data, or any database that is not explicitly disposable. Database-backed tests must use dedicated schemas
+and credentials with no privileges beyond those schemas.
+
+## Documentation rules
+
+- Identify affected end-user, maintainer, operator, and AI documentation. Update it when appropriate or record a
+  follow-up; documentation work must never block application review, CI, merge, release, or deployment.
+- In-app help is task-first: use exact visible labels, give novices a successful shortest path, then include recovery,
+  privacy, role, and advanced details without forcing them into the first-use procedure.
+- Verify labels and available actions against rendered Pug output and browser code rather than copying old prose.
+- The files under `docs/user-guide/` are trusted, release-shipped application content. Use Markdown, keep the required
+  metadata comment, and do not introduce active raw HTML, executable attributes, unsafe URI schemes, or unreviewed
+  imported or generated content.
+- Preserve intentional feature exceptions. Do not infer that a feature implements a capability merely because peer
+  features share middleware, entities, or UI components.
+- Every maintained Markdown file requires the metadata defined by the documentation policy.
+
+Documentation reports are optional and advisory, including strict mode. Never add them as required CI checks,
+application-test assertions against maintained prose, lifecycle hooks, or release prerequisites. Use the reporting
+commands in the documentation policy to retain findings; an advisory exit zero does not mean that every check passed.
+Help security tests must use synthetic fixtures and remain application tests.
+
+## Verification and reporting
+
+Run the smallest focused checks first, followed by the broader checks justified by the affected boundaries. Use exact
+scripts from `package.json`; do not infer that a command prepares databases, builds assets, or supplies credentials
+unless its implementation or canonical documentation says so.
+
+Report what was changed, what was verified, and what could not be executed because a prerequisite was unavailable.
+Never describe an unrun build, migration, restore, or test suite as passed.

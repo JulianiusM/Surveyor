@@ -1,51 +1,32 @@
-import {Column, Entity, JoinColumn, ManyToOne, OneToMany, PrimaryGeneratedColumn, RelationId,} from "typeorm";
-import type {EntityBase} from "../../../../types/UserTypes";
-import {User} from "../user/User";
+/*
+ * Copyright 2026 Julian Malovanij
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+import {Entity, OneToMany,} from "typeorm";
+import {DefaultEntity} from "../abstract/BaseEntity";
 import {SurveyCombination} from "./SurveyCombination";
 import {SurveyResponse} from "./SurveyResponse";
 
 @Entity("surveys", {schema: "surveyor"})
-export class Survey implements EntityBase {
-    @PrimaryGeneratedColumn("uuid", {name: "id"})
-    id!: string;
-
-    @Column("varchar", {name: "title", length: 255})
-    title!: string;
-
-    @Column("text", {name: "description", nullable: true})
-    description?: string | null;
-
-    @Column("varchar", {name: "header_img", length: 255, nullable: true})
-    headerImg?: string | null;
-
-    @Column("timestamp", {
-        name: "created_at",
-        default: () => "CURRENT_TIMESTAMP",
-    })
-    createdAt: Date;
-
-    @Column("timestamp", {
-        name: "updated_at",
-        default: () => "CURRENT_TIMESTAMP",
-    })
-    updatedAt: Date;
-
+export class Survey extends DefaultEntity {
     @OneToMany(
         () => SurveyCombination,
-        (surveyCombinations) => surveyCombinations.survey
+        (surveyCombinations) => surveyCombinations.entity
     )
-    surveyCombinations!: SurveyCombination[];
+    items!: SurveyCombination[];
 
-    @OneToMany(() => SurveyResponse, (surveyResponses) => surveyResponses.survey)
-    surveyResponses!: SurveyResponse[];
-
-    @RelationId((a: Survey) => a.owner)
-    ownerId!: number;
-
-    @ManyToOne(() => User, {
-        onDelete: "CASCADE",
-        onUpdate: "CASCADE",
-    })
-    @JoinColumn([{name: "owner_id", referencedColumnName: "id"}])
-    owner!: User;
+    @OneToMany(() => SurveyResponse, (surveyResponses) => surveyResponses.entity)
+    assignments!: SurveyResponse[];
 }

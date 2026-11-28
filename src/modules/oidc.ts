@@ -1,5 +1,22 @@
+/*
+ * Copyright 2026 Julian Malovanij
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
 import type {Request} from 'express';
 import * as oidc from 'openid-client';
+import {getDefaultProfile} from "../controller/userController";
 import {findOrCreateUserFromOidc} from "./database/services/UserService";
 import {ExpectedError} from "./lib/errors";
 import {persistSession} from "./lib/session";
@@ -98,9 +115,11 @@ export async function callback(req: Request) {
 
     // JIT-provision or load your local user
     // Persist your standard session identity (same model as manual login)
-    req.session.user = await findOrCreateUserFromOidc(issuer, identityClaims, {
+    const user = await findOrCreateUserFromOidc(issuer, identityClaims, {
         linkByEmail: true,
     });
+    req.session.auth = {user};
+    req.session.profile = getDefaultProfile(user.profiles);
 
     // Optionally keep tokens for logout/API calls
     req.session.tokens = {
@@ -113,7 +132,6 @@ export async function callback(req: Request) {
 
     // Clear transient OIDC artifacts
     req.session.oidc = undefined;
-    req.session.guest = undefined;
 
     await persistSession(req.session);
 }
@@ -123,8 +141,8 @@ export async function logout(session: Request['session']) {
     const isOidc = !!session.tokens;
 
     // Clear local session first
-    session.user = undefined;
-    session.guest = undefined;
+    session.auth = undefined;
+    session.profile = undefined;
     session.tokens = undefined;
 
     await persistSession(session);

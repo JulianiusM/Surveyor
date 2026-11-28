@@ -1,68 +1,33 @@
 # Testing Quick Reference
+<!--
+documentation-metadata
+audience: GitHub Copilot; test contributors
+owner: project maintainers
+status: current
+last-verified: 2026-09-06
+verification-baseline: docs-baseline-2026-09-05-d00
+verification-scope: D13 single test-selection rule, current layer boundaries, database warning, and canonical command delegation
+source-anchors: docs/TESTING_GUIDE.md; package.json; vitest.config.mts; playwright.config.ts; tests/; repository-tree
+next-review: none
+-->
 
-For comprehensive testing guidelines, see [TESTING.md](../../TESTING.md).
+**Use the cheapest stable test layer that protects the observable behavior; add another layer only when the risk crosses
+that boundary.** Do not add every layer for every feature.
 
-## Quick Start
+| Layer | Appropriate boundary |
+|---|---|
+| `tests/unit/` | Isolated production logic without a database, HTTP application, external service, or real browser. |
+| `tests/frontend/` | Browser helpers or DOM behavior under Vitest with explicit, restored globals. |
+| `tests/integration/` | TypeORM persistence, relationships, transactions, or selected controller orchestration against a guarded disposable MariaDB schema. |
+| `tests/e2e/` | Critical behavior through the built application, routes, middleware, sessions, rendering, and database together. |
 
-**Run all tests (one command):**
+Read the [Testing Guide](../../docs/TESTING_GUIDE.md) for environment setup, reset safeguards, factories, helpers,
+selectors, coverage, and the current command matrix. `package.json` is the command inventory.
 
-```bash
-npm run test:all
-```
+`npm run test:quick` is database-free. `npm test` includes integration tests and therefore requires the disposable
+integration database. Integration and E2E setup rebuild their selected schemas; never point them at shared or valuable
+data.
 
-This automatically sets up database, builds, and runs all tests (Jest + E2E).
-
-**Run only Jest tests (fast):**
-
-```bash
-npm test
-# or
-npm run test:quick
-```
-
-**Options for test:all:**
-- `--skip-deps` - Skip npm install
-- `--skip-build` - Skip building
-- `--skip-e2e` - Skip E2E tests
-
-## Overview
-
-The project uses **data-driven** and **keyword-driven** testing approaches.
-
-- **Test data** is separated into `tests/data/` directory organized by test type
-- **Test keywords** (reusable actions) are in `tests/keywords/` directory
-- **Test builders** for creating test objects are in `tests/data/builders/`
-
-## Test Organization
-
-- Place unit tests in `tests/unit/`
-- Place controller tests in `tests/controller/`
-- Place middleware tests in `tests/middleware/`
-- Place database integration tests in `tests/database/`
-- Place E2E tests in `tests/e2e/`
-
-## Writing Tests
-
-- **Use data-driven tests**: Externalize test data into data files, use `test.each()` for parameterized tests
-- **Use test keywords**: Leverage reusable keywords from `tests/keywords/` for common operations
-- **Use builders**: Use test data builders from `tests/data/builders/` for creating test objects
-- **Separate concerns**: Test data in `tests/data/`, test logic in test files, test utilities in keywords
-- **Mock wisely**: Mock external dependencies using existing mock utilities in `tests/util/`
-- **Database tests**: Must use the MariaDB test datasource mock
-- **E2E tests**: Must use the `.env.e2e` configuration
-
-## Test Data Guidelines
-
-- Create test data files in `tests/data/<type>/` matching the test file name
-- Export arrays of test cases with descriptive names
-- Include both success and failure scenarios
-- Cover edge cases and boundary conditions
-- Use test builders for complex objects
-
-## Test Keywords Guidelines
-
-- Create keywords in `tests/keywords/<type>/` for reusable test actions
-- Use clear, action-oriented names (create*, verify*, setup*, expect*)
-- Keywords should be composable and single-purpose
-- Return useful data to enable further assertions
-- Handle errors gracefully within keywords
+Test production behavior rather than test-only helpers. Do not replace TypeORM repositories or core services when
+persistence is the subject of the test. Narrow replacements are appropriate only at true external side-effect
+boundaries when they preserve the production workflow being exercised.

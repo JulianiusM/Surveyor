@@ -1,6 +1,22 @@
-import {APIError, ExpectedError} from "../modules/lib/errors";
-import {asyncHandler, asyncParamHandler} from "../modules/lib/asyncHandler";
+/*
+ * Copyright 2026 Julian Malovanij
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
 import {NextFunction, Request, Response, Router} from "express";
+import {asyncHandler, asyncParamHandler} from "../modules/lib/asyncHandler";
+import {APIError, ExpectedError} from "../modules/lib/errors";
 import type {GuestFlowDb} from "../types/UserTypes";
 
 export function apiParamHandler(param: string, router: Router, getById: GuestFlowDb['getById'], entityType: string) {
@@ -20,7 +36,6 @@ export function queryHandler(param: string, router: Router, getById: GuestFlowDb
 export function createPathQueryHandler(param: string, router: Router, getById: GuestFlowDb['getById'], entityName: string, error?: Error) {
     router.use(asyncHandler(async (req: Request, res: Response, next: NextFunction) => {
             if (!req.path.endsWith("/create") && !req.path.endsWith("/duplicate")) {
-                console.log(req.path);
                 return next();
             }
 

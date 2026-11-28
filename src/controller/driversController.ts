@@ -1,4 +1,22 @@
+/*
+ * Copyright 2026 Julian Malovanij
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
 import {Request} from "express";
+import {assertEntityPropertyContext, normalizeBasicProperties} from './entityAdminController';
+import type {BasicEntityPropertyPatch} from '../types/EntityPropertyTypes';
 import Joi from 'joi';
 import {DriversItem} from "../modules/database/entities/drivers/DriversItem";
 import {DriversList} from "../modules/database/entities/drivers/DriversList";
@@ -42,7 +60,7 @@ function preprocessCreate(body: any): Partial<DriversList> {
 
 /*  ---- NEU: alles in einer Transaktion ---- */
 async function createEntity(
-    ownerId: number,
+    ownerId: string,
     listData: Partial<DriversList>
 ) {
     return await driverService.createDriversList(
@@ -62,12 +80,7 @@ async function fetchForView(list: DriversList, req: Request) {
     const items = await driverService.getDriversItems(list.id);
     const session = req.session;
 
-    let assignments: string[] = [];
-    if (session.user) {
-        assignments = await driverService.getDriversAssignmentsForUser(list.id, session.user.id)
-    } else if (session.guest) {
-        assignments = await driverService.getDriversAssignmentsForGuest(list.id, session.guest.id)
-    }
+    const assignments = await driverService.getDriversAssignments(list.id, session.profile!.id)
 
     const assigneeLists = await driverService.getDriversItemAssignees(list.id);
     // Teilnehmer- und Offene-Zähler (ohne required_by_all-Items)
@@ -79,10 +92,8 @@ async function fetchForView(list: DriversList, req: Request) {
         const arr = assigneeLists[it.id] || [];
         arr.forEach((a) => {
             let id;
-            if (a.userId) {
-                id = `u_${a.userId}`;
-            } else if (a.guestId) {
-                id = `g_${a.guestId}`;
+            if (a.profileId) {
+                id = `p_${a.profileId}`;
             } else {
                 id = a.name;
             }
@@ -113,11 +124,8 @@ async function deleteEntity(list: DriversList, session: Request['session']) {
 
 // ---------- API ----------
 // API-specific controllers
-async function updateDescription(id: string, body: any) {
-    const {description} = body;
-    if (description.length > 2000)
-        throw new APIError('Description to long', body, 400)
-    await driverService.updateDriversListDescription(id, description);
+async function updateDescription(id: string, body: any, expectedEventId?: string | null) {
+    await saveProperties(id, normalizeBasicProperties({description: body.description}), expectedEventId);
     return 'Description updated';
 }
 
@@ -129,7 +137,7 @@ async function reorderItems(id: string, order: Array<{ itemId: string; position:
 
 
 async function quickAddItem(list: DriversList, body: any, session: Request['session']) {
-    const {title = '', description = '', max = 1} = body;
+    const {title = '', description = '', maxAssignees = '1'} = body;
     if (!title) throw new APIError('Title required', body, 400);
 
     const last = Number(await driverService.getLastDriversItemNumber(list.id,)) || 0;
@@ -137,14 +145,12 @@ async function quickAddItem(list: DriversList, body: any, session: Request['sess
         id: generateUniqueId(),
         title,
         description,
-        maxAssignees: Number(max) || 1,
+        maxAssignees: Number(maxAssignees) || 1,
         pos: last + 1
     };
 
-    if (session.user) {
-        await driverService.createDriversItemUser(list.id, session.user.id, item);
-    } else if (session.guest) {
-        await driverService.createDriversItemGuest(list.id, session.guest.id, item);
+    if (session.profile) {
+        await driverService.createDriversItem(list.id, session.profile.id, item);
     } else {
         throw new APIError('Not logged in', body, 400);
     }
@@ -201,14 +207,47 @@ async function deleteHeaderImg(entity: EntityBase) {
 
 function getAssignmentAccessMapping() {
     return {
-        assignToUser: (body: any, userId: number) => driverService.assignDriversItemToUser(body.itemId, userId),
-        assignToGuest: (body: any, guestId: string) => driverService.assignDriversItemToGuest(body.itemId, guestId),
-        unassignFromUser: (body: any, userId: number) => driverService.unassignDriversItemUser(body.itemId, userId),
-        unassignFromGuest: (body: any, guestId: string) => driverService.unassignDriversItemGuest(body.itemId, guestId),
+        assign: (body: any, profileId: string) => assignItem(body.itemId, profileId),
+        unassign: (body: any, profileId: string) => driverService.unassignDriversItem(body.itemId, profileId),
     };
 }
 
+/**
+ * Assignment policy belongs to the controller. Check the locked DB snapshot in this order:
+ * absence is a 404, an existing assignment is an idempotent retry, then capacity constrains
+ * a new assignment. The DBAL keeps the item lock until the approved insertion commits.
+ */
+async function assignItem(itemId: string, profileId: string): Promise<void> {
+    await driverService.withDriversAssignmentLock(itemId, profileId, async function assignLocked(manager, item, existing, count) {
+        if (!item) throw new APIError('Drivers item not found', {itemId}, 404);
+        if (existing) return;
+        if (typeof item.maxAssignees === 'number' && count >= item.maxAssignees) {
+            throw new APIError('This driver offer is already full', {itemId}, 409);
+        }
+        await driverService.assignDriversItem(itemId, profileId, manager);
+    });
+}
+
+/**
+ * Both the legacy description route and the property form use this controller boundary.
+ * A parent change after route authorization must reject the whole patch, since permissions
+ * might have come from registration in the old event. Keep that check under the root lock.
+ */
+async function saveProperties(id: string, patch: BasicEntityPropertyPatch, expectedEventId?: string | null): Promise<void> {
+    await driverService.withDriversListLock(id, async function saveLocked(manager, current) {
+        assertEntityPropertyContext(current, expectedEventId);
+        await driverService.updateDriversListProperties(id, patch, manager);
+    });
+}
+
+/** Normalize all submitted fields before acquiring a lock; omitted fields remain unchanged. */
+async function updateProperties(entity: EntityBase, body: unknown) {
+    await saveProperties(entity.id, normalizeBasicProperties(body), entity.eventId ?? null);
+    return 'Properties updated';
+}
+
 export default {
+    updateProperties,
     preprocessCreate,
     createEntity,
     afterCreateItems,

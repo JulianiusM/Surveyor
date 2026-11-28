@@ -1,38 +1,36 @@
-import {Column, Entity, JoinColumn, ManyToOne, PrimaryGeneratedColumn, RelationId} from "typeorm";
+/*
+ * Copyright 2026 Julian Malovanij
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+import {Column, Entity, JoinColumn, ManyToOne, RelationId} from "typeorm";
+import {ParentEntityRelation} from "../abstract/BaseEntity";
+import {UuidEntityItem} from "../abstract/BaseEntityItem";
 import {ActivityPlan} from "./ActivityPlan";
 
 @Entity("activity_plan_text_fields", {schema: "surveyor"})
-export class ActivityPlanTextField {
-    @PrimaryGeneratedColumn("uuid", {name: "id"})
-    id!: string;
-
-    @Column("varchar", {name: "title", length: 255})
-    title!: string;
-
+export class ActivityPlanTextField extends UuidEntityItem implements ParentEntityRelation {
     @Column("text", {name: "text", nullable: true})
     text?: string | null;
 
-    @RelationId((t: ActivityPlanTextField) => t.plan)
-    planId!: string;
+    @RelationId((a: ActivityPlanTextField) => a.entity)
+    entityId!: string;
 
-    @ManyToOne(() => ActivityPlan, (plan) => plan.textFields, {
-        onDelete: "CASCADE",
-        onUpdate: "CASCADE",
-    })
-    @JoinColumn([{name: "plan_id", referencedColumnName: "id"}])
-    plan!: ActivityPlan;
-
-    @Column("timestamp", {
-        name: "created_at",
-        nullable: true,
-        default: () => "CURRENT_TIMESTAMP",
-    })
-    createdAt: Date | null;
-
-    @Column("timestamp", {
-        name: "updated_at",
-        nullable: true,
-        default: () => "CURRENT_TIMESTAMP",
-    })
-    updatedAt: Date | null;
+    @ManyToOne(
+        () => ActivityPlan,
+        {onDelete: "CASCADE", onUpdate: "CASCADE"}
+    )
+    @JoinColumn([{name: "entity_id", referencedColumnName: "id"}])
+    entity!: ActivityPlan;
 }

@@ -1,318 +1,245 @@
-// controller/eventPoolController.ts
-import {differenceInCalendarDays} from "date-fns";
+/*
+ * Copyright 2026 Julian Malovanij
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
 import {Request} from 'express';
-import Joi from 'joi';
-// Invoice pool and invoice workflow handlers extracted from the event controller for clarity and reuse.
 import fs from 'node:fs';
 import path from 'node:path';
 import {Event} from '../modules/database/entities/event/Event';
-import {EventInvoice} from "../modules/database/entities/event/EventInvoice";
-import {EventInvoicePool, InvoicePoolDistributions} from "../modules/database/entities/event/EventInvoicePool";
-import {EventRegistration} from "../modules/database/entities/event/EventRegistration";
 import * as invoiceService from '../modules/database/services/EventInvoiceService';
 import * as eventService from '../modules/database/services/EventService';
 
-import mailer from '../modules/email';
 import {APIError} from '../modules/lib/errors';
-import {formatAmount, normalizeToArray, resolveActorLabel, sanitizeForEmail, toAmount} from '../modules/lib/util';
-import type {ParticipantRow} from "../types/EventTypes";
-import type {InvoicePoolDistribution} from "../types/InvoicePoolTypes";
+import {resolveActorLabel} from '../modules/lib/util';
+import * as poolOperations from '../modules/invoice/poolOperations';
+import * as invoiceOperations from '../modules/invoice/invoiceOperations';
+import {savePoolTakeovers} from '../modules/invoice/takeovers';
+import {
+    preparePoolCreation, preparePoolAssignments, prepareTakeoverRequest, preparePoolSettings,
+    prepareSurchargeRequest, prepareSubmittedInvoice, prepareOrganizerInvoice, prepareInvoiceAcceptance,
+    prepareInvoiceRejection, prepareConfirmedInvoiceChange, prepareCalculationOptions,
+    prepareInvoiceRevision, prepareAcceptedInvoiceRejection, prepareSharesPdfOptions, preparePoolSubmissionState,
+} from '../modules/invoice/requests';
+import {preparePoolCalculation as calculatePoolInputs, buildPoolCalculationPreview} from '../modules/invoice/calculation';
+import {
+    notifyTakeoverChanges, notifySavedInvoiceChange, notifyAcceptedInvoice, notifyClosedInvoice,
+    notifyRejectedInvoice, notifyShareSettlement, notifySubmittedInvoice, notifyPoolShareSettlements,
+} from '../modules/invoice/notifications';
+import {getInvoiceProofPath} from '../modules/invoice/proofs';
+import {assertInvoiceSharesExportable} from '../modules/invoice/validation';
+import {invoiceText} from '../modules/invoice/wording';
+import {invoiceSettledShareNotice} from '../modules/invoice/presentation';
+import type {InvoiceSharesPdfData} from '../types/InvoicePoolTypes';
 import type {PermBundle} from '../types/PermissionTypes';
 
-// Remove stored invoice proofs once the event has been finished for more than six months.
-export async function purgeExpiredProofs(pool: Awaited<ReturnType<typeof invoiceService.getPoolWithInvoices>> | null) {
-    if (!pool?.event?.endDate || !pool.invoices?.length) return;
-    // Parse endDate and add 6 months for expiry check
-    const endDate = new Date(pool.event.endDate);
-    if (Number.isNaN(endDate.getTime())) return; // Invalid date format, skip expiry logic
-    const expiry = new Date(endDate);
-    expiry.setMonth(expiry.getMonth() + 6);
-    if (new Date() < expiry) return;
-    const expiredInvoices = pool.invoices.filter((inv) => !!inv.proofPath);
-    if (!expiredInvoices.length) return;
-    await invoiceService.clearInvoiceProofs(expiredInvoices);
-}
-
 // Resolve the registration ID for the current actor so validation stays localized.
+/** Resolve authenticated event membership for ownership-sensitive invoice operations. */
 async function getActorRegistrationId(event: Event, session: Request['session']) {
-    let registration = null;
-    if (session.user) {
-        registration = await eventService.getRegistrationFor({userId: session.user.id}, event.id);
-    } else if (session.guest) {
-        registration = await eventService.getRegistrationFor({guestId: session.guest.id}, event.id)
-    }
+    if (!session.profile) return undefined;
+
+    const registration = await eventService.getRegistrationFor(session.profile.id, event.id);
     return registration?.id;
 }
 
-// Pull the pool and ensure it belongs to the current event, purging expired proofs on access.
+// Pull the pool and ensure it belongs to the current event.
+/** Load a pool within the current event before invoking any feature operation. */
 async function ensurePool(event: Event, poolId: string) {
     const pool = await invoiceService.getPoolWithInvoices(poolId);
     if (pool?.event.id !== event.id) {
-        throw new APIError('Pool not found', {}, 404);
+        throw new APIError(invoiceText('poolNotFound'), {}, 404);
     }
-    await purgeExpiredProofs(pool);
     return pool;
 }
 
 // Verify a registration is currently allowed in the pool so surcharge updates cannot target removed participants.
+/** Reject an adjustment for a registration outside the requested pool. */
 async function assertRegistrationAllowed(pool: Awaited<ReturnType<typeof ensurePool>>, registrationId: number) {
     const assignedIds = pool.assignAll
         ? (await eventService.getRegistrationsForEvent(pool.event.id)).map((r) => r.id)
         : pool.assignments.map((a) => a.registrationId);
-    if (!assignedIds.includes(registrationId)) throw new APIError('Participant not assigned to this pool', {}, 400);
+    if (!assignedIds.includes(registrationId)) throw new APIError(invoiceText('participantNotAssignedToThisPool'), {}, 400);
 }
 
 // Create a new invoice pool with optional default/assign-all behavior and explicit participant list.
-async function createInvoicePool(event: Event, body: any) {
-    const schema = Joi.object({
-        name: Joi.string().max(255).required(),
-        description: Joi.string().allow('').optional(),
-        isDefault: Joi.alternatives().try(Joi.boolean(), Joi.string().valid('on', '')).default(false),
-        assignAll: Joi.alternatives().try(Joi.boolean(), Joi.string().valid('on', '')).default(false),
-        subtractPersonalInvoices: Joi.alternatives().try(Joi.boolean(), Joi.string().valid('on', '')).default(true),
-        registrations: Joi.alternatives().try(
-            Joi.array().items(Joi.number().integer()),
-            Joi.number().integer(),
-        ).optional(),
-        distribution: Joi.string().valid(...InvoicePoolDistributions).required(),
-    });
-    const {error, value} = schema.validate(body, {abortEarly: false, allowUnknown: true});
-    if (error) throw new APIError(error.message, body, 400);
-
-    // Default pools auto-attach to future participants without forcing current pools to be "assign all".
-    const isDefault = value.isDefault === true || value.isDefault === 'on';
-    const assignAll = value.assignAll === true || value.assignAll === 'on';
-    const subtractPersonalInvoices = value.subtractPersonalInvoices === true || value.subtractPersonalInvoices === 'on';
-    const regIdsRaw = normalizeToArray(value.registrations);
-    const allowedIds = (await eventService.getRegistrationsForEvent(event.id)).map((r) => r.id);
-    const regIds = assignAll ? allowedIds : regIdsRaw.filter((id: number) => allowedIds.includes(Number(id))).map(Number);
-
-    return invoiceService.createPool(
-        event.id,
-        value.name,
-        value.description,
-        value.distribution,
-        isDefault,
-        assignAll,
-        subtractPersonalInvoices,
-        regIds,
-    );
+/** Orchestrate validated pool creation using current event registrations and the existing DBAL. */
+async function createInvoicePool(event: Event, body: unknown) {
+    // Load event membership once; the request module normalizes only registrations from that event.
+    const registrations = await eventService.getRegistrationsForEvent(event.id);
+    const value = preparePoolCreation(body, registrations);
+    // Persist the validated creation plan through the existing DBAL entry point.
+    return invoiceService.createPool(event.id, value.name, value.description, value.distribution,
+        value.isDefault, value.assignAll, value.subtractPersonalInvoices, value.registrationIds,
+        value.sendCalculationEmails, value.roundUpShares, value.status);
 }
 
+/** Normalize pool settings and delegate the locked input update. */
 async function updatePoolSettings(event: Event, poolId: string, body: any) {
     await ensurePool(event, poolId);
 
-    const schema = Joi.object({
-        description: Joi.string().allow('').optional(),
-        distribution: Joi.string().valid(...InvoicePoolDistributions).required(),
-    });
-    const {error, value} = schema.validate(body, {abortEarly: false, allowUnknown: true});
-    if (error) throw new APIError(error.message, body, 400);
+    const value = preparePoolSettings(body);
 
-    await invoiceService.updatePoolSettings(poolId, value.distribution, value.description);
+    await poolOperations.saveInvoicePoolSettings(poolId, value.distribution, value.description,
+        value.sendCalculationEmails === undefined ? undefined : value.sendCalculationEmails === true || value.sendCalculationEmails === 'on',
+        value.roundUpShares === undefined ? undefined : value.roundUpShares === true || value.roundUpShares === 'on');
 }
 
-// Update pool assignments before closure, respecting default/assign-all toggles and allowed participants.
-async function updatePoolAssignments(event: Event, poolId: string, body: any, allowClosed = false) {
-    const pool = await ensurePool(event, poolId);
-    if (pool.status === 'CLOSED' && !allowClosed) throw new APIError('Pool is closed', body, 400);
-    const isDefault = body.isDefault === true || body.isDefault === 'on';
-    const assignAll = body.assignAll === true || body.assignAll === 'on';
-    const subtractPersonalInvoices = body.subtractPersonalInvoices === undefined
-        ? pool.subtractPersonalInvoices
-        : body.subtractPersonalInvoices === true || body.subtractPersonalInvoices === 'on';
-    const regIdsRaw = normalizeToArray(body.registrations);
-    const exemptIdsRaw = normalizeToArray(body.exemptions);
-    const allowedIds = (await eventService.getRegistrationsForEvent(event.id)).map((r) => r.id);
-    const regIds = assignAll ? allowedIds : regIdsRaw.map(Number).filter((id: number) => allowedIds.includes(id));
-    const exemptIds = exemptIdsRaw.map(Number).filter((id: number) => allowedIds.includes(id));
-    await invoiceService.updateAssignments(poolId, isDefault, assignAll, subtractPersonalInvoices, regIds, exemptIds);
+/** Orchestrate an explicit change between the two uncalculated pool states within the requested event. */
+async function changePoolSubmissionState(event: Event, poolId: string, body: unknown): Promise<void> {
+    // Resolve event ownership before delegating any lifecycle write; UI confirmation is not an authorization boundary.
+    await ensurePool(event, poolId);
+    const value = preparePoolSubmissionState(body);
+    // The operation repeats lifecycle and revision checks under the same pool lock used by submissions and calculation.
+    await poolOperations.savePoolSubmissionState(poolId, value.status, value.expectedRevision);
 }
 
-// Create a participant-specific surcharge that will be factored in during pool closure.
-async function addPoolSurcharge(event: Event, poolId: string, body: any, allowClosed = false) {
+// Save calculation inputs independently; closed pools keep their shares until recalculation.
+/** Normalize current event membership and delegate assignment, factor, and exemption changes. */
+async function updatePoolAssignments(event: Event, poolId: string, body: any) {
+    // Confirm event ownership before using current registration data to interpret assignment fields.
     const pool = await ensurePool(event, poolId);
-    if (pool.status === 'CLOSED' && !allowClosed) throw new APIError('Pool is closed', body, 400);
-    const schema = Joi.object({
-        registrationId: Joi.number().integer().required(),
-        amount: Joi.number().positive().required(),
-        note: Joi.string().required(),
-        subtractFromPool: Joi.alternatives().try(Joi.boolean(), Joi.string().valid('on', '')).default(true),
-    });
-    const {error, value} = schema.validate(body, {abortEarly: false, allowUnknown: true});
-    if (error) throw new APIError(error.message, body, 400);
+    const registrations = await eventService.getRegistrationsForEvent(event.id);
+    const value = preparePoolAssignments(pool, body, registrations);
+    // Membership-dependent checks repeat under the root lock inside the domain operation.
+    await poolOperations.saveInvoicePoolAssignments(poolId, value.isDefault, value.assignAll,
+        value.subtractPersonalInvoices, value.registrationIds, value.exemptIds, value.participantFactors);
+}
+
+// Signed adjustments are applied after the weighted base split.
+/** Validate a signed adjustment and delegate its locked persistence. */
+async function addPoolSurcharge(event: Event, poolId: string, body: any) {
+    const pool = await ensurePool(event, poolId);
+    const value = prepareSurchargeRequest(body);
 
     const registrationId = Number(value.registrationId);
     const cleanedNote = (value.note as string).trim();
-    if (!cleanedNote) throw new APIError('Note is required', body, 400);
+    if (!cleanedNote) throw new APIError(invoiceText('noteIsRequired'), body, 400);
     await assertRegistrationAllowed(pool, registrationId);
     const subtractFromPool = value.subtractFromPool === true || value.subtractFromPool === 'on';
-    await invoiceService.addSurcharge(poolId, registrationId, Number(value.amount), cleanedNote, subtractFromPool);
+    await poolOperations.savePoolSurcharge(poolId, registrationId, Number(value.amount), cleanedNote, subtractFromPool);
 }
 
-// Remove a surcharge so admins can correct mistakes before the pool closes.
+// Remove an adjustment, invalidating previously calculated shares when necessary.
+/** Check event ownership before delegating an idempotent adjustment deletion. */
 async function removePoolSurcharge(event: Event, poolId: string, surchargeId: string) {
     await ensurePool(event, poolId);
-    await invoiceService.removeSurcharge(poolId, Number(surchargeId));
-}
-
-// Send both payer and beneficiary emails when takeover mappings change, including the actor for traceability.
-async function notifyTakeoverChanges(
-    event: Event,
-    pool: Awaited<ReturnType<typeof ensurePool>>,
-    changes: {
-        added: { payerId: number; beneficiaryId: number }[];
-        removed: { payerId: number; beneficiaryId: number }[]
-    },
-    actorLabel: string,
-) {
-    if ((!changes.added?.length) && (!changes.removed?.length)) return;
-    const participants = await eventService.getEventParticipants(event.id);
-    const map = new Map(participants.map((p) => [p.id, p]));
-    const queue = new Map<string, string[]>();
-    const enqueue = (email?: string | null, message?: string) => {
-        if (!email || email === '—' || !message) return;
-        const existing = queue.get(email) || [];
-        existing.push(message);
-        queue.set(email, existing);
-    };
-
-    for (const add of changes.added || []) {
-        const payer = map.get(add.payerId);
-        const beneficiary = map.get(add.beneficiaryId);
-        const beneficiaryName = beneficiary?.name || `participant #${add.beneficiaryId}`;
-        const payerName = payer?.name || `Participant #${add.payerId}`;
-        enqueue(
-            payer?.email,
-            `You are now covering ${beneficiaryName} in pool "${pool.name}" (set by ${actorLabel}).`,
-        );
-        enqueue(
-            beneficiary?.email,
-            `${payerName} will now pay your share in pool "${pool.name}" (set by ${actorLabel}).`,
-        );
-    }
-
-    for (const remove of changes.removed || []) {
-        const payer = map.get(remove.payerId);
-        const beneficiary = map.get(remove.beneficiaryId);
-        const beneficiaryName = beneficiary?.name || `participant #${remove.beneficiaryId}`;
-        const payerName = payer?.name || `Participant #${remove.payerId}`;
-        enqueue(
-            payer?.email,
-            `You are no longer covering ${beneficiaryName} in pool "${pool.name}" (updated by ${actorLabel}).`,
-        );
-        enqueue(
-            beneficiary?.email,
-            `${payerName} will no longer pay your share in pool "${pool.name}" (updated by ${actorLabel}).`,
-        );
-    }
-
-    queue.forEach((messages, email) => {
-        void mailer.sendEmail(email, 'Invoice takeovers updated', messages.join('\n'));
-    });
+    await poolOperations.deletePoolSurcharge(poolId, Number(surchargeId));
 }
 
 // Update takeover mappings from either participants or administrators, respecting the "covered participants cannot cover others" rule.
+/** Save authorized coverage inputs, notifying immediately only while no calculation has been saved. */
 async function updateTakeovers(event: Event, poolId: string, body: any, session: Request['session'], allowReassign: boolean) {
+    // Request authorization and membership are explicit inputs to the takeover business module.
     const pool = await ensurePool(event, poolId);
-    const schema = Joi.object({
-        payerId: Joi.number().integer().optional(),
-        beneficiaries: Joi.alternatives().try(Joi.array().items(Joi.number().integer()), Joi.number().integer()).default([]),
-    });
-    const {error, value} = schema.validate(body, {abortEarly: false, allowUnknown: true});
-    if (error) throw new APIError(error.message, body, 400);
-
-    const actorRegistrationId = await getActorRegistrationId(event, session);
-    const payerId = value.payerId ? Number(value.payerId) : actorRegistrationId;
-    if (!payerId) throw new APIError('Must be registered to manage takeovers', body, 401);
-    if (!allowReassign && actorRegistrationId && payerId !== actorRegistrationId) {
-        throw new APIError('Not allowed to assign takeovers for other participants', body, 403);
+    const registrations = await eventService.getRegistrationsForEvent(event.id);
+    const actorId = await getActorRegistrationId(event, session);
+    const value = prepareTakeoverRequest(pool, body, registrations, actorId, allowReassign);
+    // Commit the input diff first. The locked result distinguishes applied planning changes from
+    // closed-pool edits, which leave the saved shares and applied coverage pending recalculation.
+    const changes = await savePoolTakeovers(poolId, value.payerId, value.beneficiaryIds, allowReassign);
+    if (!changes.applied || (!changes.added.length && !changes.removed.length)) return;
+    // Notify only applied changes after commit; mail failures cannot undo their persisted inputs.
+    try {
+        const participants = await eventService.getEventParticipants(event.id);
+        await notifyTakeoverChanges(event, pool, changes, resolveActorLabel(session), participants);
+    } catch (error) {
+        console.error(invoiceText('takeoverNotificationFailed'), error);
     }
-
-    let beneficiaries: number[] = [];
-    if (Array.isArray(value.beneficiaries)) {
-        beneficiaries = value.beneficiaries.map(Number);
-    } else if (value.beneficiaries) {
-        beneficiaries = [Number(value.beneficiaries)];
-    }
-
-    const allowedIds = pool.assignAll
-        ? (await eventService.getRegistrationsForEvent(event.id)).map((r) => r.id)
-        : pool.assignments.map((a) => a.registration.id);
-    if (!allowedIds.includes(payerId)) throw new APIError('Payer is not part of this pool', body, 400);
-
-    const normalizedBeneficiaries: number[] = Array.from(new Set(beneficiaries)).filter(
-        (id) => allowedIds.includes(id) && id !== payerId,
-    );
-    const existing = pool.takeovers || [];
-    const payerCovered = existing.some((t) => t.beneficiaryRegistrationId === payerId);
-    if (payerCovered && normalizedBeneficiaries.length) {
-        throw new APIError('Participants whose share is taken over cannot cover others', body, 400);
-    }
-
-    const blockedBeneficiaries = existing.filter((t) => normalizedBeneficiaries.includes(t.payerRegistrationId));
-    if (blockedBeneficiaries.length) {
-        throw new APIError('A participant being covered cannot take over other shares. Clear their takeovers first.', body, 400);
-    }
-
-    const conflicting = existing.filter(
-        (t) => normalizedBeneficiaries.includes(t.beneficiaryRegistrationId) && t.payerRegistrationId !== payerId,
-    );
-    if (conflicting.length && !allowReassign) {
-        throw new APIError('One or more participants are already covered by someone else', body, 400);
-    }
-
-    const changes = await invoiceService.updateTakeovers(poolId, payerId, normalizedBeneficiaries, allowReassign);
-    await notifyTakeoverChanges(event, pool, changes, resolveActorLabel(session));
 }
 
 // Validate and submit a new invoice with its proof file attached.
+/** Coordinate participant eligibility, proof attribution, locked submission, and a post-commit receipt. */
 async function submitInvoice(event: Event, poolId: string, body: any, session: Request['session'], file?: Express.Multer.File | undefined) {
+    // Resolve authenticated membership before normalizing invoice fields and checking this pool's eligibility.
     const regId = await getActorRegistrationId(event, session);
-    if (!regId) throw new APIError('Must be registered to submit', body, 401);
-    const schema = Joi.object({
-        amount: Joi.number().positive().required(),
-        description: Joi.string().allow('').optional(),
-    });
-    const {error, value} = schema.validate(body, {abortEarly: false, allowUnknown: true});
-    if (error) throw new APIError(error.message, body, 400);
+    if (!regId) throw new APIError(invoiceText('mustBeRegisteredToSubmit'), body, 401);
+    const value = prepareSubmittedInvoice(body);
+
     const pool = await ensurePool(event, poolId);
-    if (pool.status === 'CLOSED') throw new APIError('Pool is closed', body, 400);
-    const isAssigned = pool.assignAll || pool.isDefault || pool.assignments?.some((a) => a.registration.id === regId);
-    if (!isAssigned) throw new APIError('Not allowed for this pool', body, 403);
-    if (!file) throw new APIError('A proof image or PDF is required', body, 400);
+    if (pool.status !== 'OPEN') throw new APIError(invoiceText('poolIsClosedForInvoiceSubmissions'), body, 400);
+    const isAssigned = pool.assignAll || pool.assignments?.some((a) => a.registration.id === regId);
+    if (!isAssigned) throw new APIError(invoiceText('notAllowedForThisPool'), body, 403);
+    // Participant uploads keep their established mandatory proof and accepted MIME types.
+    if (!file) throw new APIError(invoiceText('proofRequired'), body, 400);
     const isValidProof = file.mimetype === 'application/pdf' || file.mimetype.startsWith('image/');
     if (!isValidProof) {
         // Clean up unexpected uploads immediately to avoid orphan files
         void fs.promises.unlink(file.path).catch(() => undefined);
-        throw new APIError('Unsupported proof type', body, 400);
+        throw new APIError(invoiceText('unsupportedProofType'), body, 400);
     }
+    // Give the locked operation a portable proof descriptor; only a successful save can produce a receipt.
     const proofPath = path.relative(process.cwd(), file.path);
-    await invoiceService.submitInvoice(poolId, regId, value.amount, value.description || null, {
+    const invoiceId = await invoiceOperations.persistSubmittedInvoice(poolId, regId, value.amount, value.description || null, {
         path: proofPath,
         originalName: file.originalname,
         mimeType: file.mimetype,
     });
-}
-
-// Approve an invoice and notify the submitter with actor context.
-async function approveInvoice(event: Event, poolId: string, invoiceId: string, session: Request['session']) {
-    const pool = await ensurePool(event, poolId);
-    const invoice = await invoiceService.getInvoiceWithRegistration(poolId, Number(invoiceId));
-    if (!invoice) throw new APIError('Invoice not found', {}, 404);
-    await invoiceService.approveInvoice(poolId, Number(invoiceId));
-    const email = invoice.registration.user?.email || invoice.registration.guest?.email;
-    if (email) {
-        const actor = resolveActorLabel(session);
-        void mailer.sendEmail(
-            email,
-            'Invoice approved',
-            `Your invoice for pool "${sanitizeForEmail(pool.name)}" has been approved by ${actor}.`,
-        );
+    // Load persisted attribution after commit and prepare the receipt independently of SMTP delivery.
+    try {
+        const invoice = await invoiceService.getInvoiceWithRegistration(poolId, invoiceId);
+        notifySubmittedInvoice(event, pool, invoice, value);
+    } catch (error) {
+        console.error(invoiceText('receiptPreparationFailed'), error);
     }
 }
 
+// Organizers can enter a shared pool cost without becoming an event participant.
+/** Coordinate an accepted organizer expense and clean a rejected request’s optional upload. */
+async function addOrganizerInvoice(event: Event, poolId: string, body: any, session: Request['session'], file?: Express.Multer.File) {
+    // Organizers may record an accepted pool cost without registering, using optional bounded proof input.
+    try {
+        if (!session.profile?.id) throw new APIError(invoiceText('logInToRecordAPoolCost'), {}, 401);
+        await ensurePool(event, poolId);
+        const value = prepareOrganizerInvoice(body);
+        if (file && !['application/pdf', 'image/jpeg', 'image/png', 'image/gif'].includes(file.mimetype)) {
+            throw new APIError(invoiceText('unsupportedProofType'), {}, 400);
+        }
+        // Preserve the organizer recorder separately from optional paid-by attribution. The existing domain operation
+        // repeats participant eligibility under the pool lock; absent attribution retains the shared-cost behavior.
+        return await invoiceOperations.persistOrganizerInvoice(poolId, session.profile.id, value.amount, value.description, file ? {
+            path: path.relative(process.cwd(), file.path), originalName: file.originalname, mimeType: file.mimetype,
+        } : null, value.registrationId);
+    } catch (error) {
+        // A rejected cost must not leave its newly uploaded optional proof orphaned.
+        if (file) await fs.promises.unlink(file.path).catch(() => undefined);
+        throw error;
+    }
+}
+
+// Accept an invoice, preserve optional organizer corrections, and notify the submitter.
+/** Normalize organizer corrections and notify only a successfully committed acceptance. */
+async function approveInvoice(
+    event: Event,
+    poolId: string,
+    invoiceId: string,
+    body: any,
+    session: Request['session'],
+) {
+    const pool = await ensurePool(event, poolId);
+    // Load the pool-scoped record for ownership checks and the post-commit notification context.
+    const invoice = await invoiceService.getInvoiceWithRegistration(poolId, Number(invoiceId));
+    if (!invoice) throw new APIError(invoiceText('invoiceNotFound'), {}, 404);
+    if (invoice.status !== 'NEW') throw new APIError(invoiceText('onlyInvoicesAwaitingReviewCanBeAccepted'), body, 409);
+    const {correctedAmount, correctedDescription} = prepareInvoiceAcceptance(body);
+    // Repeat the review decision under the root lock; notify only the request that wins the transition.
+    const accepted = await invoiceOperations.acceptSavedInvoice(poolId, Number(invoiceId), {correctedAmount, correctedDescription});
+    if (!accepted) throw new APIError(invoiceText('invoiceWasAlreadyReviewedReloadToSeeTheSaved'), {}, 409);
+    notifyAcceptedInvoice(event, pool, invoice, correctedAmount, correctedDescription, session);
+}
+
 // Close an approved invoice and inform the creator who performed the action.
+/** Authorize invoice closure by its submitter or an organizer and notify after the locked transition. */
 async function closeInvoice(
     event: Event,
     poolId: string,
@@ -322,362 +249,243 @@ async function closeInvoice(
     allowManageOverride = true,
 ) {
     const pool = await ensurePool(event, poolId);
+    // Load the pool-scoped record for ownership checks and the post-commit notification context.
     const invoice = await invoiceService.getInvoiceWithRegistration(poolId, Number(invoiceId));
-    if (!invoice) throw new APIError('Invoice not found', {}, 404);
+    if (!invoice) throw new APIError(invoiceText('invoiceNotFound'), {}, 404);
+    if (invoice.status === 'CLOSED') return;
+    if (invoice.status !== 'APPROVED') {
+        throw new APIError(invoiceText('invoicesMustBeAcceptedBeforeClosing'), {}, 400);
+    }
+    // Closing may be performed by the submitter or an authorized organizer; self-close forbids the override.
     const actorRegId = await getActorRegistrationId(event, session);
     const canManage = allowManageOverride && (permData?.entity?.has('MANAGE_ASSIGNMENTS') ?? false);
-    const isSubmitter = actorRegId === invoice.registration.id;
+    const isSubmitter = actorRegId !== undefined && actorRegId === invoice.registrationId;
     if (!canManage && !isSubmitter) {
-        throw new APIError('You can only close your own approved invoices, unless you are an administrator.', {}, 403);
+        throw new APIError(invoiceText('youCanOnlyCloseYourOwnAcceptedInvoicesUnless'), {}, 403);
     }
-    if (!canManage && invoice.status !== 'APPROVED') {
-        throw new APIError('Invoices must be approved before closing', {}, 400);
-    }
-
-    await invoiceService.closeInvoice(poolId, Number(invoiceId));
-    const email = invoice.registration.user?.email || invoice.registration.guest?.email;
-    if (email) {
-        const actor = resolveActorLabel(session);
-        void mailer.sendEmail(
-            email,
-            'Invoice closed',
-            `Your invoice for pool "${sanitizeForEmail(pool.name)}" has been marked as closed by ${actor}.`,
-        );
-    }
+    // The domain retains the accepted cost and treats an already closed row idempotently.
+    const closed = await invoiceOperations.closeSavedInvoice(poolId, Number(invoiceId));
+    if (!closed) return;
+    notifyClosedInvoice(event, pool, invoice, session);
 }
 
-// Decline an invoice and include actor attribution in the notification.
-async function declineInvoice(event: Event, poolId: string, invoiceId: string, session: Request['session']) {
-    await ensurePool(event, poolId);
-    // Delete and then notify from the controller to keep business rules centralized
-    const email = await invoiceService.declineInvoice(poolId, Number(invoiceId));
-    if (email) {
-        const actor = resolveActorLabel(session);
-        void mailer.sendEmail(
-            email,
-            'Invoice declined',
-            `Your invoice submission was declined by ${actor}.`,
-        );
-    }
-}
-
-type CalculationDto = {
-    pool: EventInvoicePool,
-    targetRegistrations: EventRegistration[],
-    individualCosts: Map<number, { total: number, days?: number }>,
-    exemptIds: Set<number>,
-    surchargeMap: Map<number, { amount: number; note: string }[]>,
-    invoiceCreditMap: Map<number, number>,
-    takeoverMap: Map<number, number>,
-    participantMap: Map<string | number, ParticipantRow>
-}
-
-// Close a pool by distributing approved invoice totals, surcharges, and takeovers into payer shares.
-async function closePool(event: Event, poolId: string, body: any = {}, session?: Request['session']) {
+// Reject an invoice without deleting its audit history or proof.
+/** Normalize a rejection reason and notify only a successfully committed review decision. */
+async function declineInvoice(
+    event: Event,
+    poolId: string,
+    invoiceId: string,
+    body: any,
+    session: Request['session'],
+) {
     const pool = await ensurePool(event, poolId);
-    if (pool.status === 'CLOSED') return;
+    // Load the pool-scoped record for ownership checks and the post-commit notification context.
+    const invoice = await invoiceService.getInvoiceWithRegistration(poolId, Number(invoiceId));
+    if (!invoice) throw new APIError(invoiceText('invoiceNotFound'), {}, 404);
+    if (invoice.status !== 'NEW') throw new APIError(invoiceText('onlyInvoicesAwaitingReviewCanBeRejected'), body, 409);
+    const value = prepareInvoiceRejection(body);
 
-    // Include all invoices whose status is not 'NEW' (APPROVED, CLOSED, etc.)
-    // This is required for pool closing logic, as all non-NEW invoices must be processed.
-    const approvedInvoices = (pool.invoices || []).filter((inv) => inv.status !== 'NEW');
+    // The locked decision retains invoice evidence and excludes this cost; notification follows successful commit.
+    const declined = await invoiceOperations.rejectSavedInvoice(poolId, Number(invoiceId), value.rejectionReason);
+    if (!declined) throw new APIError(invoiceText('invoiceWasAlreadyReviewedReloadToSeeTheSaved'), {}, 409);
+    notifyRejectedInvoice(event, pool, invoice, value.rejectionReason, session);
+}
 
-    // Pull full participant list once so we can reuse it for lookups and notifications
+/** Coordinate a revision-checked correction while retaining submitted invoice evidence. */
+async function reviseInvoice(event: Event, poolId: string, invoiceId: string, body: any, session: Request['session']) {
+    const value = prepareInvoiceRevision(body);
+    const pool = await ensurePool(event, poolId);
+    // Load the pool-scoped record for ownership checks and the post-commit notification context.
+    const invoice = await invoiceService.getInvoiceWithRegistration(poolId, Number(invoiceId));
+    if (!invoice) throw new APIError(invoiceText('invoiceNotFound'), {}, 404);
+    // Delegate the revision-checked mutation, then describe its committed result to the saved contact.
+    const saved = await invoiceOperations.reviseSavedInvoice(poolId, Number(invoiceId), {
+        correctedAmount: value.correctedAmount, correctedDescription: value.correctedDescription || null,
+    }, value);
+    notifySavedInvoiceChange(event, pool, invoice, saved, 'corrected', session);
+}
+
+/** Coordinate a revision-checked removal from calculated costs without deleting history. */
+async function rejectAcceptedInvoice(event: Event, poolId: string, invoiceId: string, body: any, session: Request['session']) {
+    const value = prepareAcceptedInvoiceRejection(body);
+    const pool = await ensurePool(event, poolId);
+    // Load the pool-scoped record for ownership checks and the post-commit notification context.
+    const invoice = await invoiceService.getInvoiceWithRegistration(poolId, Number(invoiceId));
+    if (!invoice) throw new APIError(invoiceText('invoiceNotFound'), {}, 404);
+    // Delegate the revision-checked mutation, then describe its committed result to the saved contact.
+    const saved = await invoiceOperations.rejectAcceptedSavedInvoice(poolId, Number(invoiceId), value.rejectionReason, value);
+    notifySavedInvoiceChange(event, pool, invoice, saved, 'rejected', session);
+}
+
+/** Coordinate an authenticated submitter’s revision-checked withdrawal before review. */
+async function retractInvoice(event: Event, poolId: string, invoiceId: string, body: any, session: Request['session']) {
+    if (!session.profile?.id) throw new APIError(invoiceText('logInToRetractYourInvoice'), {}, 401);
+    const value = prepareConfirmedInvoiceChange(body);
+    const pool = await ensurePool(event, poolId);
+    // Load the pool-scoped record for ownership checks and the post-commit notification context.
+    const invoice = await invoiceService.getInvoiceWithRegistration(poolId, Number(invoiceId));
+    if (!invoice) throw new APIError(invoiceText('invoiceNotFound'), {}, 404);
+    // Delegate the revision-checked mutation, then describe its committed result to the saved contact.
+    const saved = await invoiceOperations.retractSavedInvoice(poolId, Number(invoiceId), session.profile.id, value);
+    notifySavedInvoiceChange(event, pool, invoice, saved, 'retracted', session);
+}
+
+/** Load calculation inputs and return the shared module’s read-only preview. */
+async function previewPool(event: Event, poolId: string) {
+    // Hydrate one authorized pool and its event participants, then return the domain's read-only DTO.
+    const pool = await ensurePool(event, poolId);
     const participants = await eventService.getEventParticipants(event.id);
-    const participantMap = new Map(participants.map((p) => [p.id, p]));
-
-    // Gather target registrations before handing persistence back to the service
-    const targetRegistrations = pool.assignAll
-        ? await eventService.getRegistrationsForEvent(event.id)
-        : pool.assignments.map((a) => a.registration);
-    if (!targetRegistrations.length) throw new APIError('No participants assigned to this pool', {}, 400);
-
-    const targetIds = new Set(targetRegistrations.map((r) => r.id));
-    const exemptIds = new Set((pool.assignments || []).filter((a) => a.isExempt).map((a) => a.registrationId));
-    const billableRegistrations = targetRegistrations.filter((reg) => !exemptIds.has(reg.id));
-
-    // Bucket surcharges per participant so we can attribute them to a single payer later.
-    const surchargeMap = bucketSurcharges(pool, targetIds);
-
-    // Aggregate the total approved invoice amounts submitted by each participant.
-    // This will later be deducted from their calculated share if pool.subtractPersonalInvoices is enabled.
-    const invoiceCreditMap = bucketInvoiceCredit(approvedInvoices, targetIds);
-
-    // Respect pre-agreed takeovers; beneficiaries cannot also cover others by service validation
-    const takeoverMap = calculateTakeovers(pool, targetIds);
-
-    // Calculate the individual base costs
-    const individualCosts = calculateIndividualCosts(pool, billableRegistrations);
-
-    const calcDto: CalculationDto = {
-        pool,
-        targetRegistrations,
-        individualCosts,
-        exemptIds,
-        surchargeMap,
-        invoiceCreditMap,
-        takeoverMap,
-        participantMap
-    }
-
-    // Track payer totals alongside detailed notes so breakdowns include amounts for covered beneficiaries and surcharges.
-    const payerShares = calculatePayerShares(calcDto);
-
-    const sharePayloads = Array.from(payerShares.entries()).map(([registrationId, data]) => {
-        const baseShareAmount = toAmount(data.base);
-        const extraAmount = toAmount(data.surcharges);
-        const invoiceCreditAmount = toAmount(data.invoiceCredits);
-        const shareValue = data.base + data.surcharges - data.invoiceCredits;
-        const shareAmount = toAmount(shareValue);
-        const note = data.detailNotes.filter(Boolean).join(' • ') || undefined;
-        return {registrationId, baseShareAmount, extraAmount, invoiceCreditAmount, shareAmount, note};
-    });
-
-    await invoiceService.closePool(poolId, approvedInvoices.map((inv) => inv.id), sharePayloads);
-
-    // Notify payers so they know what they owe and whether they are covering someone else
-    const actor = resolveActorLabel(session ?? undefined);
-    for (const [payerId, data] of payerShares.entries()) {
-        const recipient = participantMap.get(payerId);
-        const email = recipient?.email && recipient.email !== '—' ? recipient.email : null;
-        if (!email) continue;
-        const coverageNames = data.beneficiaries
-            .map((id) => participantMap.get(id)?.name || `Participant #${id}`)
-            .join(', ');
-        const detailLines = data.detailNotes.map((n) => `- ${n}`).join('\n');
-        const noteText = data.detailNotes.length ? `\nBreakdown:\n${detailLines}` : '';
-        const totalDue = data.base + data.surcharges - data.invoiceCredits;
-        const verb = totalDue < 0 ? 'are owed' : 'owe';
-        const formattedTotal = formatAmount(Math.abs(totalDue));
-        const coverageStr = coverageNames ? ` (covering ${coverageNames})` : '';
-        void mailer.sendEmail(
-            email,
-            'Invoice pool closed',
-            `You ${verb} ${formattedTotal} for pool "${sanitizeForEmail(pool.name)}"${coverageStr}.\nActioned by ${actor}.${noteText}`
-        );
-    }
+    const registrations = await eventService.getRegistrationsForEvent(event.id);
+    return buildPoolCalculationPreview(pool, participants, registrations);
 }
 
-function bucketSurcharges(pool: EventInvoicePool, targetIds: Set<number>) {
-    const surchargeMap = new Map<number, { amount: number; note: string }[]>();
-    for (const surcharge of pool.surcharges || []) {
-        if (!targetIds.has(surcharge.registrationId)) continue;
-        const existing = surchargeMap.get(surcharge.registrationId) || [];
-        existing.push({amount: toAmount(surcharge.amount), note: surcharge.note});
-        surchargeMap.set(surcharge.registrationId, existing);
+/** Apply allocation inputs atomically, then notify applied coverage and optional settlement results. */
+async function closePool(event: Event, poolId: string, body: any = {}, session?: Request['session'], recalculate = false) {
+    const options = prepareCalculationOptions(body);
+    // Fetch authorized source data once, then let the calculation module build allocations and provenance.
+    const pool = await ensurePool(event, poolId);
+    const participants = await eventService.getEventParticipants(event.id);
+    const registrations = await eventService.getRegistrationsForEvent(event.id);
+    const {sharePayloads, approvedInvoiceIds, explanation} = calculatePoolInputs(pool, participants, registrations);
+    // A preview must still match its input revision; the commit repeats the comparison under its lock.
+    if (options.expectedRevision !== undefined && options.expectedRevision !== pool.calculationRevision) {
+        throw new APIError(invoiceText('thePreviewIsOutOfDatePreviewTheCalculation'), {}, 409);
     }
-    return surchargeMap;
-}
-
-function bucketInvoiceCredit(approvedInvoices: EventInvoice[], targetIds: Set<number>) {
-    const invoiceCreditMap = new Map<number, number>();
-    for (const invoice of approvedInvoices) {
-        if (!targetIds.has(invoice.registrationId)) continue;
-        const running = invoiceCreditMap.get(invoice.registrationId) || 0;
-        invoiceCreditMap.set(invoice.registrationId, running + toAmount(invoice.amount));
+    // Persist shares, cumulative settlement credits, and saved calculation inputs in one locked transaction.
+    const committed = await poolOperations.commitPoolCalculation(poolId, approvedInvoiceIds, sharePayloads, recalculate, pool.calculationRevision, explanation);
+    // Capture this exact committed calculation for mandatory history notices, even if another request edits the pool afterward.
+    const committedPool = {...pool, status: 'CLOSED' as const, needsRecalculation: false,
+        shares: committed.shares, calculationSnapshot: committed.calculationSnapshot};
+    const affectedRegistrationIds = committed.settledShareImpacts.map(impact => impact.registrationId);
+    // Coverage notices describe the old-to-new applied snapshot, never the intermediate staged edits.
+    // They remain independent of the calculation-email preference, matching immediate planning notices.
+    try {
+        await notifyTakeoverChanges(event, pool, committed.takeoverChanges, resolveActorLabel(session), participants);
+    } catch (error) {
+        console.error(invoiceText('takeoverNotificationFailed'), error);
     }
-    return invoiceCreditMap;
-}
-
-function calculateTakeovers(pool: EventInvoicePool, targetIds: Set<number>) {
-    const takeoverMap = new Map<number, number>();
-    for (const takeover of pool.takeovers || []) {
-        if (!targetIds.has(takeover.beneficiaryRegistrationId) || !targetIds.has(takeover.payerRegistrationId)) continue;
-        takeoverMap.set(takeover.beneficiaryRegistrationId, takeover.payerRegistrationId);
-    }
-    return takeoverMap;
-}
-
-function calculateIndividualCosts(pool: EventInvoicePool, billableRegistrations: EventRegistration[]) {
-    const total = toAmount(pool.payableAmount);
-    let individualCosts = new Map<number, { total: number, days?: number }>();
-    if (pool.distributionMethod === "TIME_BASED" || pool.distributionMethod === "NIGHTS") {
-        const baseDayCount = pool.distributionMethod === "NIGHTS" ? 0 : 1;
-        const individualDays = billableRegistrations.reduce((acc, reg) => {
-            acc.set(reg.id, differenceInCalendarDays(reg.departureDate, reg.arrivalDate) + baseDayCount);
-            return acc;
-        }, new Map<number, number>());
-        const totalDays = Array.from(individualDays.values()).reduce((total, val) => total + val, 0);
-        const costPerDay = totalDays ? total / totalDays : 0;
-        individualCosts = Array.from(individualDays.entries()).reduce((acc, reg) => {
-            acc.set(reg[0], {total: costPerDay * reg[1], days: reg[1]});
-            return acc;
-        }, new Map<number, { total: number, days?: number }>());
-    } else if (pool.distributionMethod === ("EQUAL" as InvoicePoolDistribution)) {
-        const perPerson = billableRegistrations.length ? total / billableRegistrations.length : 0;
-        individualCosts = billableRegistrations.reduce((acc, reg) => {
-            acc.set(reg.id, {total: perPerson});
-            return acc;
-        }, new Map<number, { total: number, days?: number }>())
-    }
-    return individualCosts;
-}
-
-function calculatePayerShares(dto: CalculationDto) {
-    const payerShares = new Map<number, {
-        base: number;
-        surcharges: number;
-        invoiceCredits: number;
-        notes: string[];
-        beneficiaries: number[];
-        detailNotes: string[]
-    }>();
-    for (const registration of dto.targetRegistrations) {
-        const personalCost: { total?: number, days?: number } = dto.individualCosts.get(registration.id) || {};
-        const baseShare = dto.exemptIds.has(registration.id) ? 0 : (personalCost.total || 0);
-        const extras = dto.surchargeMap.get(registration.id) || [];
-        const extraTotal = extras.reduce((sum, entry) => sum + entry.amount, 0);
-        // If subtractPersonalInvoices is enabled, participants receive credit for their submitted invoices.
-        // This reduces their share by the amount they've already contributed via invoices.
-        const invoiceCredit = dto.pool.subtractPersonalInvoices ? (dto.invoiceCreditMap.get(registration.id) || 0) : 0;
-        const payerId = dto.takeoverMap.get(registration.id) ?? registration.id;
-        const participantLabel = dto.participantMap.get(registration.id)?.name || `Participant #${registration.id}`;
-        const beneficiaryName = payerId !== registration.id ? participantLabel : null;
-        const bucket = payerShares.get(payerId) || {
-            base: 0,
-            surcharges: 0,
-            invoiceCredits: 0,
-            notes: [],
-            beneficiaries: [],
-            detailNotes: []
-        };
-        bucket.base += baseShare;
-        bucket.surcharges += extraTotal;
-        bucket.invoiceCredits += invoiceCredit;
-        calculatePayerSharesInitialNotes(dto, registration, beneficiaryName, baseShare, personalCost, bucket);
-        extras.forEach((entry) => {
-            const adjustmentTarget = beneficiaryName || participantLabel;
-            const detailLabel = entry.note ? `${adjustmentTarget} — ${entry.note}` : adjustmentTarget;
-            bucket.detailNotes.push(`Surcharge for ${detailLabel}: ${formatAmount(entry.amount)}`);
-            if (entry.note) bucket.notes.push(`Surcharge for ${adjustmentTarget}: ${entry.note}`);
-        });
-        if (invoiceCredit) {
-            bucket.detailNotes.push(`Invoice credit for ${beneficiaryName || 'self'}: -${formatAmount(invoiceCredit)}`);
+    // Historic payers must hear that exemption or coverage changed their saved responsibility, independently of bulk preferences.
+    // Delivery is post-commit and cannot erase their retained payment/refund row or roll back the allocation.
+    if (affectedRegistrationIds.length) {
+        try {
+            const contacts = new Map(participants.map(participant => [Number(participant.id), participant]));
+            notifyPoolShareSettlements(event, committedPool, contacts, 'responsibility-changed', session,
+                {registrationIds: affectedRegistrationIds});
+        } catch (error) {
+            console.error(invoiceText('settlementNotificationFailed'), error);
         }
-        payerShares.set(payerId, bucket);
     }
-    return payerShares;
+    // The settlement preference applies only after commit; delivery failures cannot undo calculation.
+    const sendEmails = options.sendEmails === undefined ? pool.sendCalculationEmails : options.sendEmails === true || options.sendEmails === 'on';
+    if (sendEmails) {
+        try {
+            await notifyPoolShares(event, poolId, {expectedRevision: pool.calculationRevision + 1}, session,
+                recalculate ? 'recalculated' : 'closed', affectedRegistrationIds);
+        } catch (error) {
+            console.error(invoiceText('settlementNotificationFailed'), error);
+        }
+    }
 }
 
-function calculatePayerSharesInitialNotes(dto: CalculationDto, registration: EventRegistration, beneficiaryName: string | null, baseShare: number, personalCost: {
-    total?: number;
-    days?: number
-}, bucket: {
-    base: number;
-    surcharges: number;
-    invoiceCredits: number;
-    notes: string[];
-    beneficiaries: number[];
-    detailNotes: string[]
-}) {
-    const dayLabel = dto.pool.distributionMethod === "NIGHTS" ? "nights" : "days";
-    bucket.detailNotes.push(`Base share for ${beneficiaryName || 'self'}: ${formatAmount(baseShare)}`);
-    if (dto.exemptIds.has(registration.id)) bucket.detailNotes.push('Exempt from automatic share');
-    if (personalCost.days) {
-        bucket.detailNotes.push(`(for ${personalCost.days} ${dayLabel})`);
-    } else if (dto.pool.distributionMethod === "NIGHTS") {
-        bucket.detailNotes.push('(no nights stayed)')
+/** Delegate restoration of saved pool inputs while retaining shares and settlements. */
+async function rollbackPoolChanges(event: Event, poolId: string, body: any = {}) {
+    await ensurePool(event, poolId);
+    const options = prepareCalculationOptions(body);
+    return poolOperations.restorePoolCalculationInputs(poolId, options.expectedRevision);
+}
+
+/** Resolve saved share and contact data before requesting settlement notices. */
+async function notifyPoolShares(event: Event, poolId: string, body: any = {}, session?: Request['session'],
+    reason: 'closed' | 'recalculated' | 'requested' = 'requested', excludedRegistrationIds: readonly number[] = []) {
+    const options = prepareCalculationOptions(body);
+    // Notifications describe the saved calculation; load contact data without recalculating any shares.
+    const participants = new Map((await eventService.getEventParticipants(event.id)).map((participant) => [Number(participant.id), participant]));
+    const pool = await ensurePool(event, poolId);
+    if (pool.status !== 'CLOSED') throw new APIError(invoiceText('closeThePoolBeforeSendingSettlementEmails'), {}, 400);
+    if (options.expectedRevision !== undefined && options.expectedRevision !== pool.calculationRevision) {
+        throw new APIError(invoiceText('theSettlementChangedReloadBeforeSendingEmails'), {}, 409);
     }
-    if (beneficiaryName) {
-        bucket.beneficiaries.push(registration.id);
-        bucket.notes.push(`Covering ${beneficiaryName}`);
-    }
+    // The notification module owns message construction and non-blocking delivery for reachable payers.
+    return notifyPoolShareSettlements(event, pool, participants, reason, session, {excludedRegistrationIds});
 }
 
 // Toggle payment state of a share and inform the participant with actor attribution.
+/** Delegate a settlement-status change and describe the signed saved balance to its payer. */
 async function markSharePaid(event: Event, poolId: string, shareId: string, isPaid: boolean, session: Request['session']) {
     const pool = await ensurePool(event, poolId);
     const share = await invoiceService.getShareWithRegistration(poolId, Number(shareId));
-    if (!share) throw new APIError('Share not found', {}, 404);
-    await invoiceService.setSharePaid(poolId, Number(shareId), isPaid);
-    const email = share.registration.user?.email || share.registration.guest?.email;
-    if (email) {
-        const statusText = isPaid ? 'marked as paid' : 'marked as unpaid';
-        const actor = resolveActorLabel(session);
-        void mailer.sendEmail(
-            email,
-            'Share status changed',
-            `Your share for pool ${sanitizeForEmail(pool.name)} was ${statusText} by ${actor}.`,
-        );
-    }
+    if (!share) throw new APIError(invoiceText('shareNotFound'), {}, 404);
+    // The domain updates status and date only, retaining the original signed calculated balance.
+    await poolOperations.recordShareSettlement(poolId, Number(shareId), isPaid);
+    notifyShareSettlement(event, pool, share, isPaid, session);
 }
 
 // Serve invoice proof files securely with authentication and permission checks
+/** Resolve authenticated request context before delegating proof ownership and filesystem checks. */
 export async function serveInvoiceProof(event: Event, poolId: string, invoiceId: string, session: Request['session'], permData?: PermBundle) {
+    if (!session.profile) throw new APIError(invoiceText('logInToViewInvoiceProofs'), {}, 401);
     await ensurePool(event, poolId);
+    // Load the pool-scoped record for ownership checks and the post-commit notification context.
     const invoice = await invoiceService.getInvoiceWithRegistration(poolId, Number(invoiceId));
-    if (!invoice?.proofPath) {
-        throw new APIError('Invoice proof not found', {}, 404);
-    }
-
-    // Verify user has permission: either has MANAGE_ASSIGNMENTS permission or is the invoice submitter
+    // Delegate ownership and file-boundary policy after collecting the authenticated request context.
     const actorRegId = await getActorRegistrationId(event, session);
-    const hasManagePermission = permData?.entity?.has('MANAGE_ASSIGNMENTS') ?? false;
-    const isSubmitter = actorRegId === invoice.registration.id;
-
-    if (!hasManagePermission && !isSubmitter) {
-        throw new APIError('You do not have permission to view this proof', {}, 403);
-    }
-
-    // Sanitize and validate the proof path to prevent directory traversal
-    const uploadsDir = path.resolve(process.cwd(), 'uploads');
-    const fullPath = path.resolve(process.cwd(), invoice.proofPath);
-
-    // Use path.relative to ensure the resolved path is within uploads directory
-    const relativePath = path.relative(uploadsDir, fullPath);
-    if (relativePath.startsWith('..') || path.isAbsolute(relativePath)) {
-        throw new APIError('Invalid proof path', {}, 400);
-    }
-
-    // Check if file exists (async)
-    try {
-        await fs.promises.access(fullPath, fs.constants.R_OK);
-    } catch {
-        throw new APIError('Proof file not found', {}, 404);
-    }
-
-    return fullPath;
+    return getInvoiceProofPath(invoice, actorRegId, permData?.entity?.has('MANAGE_ASSIGNMENTS') ?? false);
 }
 
-// Recalculate a closed pool by deleting existing shares and re-running the closePool logic
-// This allows admins to adjust pool settings after closure and recalculate shares
-// The reopenPool and closePool operations use transactions with locks to prevent race conditions
+/** Load a saved share export through DBAL and the invoice feature's export policy. */
+async function getInvoiceSharesPdfData(event: Event, poolId: string, query: unknown = {}): Promise<InvoiceSharesPdfData> {
+    // Normalize layout preferences in the existing request module before loading the authorized saved data.
+    const pdfOptions = prepareSharesPdfOptions(query);
+    // Validate the event boundary and frozen calculation before loading any participant names.
+    const pool = await invoiceService.getPoolWithInvoices(poolId);
+    assertInvoiceSharesExportable(pool, event.id);
+    // Current names decorate saved rows only; every amount and calculation input stays frozen.
+    const participants = await eventService.getEventParticipants(event.id);
+    const names = new Map(participants.map(participant => [participant.id, participant.name]));
+    const shares = pool.shares.map(share => ({
+        ...share, name: names.get(share.registrationId) ?? invoiceText('participant', {id: share.registrationId}),
+        // Preserve the same frozen responsibility/history notice shown in both in-app share ledgers.
+        settledShareNotice: invoiceSettledShareNotice(pool, share, participants),
+    })).sort((left, right) => left.name.localeCompare(right.name) || left.registrationId - right.registrationId);
+    // Pass the saved explanation explicitly, retaining the missing-input fallback for legacy snapshots.
+    // The exporter receives frozen adjustment modes alongside the saved explanation, including older snapshots.
+    return {event, pool, shares, explanation: pool.calculationSnapshot?.explanation,
+      savedAdjustments: pool.calculationSnapshot?.surcharges, generatedAt: new Date().toISOString(), pdfOptions};
+}
+
+// Replace the saved calculation atomically while the pool remains closed to new uploads.
+/** Coordinate replacement of a closed pool’s saved calculation through the shared commit flow. */
 async function recalculatePool(event: Event, poolId: string, body: any = {}, session?: Request['session']) {
     const pool = await ensurePool(event, poolId);
     if (pool.status !== 'CLOSED') {
-        throw new APIError('Only closed pools can be recalculated', {}, 400);
+        throw new APIError(invoiceText('onlyClosedPoolsCanBeRecalculated'), {}, 400);
     }
 
-    // Persist any pending assignment or surcharge updates submitted with the recalculation request
-    if (body.assignments) {
-        await updatePoolAssignments(event, poolId, body.assignments, true);
-    }
-
-    if (body.surcharge) {
-        await addPoolSurcharge(event, poolId, body.surcharge, true);
-    }
-
-    // Reopen the pool (uses SERIALIZABLE transaction with pessimistic write lock)
-    await invoiceService.reopenPool(poolId);
-
-    // Re-run the close pool logic which will recalculate all shares
-    // closePool also uses transactions (READ COMMITTED) for share deletion and creation
-    await closePool(event, poolId, body, session);
+    await closePool(event, poolId, body, session, true);
 }
 
 export default {
-    purgeExpiredProofs,
     createInvoicePool,
     updatePoolSettings,
+    changePoolSubmissionState,
     updatePoolAssignments,
     addPoolSurcharge,
     removePoolSurcharge,
     submitInvoice,
+    addOrganizerInvoice,
+    reviseInvoice,
+    rejectAcceptedInvoice,
+    retractInvoice,
     approveInvoice,
     closeInvoice,
     declineInvoice,
     closePool,
     recalculatePool,
+    previewPool,
+    rollbackPoolChanges,
+    notifyPoolShares,
     markSharePaid,
+    getInvoiceSharesPdfData,
     updateTakeovers,
     serveInvoiceProof
 };

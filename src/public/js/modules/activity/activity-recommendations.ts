@@ -5,7 +5,8 @@
 
 import {formatDateLabel, formatTimeLabel} from "../../core/formatting";
 import {get, post} from '../../core/http';
-import {showInlineAlert} from '../../shared/alerts';
+import {generateRecommendationsAndWait} from './activity-recommendation-jobs';
+import {cancelAlertDismissal, scheduleAlertDismissal, showInlineAlert} from '../../shared/alerts';
 import {reloadAfterDelay} from '../../shared/ui-helpers';
 import {describeWarning} from './activity-assignments';
 import type {
@@ -16,7 +17,7 @@ import type {
     RecommendationWarning
 } from './activity-types';
 
-function formatSlotLabel(slot: RecommendationRow['slot']): string {
+function formatSlotLabel(slot: RecommendationRow['item']): string {
     const day = slot.day ? ` on ${slot.day}` : '';
     const start = formatTimeLabel(slot.startTime || null);
     const end = formatTimeLabel(slot.endTime || null);
@@ -42,8 +43,9 @@ export function initRecommendationPanel(planId: string, describeSlot: (slotId: s
 
     let warnings: RecommendationWarning[] = [];
 
-    const setAlert = (message?: string, variant: 'info' | 'danger' = 'info') => {
+    const setAlert = (message?: string, variant: 'info' | 'danger' = 'info', pending = false) => {
         if (!alertBox) return;
+        cancelAlertDismissal(alertBox);
         const target = alertBox.querySelector('span') || alertBox;
         if (!message) {
             alertBox.classList.add('d-none');
@@ -53,19 +55,22 @@ export function initRecommendationPanel(planId: string, describeSlot: (slotId: s
 
         alertBox.classList.remove('d-none', 'alert-info', 'alert-danger');
         alertBox.classList.add(variant === 'danger' ? 'alert-danger' : 'alert-info');
+        alertBox.classList.toggle('alert', !pending);
+        alertBox.classList.toggle('status-notice', pending);
+        alertBox.setAttribute('role', pending ? 'status' : 'alert');
         target.textContent = message;
+        if (!pending) scheduleAlertDismissal(alertBox, () => alertBox.classList.add('d-none'));
     };
 
-    const warningKey = (slotId: string, userId?: number | null, guestId?: string | null) => {
-        if (userId) return `${slotId}:u${userId}`;
-        if (guestId) return `${slotId}:g${guestId}`;
+    const warningKey = (slotId: string, profileId?: string | null) => {
+        if (profileId) return `${slotId}:p${profileId}`;
         return `${slotId}:unknown`;
     };
 
     const buildWarningMap = () => {
         const map = new Map<string, AssignmentWarning[]>();
         warnings.forEach((entry) => {
-            const key = warningKey(entry.recommendation.slotId, entry.recommendation.userId, entry.recommendation.guestId);
+            const key = warningKey(entry.recommendation.itemId, entry.recommendation.profileId);
             map.set(key, entry.warnings);
         });
         return map;
@@ -81,23 +86,18 @@ export function initRecommendationPanel(planId: string, describeSlot: (slotId: s
         return `${option.label}${attendance}`;
     };
 
-    const participantValue = (option: RecommendationParticipantOption) =>
-        option.userId ? `user:${option.userId}` : `guest:${option.guestId}`;
+    const participantValue = (option: RecommendationParticipantOption) => `profile:${option.profileId}`;
 
     const setParticipantDataset = (row: HTMLElement, value: string) => {
-        delete row.dataset.userId;
-        delete row.dataset.guestId;
-        if (value.startsWith('user:')) {
-            row.dataset.userId = value.replace('user:', '');
-        } else if (value.startsWith('guest:')) {
-            row.dataset.guestId = value.replace('guest:', '');
+        delete row.dataset.profileId;
+        if (value.startsWith('profile:')) {
+            row.dataset.profileId = value.replace('profile:', '');
         }
     };
 
     const currentRecKey = (row: HTMLElement) => warningKey(
         row.dataset.slotId || '',
-        row.dataset.userId ? Number(row.dataset.userId) : null,
-        row.dataset.guestId ? row.dataset.guestId : null,
+        row.dataset.profileId ? row.dataset.profileId : null,
     );
 
     const markDirty = (row: HTMLElement) => {
@@ -152,7 +152,6 @@ export function initRecommendationPanel(planId: string, describeSlot: (slotId: s
             PENDING: 0,
             APPROVED: 0,
             REJECTED: 0,
-            APPLIED: 0,
         };
 
         data.forEach((rec) => {
@@ -165,7 +164,6 @@ export function initRecommendationPanel(planId: string, describeSlot: (slotId: s
             {label: 'Pending', key: 'PENDING', className: 'badge bg-secondary text-white me-1'},
             {label: 'Approved', key: 'APPROVED', className: 'badge bg-success text-white me-1'},
             {label: 'Rejected', key: 'REJECTED', className: 'badge bg-warning text-dark me-1'},
-            {label: 'Applied', key: 'APPLIED', className: 'badge bg-info text-white me-1'},
         ];
 
         pieces.forEach(({label, key, className}) => {
@@ -178,11 +176,13 @@ export function initRecommendationPanel(planId: string, describeSlot: (slotId: s
     };
 
     const renderRecommendations = (data: RecommendationRow[]) => {
+        const visibleRecommendations = data.filter((recommendation) =>
+            !recommendation.hidden && recommendation.status !== 'APPLIED');
         rows.innerHTML = '';
-        updateRecommendationSummaryStats(data);
+        updateRecommendationSummaryStats(visibleRecommendations);
         const warningMap = buildWarningMap();
 
-        if (!data.length) {
+        if (!visibleRecommendations.length) {
             const empty = document.createElement('tr');
             empty.dataset.emptyState = 'true';
             const cell = document.createElement('td');
@@ -194,12 +194,11 @@ export function initRecommendationPanel(planId: string, describeSlot: (slotId: s
             return;
         }
 
-        data.forEach((rec) => {
+        visibleRecommendations.forEach((rec) => {
             const row = document.createElement('tr');
-            row.dataset.slotId = rec.slot.id;
-            if (rec.user?.id) row.dataset.userId = String(rec.user.id);
-            if (rec.guest?.id) row.dataset.guestId = String(rec.guest.id);
-            row.dataset.recKey = warningKey(rec.slot.id, rec.user?.id, rec.guest?.id);
+            row.dataset.slotId = rec.item.id;
+            if (rec.profile?.id) row.dataset.profileId = String(rec.profile.id);
+            row.dataset.recKey = warningKey(rec.item.id, rec.profile?.id);
             delete row.dataset.dirty;
             row.classList.remove('table-warning');
 
@@ -207,14 +206,14 @@ export function initRecommendationPanel(planId: string, describeSlot: (slotId: s
             const slotSelect = document.createElement('select');
             slotSelect.className = 'form-select form-select-sm text-bg-dark';
             const slotList = [...slotOptions];
-            if (!slotList.some((opt) => opt.id === rec.slot.id)) slotList.push(rec.slot);
+            if (!slotList.some((opt) => opt.id === rec.item.id)) slotList.push(rec.item);
             slotList.forEach((opt) => {
                 const option = document.createElement('option');
                 option.value = opt.id;
                 option.textContent = formatSlotLabel(opt);
                 slotSelect.append(option);
             });
-            slotSelect.value = rec.slot.id;
+            slotSelect.value = rec.item.id;
             slotSelect.addEventListener('change', () => {
                 row.dataset.slotId = slotSelect.value;
                 row.dataset.recKey = currentRecKey(row);
@@ -228,17 +227,14 @@ export function initRecommendationPanel(planId: string, describeSlot: (slotId: s
             participantSelect.className = 'form-select form-select-sm text-bg-dark';
             const participantList = [...participantOptions];
             let selectedValue = '';
-            if (rec.user?.id) {
-                selectedValue = `user:${rec.user.id}`;
-            } else if (rec.guest?.id) {
-                selectedValue = `guest:${rec.guest.id}`;
+            if (rec.profile?.id) {
+                selectedValue = `profile:${rec.profile.id}`;
             }
             if (selectedValue && !participantList.some((opt) => participantValue(opt) === selectedValue)) {
                 participantList.push({
                     key: selectedValue,
-                    label: rec.user?.name || rec.user?.username || rec.guest?.username || selectedValue,
-                    userId: rec.user?.id ?? null,
-                    guestId: rec.guest?.id ?? null,
+                    label: rec.profile?.name || selectedValue,
+                    profileId: rec.profile?.id,
                 });
             }
 
@@ -268,14 +264,13 @@ export function initRecommendationPanel(planId: string, describeSlot: (slotId: s
             const statusSelect = document.createElement('select');
             statusSelect.className = 'form-select form-select-sm text-bg-dark';
             statusSelect.dataset.recStatus = 'true';
-            ['PENDING', 'APPROVED', 'REJECTED', 'APPLIED'].forEach((status) => {
+            ['PENDING', 'APPROVED', 'REJECTED'].forEach((status) => {
                 const opt = document.createElement('option');
                 opt.value = status;
                 opt.textContent = status;
                 statusSelect.append(opt);
             });
             statusSelect.value = rec.status;
-            if (rec.status === 'APPLIED') statusSelect.disabled = true;
             statusSelect.addEventListener('change', () => markDirty(row));
             statusCell.append(statusSelect);
 
@@ -289,23 +284,26 @@ export function initRecommendationPanel(planId: string, describeSlot: (slotId: s
     };
 
     const loadRecommendations = async () => {
-        setAlert('Loading recommendations…');
+        setAlert('Loading recommendations…', 'info', true);
         try {
             const res = (await get(`/api/activity/${planId}/recommendations`))?.data;
-            const autoGenerated = Boolean(res?.autoGenerated);
             warnings = (res?.warnings || []) as RecommendationWarning[];
             slotOptions = (res?.slots || []) as RecommendationSlotOption[];
-            participantOptions = (res?.participants || []) as RecommendationParticipantOption[];
+            participantOptions = (res?.participantOptions || []) as RecommendationParticipantOption[];
             renderRecommendations((res?.recommendations || []) as RecommendationRow[]);
 
-            if (autoGenerated) {
-                setAlert('Recommendations auto-generated after the binding deadline');
-                showInlineAlert('info', 'New recommendations were auto-generated because the binding deadline passed.');
-            } else {
-                setAlert(warnings.length
-                    ? 'Warnings detected in proposed assignments'
-                    : 'Recommendations loaded');
+            if (res?.autoGenerationJob?.id) {
+                setAlert('Binding-deadline recommendations are queued…', 'info', true);
+                await generateRecommendationsAndWait(planId, (status) => {
+                    if (status === 'RUNNING') setAlert('Calculating binding-deadline recommendations…', 'info', true);
+                });
+                await loadRecommendations();
+                return;
             }
+
+            setAlert(warnings.length
+                ? 'Warnings detected in proposed assignments'
+                : 'Recommendations loaded');
         } catch (err) {
             const message = err instanceof Error ? err.message : 'Failed to load recommendations';
             setAlert(message, 'danger');
@@ -317,16 +315,15 @@ export function initRecommendationPanel(planId: string, describeSlot: (slotId: s
         return Array.from(rows.querySelectorAll<HTMLElement>('tr[data-slot-id]')).map((row) => {
             const status = row.querySelector<HTMLSelectElement>('[data-rec-status]');
             return {
-                slotId: row.dataset.slotId!,
-                userId: row.dataset.userId ? Number(row.dataset.userId) : null,
-                guestId: row.dataset.guestId ? Number(row.dataset.guestId) : null,
+                itemId: row.dataset.slotId!,
+                profileId: row.dataset.profileId ? Number(row.dataset.guestId) : null,
                 status: status?.value,
             };
         });
     };
 
     const saveRecommendations = async () => {
-        setAlert('Saving recommendations…');
+        setAlert('Saving recommendations…', 'info', true);
         try {
             await post(`/api/activity/${planId}/recommendations`, {recommendations: collectRecommendationPayload()});
             showInlineAlert('success', 'Recommendations saved');
@@ -339,9 +336,11 @@ export function initRecommendationPanel(planId: string, describeSlot: (slotId: s
     };
 
     const autoGenerate = async () => {
-        setAlert('Generating recommendations…');
+        setAlert('Generating recommendations…', 'info', true);
         try {
-            await post(`/api/activity/${planId}/recommendations/auto`, {});
+            await generateRecommendationsAndWait(planId, (status) => {
+                if (status === 'RUNNING') setAlert('Calculating recommendations…', 'info', true);
+            });
             showInlineAlert('success', 'Recommendations generated');
             await loadRecommendations();
         } catch (err) {
@@ -352,7 +351,7 @@ export function initRecommendationPanel(planId: string, describeSlot: (slotId: s
     };
 
     const applyRecommendations = async () => {
-        setAlert('Applying approved recommendations…');
+        setAlert('Applying approved recommendations…', 'info', true);
         try {
             const res = await post(`/api/activity/${planId}/recommendations/apply`, {});
             warnings = (res?.warnings || []) as RecommendationWarning[];

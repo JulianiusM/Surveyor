@@ -1,7 +1,25 @@
+/*
+ * Copyright 2026 Julian Malovanij
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
 // src/lib/permEngine.ts
+import type {EntityManager} from 'typeorm';
 import type {
     Audience,
     EntityDescriptor,
+    EntityPermissionQueryScope,
     ItemDescriptor,
     PermBundle,
     PermEngineCaches,
@@ -13,51 +31,60 @@ import type {
 } from "../types/PermissionTypes";
 import type {CombEntityType} from "../types/UtilTypes";
 import * as entityAdminService from './database/services/EntityAdminService';
-import {getUserPerms, updatePerms} from './database/services/EntityAdminService';
+import {getProfilePerms, updatePerms} from './database/services/EntityAdminService';
 import {isRegisteredForEvent} from './database/services/EventService';
 import {ALL_MASK, getInitialPerms, hasPerm, PERM, toMaskFromBodyValue} from './lib/permissions';
 import {jsonReplacer, normalizeToArray} from "./lib/util";
 
-function keyUser(t: CombEntityType, id: string, userId: number) {
-    return `${t}:${id}:${userId}`;
+function keyUser(t: CombEntityType, id: string, profileId: string) {
+    return `${t}:${id}:${profileId}`;
 }
 
 function keyEnt(t: CombEntityType, id: string) {
     return `${t}:${id}`;
 }
 
-function isOwnerTyped(
+function isOwner(
     session: SessionLike,
-    ownerUserId?: number | null,
-    ownerGuestId?: string | null
+    ownerId?: string | null
 ): boolean {
-    const uid = session.user?.id ?? null;
-    const gid = session.guest?.id ?? null;
+    return !!(session.profile && ownerId && session.profile.id === ownerId);
+}
 
-    if (uid && ownerUserId && uid === ownerUserId) return true;
-    return !!(gid && ownerGuestId && gid === ownerGuestId);
+/** Share session-audience activation between ordinary evaluation and candidate discovery. */
+function activeAudiences(session: SessionLike): Exclude<Audience, 'participant'>[] {
+    const audiences: Exclude<Audience, 'participant'>[] = ['public'];
+    if (session.profile?.user?.id) audiences.push('authenticated');
+    if (session.profile?.user?.id || session.profile?.guest?.id) audiences.push('guest');
+    return audiences;
+}
 
+/**
+ * Prepare one-bit discovery policy before LIMIT. Reusing audience activation prevents a
+ * second interpretation of account/guest identity in SQL; participation comes from persisted
+ * registrations. The normal batch evaluator remains authoritative over returned candidates.
+ */
+export function getEntityPermissionQueryScope(session: SessionLike, permission: PermType): EntityPermissionQueryScope {
+    return {profileId: session.profile?.id ?? null, audiences: activeAudiences(session), requiredMask: PERM[permission]};
 }
 
 /** Core: compute effective mask for ONE subject (no parent) */
 async function computeMaskFor(
     t: CombEntityType,
     id: string,
-    ownerUserId: number | null | undefined,
-    ownerGuestId: string | null | undefined,
+    ownerId: string | null | undefined,
     eventId: string | null | undefined,
     session: SessionLike,
     caches?: PermEngineCaches
 ): Promise<number> {
     // 0) Owner ⇒ full mask
-    if (isOwnerTyped(session, ownerUserId, ownerGuestId)) return ALL_MASK;
+    if (isOwner(session, ownerId)) return ALL_MASK;
 
-    const userId = session.user?.id ?? null;
-    const guestId = session.guest?.id ?? null;
+    const profileId = session.profile?.id ?? null;
 
     // The effective ACL including all inheritances
     let eff = 0;
-    eff |= await loadUserPerms(t, id, userId, caches);
+    eff |= await loadUserPerms(t, id, profileId, caches);
 
     // Load Default ACLs
     let defaults: Record<string, number> | undefined;
@@ -69,23 +96,21 @@ async function computeMaskFor(
         caches?.defaults?.set?.(kd, defaults);
     }
 
-    if (defaults?.public) eff |= defaults.public;
-    if (userId && defaults?.authenticated) eff |= defaults.authenticated;
-    if ((userId || guestId) && defaults?.guest) eff |= defaults.guest;
+    for (const audience of activeAudiences(session)) eff |= defaults?.[audience] ?? 0;
 
     // Participant audience
-    eff |= await loadEventParticipantPerms(eventId, userId, guestId, defaults, caches);
+    eff |= await loadEventParticipantPerms(eventId, profileId, defaults, caches);
 
     return eff;
 }
 
-async function loadUserPerms(t: CombEntityType, id: string, userId: number | null, caches?: PermEngineCaches) {
-    if (userId) {
-        const k = keyUser(t, id, userId);
+async function loadUserPerms(t: CombEntityType, id: string, profileId: string | null, caches?: PermEngineCaches) {
+    if (profileId) {
+        const k = keyUser(t, id, profileId);
         if (caches?.userPerms?.has(k)) {
             return caches.userPerms.get(k)!;
         } else {
-            const u = await getUserPerms(t, id, userId);
+            const u = await getProfilePerms(t, id, profileId);
             caches?.userPerms?.set?.(k, u);
             return u;
         }
@@ -93,16 +118,12 @@ async function loadUserPerms(t: CombEntityType, id: string, userId: number | nul
     return 0;
 }
 
-async function loadEventParticipantPerms(eventId: string | null | undefined, userId: number | null, guestId: string | null, defaults?: Record<string, number>, caches?: PermEngineCaches) {
+async function loadEventParticipantPerms(eventId: string | null | undefined, profileId: string | null, defaults?: Record<string, number>, caches?: PermEngineCaches) {
     if (eventId) {
-        const eid = String(eventId);
-        let isPart: boolean | undefined = caches?.participant?.get(eid);
+        let isPart: boolean | undefined = caches?.participant?.get(eventId);
         if (isPart === undefined) {
-            isPart = await isRegisteredForEvent(
-                {userId: userId ?? undefined, guestId: guestId ?? undefined},
-                eid
-            );
-            caches?.participant?.set?.(eid, isPart);
+            isPart = await isRegisteredForEvent(profileId || '', eventId);
+            caches?.participant?.set?.(eventId, isPart);
         }
         if (isPart && defaults?.participant) return defaults.participant;
     }
@@ -138,8 +159,7 @@ export async function evaluateSubject(
         const m = await computeMaskFor(
             subject.entity.entityType,
             subject.entity.entityId,
-            subject.entity.ownerUserId ?? null,
-            subject.entity.ownerGuestId ?? null,
+            subject.entity.ownerId ?? null,
             subject.entity.eventId ?? null,
             session,
             caches
@@ -149,8 +169,7 @@ export async function evaluateSubject(
         const parentMask = await computeMaskFor(
             subject.parent.entityType,
             subject.parent.entityId,
-            subject.parent.ownerUserId ?? null,
-            subject.parent.ownerGuestId ?? null,
+            subject.parent.ownerId ?? null,
             subject.parent.eventId ?? null,
             session,
             caches
@@ -158,14 +177,83 @@ export async function evaluateSubject(
         const selfMask = await computeMaskFor(
             subject.item.entityType,
             subject.item.entityId,
-            subject.item.ownerUserId ?? null,
-            subject.item.ownerGuestId ?? null,
+            subject.item.ownerId ?? null,
             (subject.item.eventId ?? subject.parent.eventId ?? null),
             session,
             caches
         );
         return makePermView(selfMask, parentMask);
     }
+}
+
+/**
+ * Evaluate overview roots and their parent events with the existing permission rules.
+ * Preloading the inputs avoids one database round trip per card; evaluateSubject
+ * remains the sole authority for combining ownership, audiences, and individual grants.
+ * Return one PermView per type + ID, matching the keys used by archival presentation.
+ * Descriptors must include the parent event ID for participant-audience evaluation;
+ * that relationship does not itself copy the event's administrative grants to a child.
+ */
+export async function evaluateEntities(entities: EntityDescriptor[], session: SessionLike, manager?: EntityManager): Promise<Map<string, PermView>> {
+    // The same root may occur in both dashboard collections or as several children's parent.
+    // Deduplicate before loading permission rows so all callers share one result for that root.
+    const entitiesByKey = new Map<string, EntityDescriptor>();
+    for (const entity of entities) {
+        entitiesByKey.set(keyEnt(entity.entityType, entity.entityId), entity);
+    }
+    const unique = Array.from(entitiesByKey.values());
+    const profileId = session.profile?.id;
+    const inputs = await entityAdminService.getEntityPermissionInputs(unique, profileId, manager);
+    // These caches live only for this evaluation and this session. Never retain profile grants
+    // or event membership globally: another viewer or a later request may have different access.
+    const caches: Required<PermEngineCaches> = {
+        participant: new Map(),
+        userPerms: new Map(),
+        defaults: new Map(),
+    };
+
+    // Seed negative results as well as positive ones. The existing evaluator interprets an
+    // absent cache entry as "not loaded" and would otherwise issue one fallback query per card.
+    // Defaults use type:id, individual grants add profileId, and participation uses eventId.
+    for (const entity of unique) {
+        caches.defaults.set(keyEnt(entity.entityType, entity.entityId), {});
+        if (profileId) {
+            caches.userPerms.set(keyUser(entity.entityType, entity.entityId, profileId), 0);
+        }
+        if (entity.eventId) {
+            caches.participant.set(entity.eventId, false);
+        }
+    }
+    // Overlay only returned rows on the known-empty inputs. The service queries individual
+    // grants only when profileId exists, so every row below belongs to that same active profile.
+    for (const row of inputs.individual) {
+        caches.userPerms.set(keyUser(row.entityType, row.entityId, profileId!), row.perms);
+    }
+    // One entity can have several audience rows; preserve each named audience for the normal
+    // evaluator to combine according to the session rather than combining masks prematurely.
+    for (const row of inputs.defaults) {
+        caches.defaults.get(keyEnt(row.entityType, row.entityId))![row.audience] = row.perms;
+    }
+    // Registration rows contribute membership only. The participant grant itself still comes
+    // from each evaluated entity's audience defaults, including when multiple children share an event.
+    for (const row of inputs.registrations) {
+        caches.participant.set(row.event.id, true);
+    }
+    // Ordinary event membership includes its owner without requiring a registration row.
+    // Preserve that same rule in batches, especially when evaluating a separately owned
+    // child whose participant audience is governed by this event.
+    for (const event of inputs.ownedEvents) {
+        caches.participant.set(event.id, true);
+    }
+
+    // With every input populated, the ordinary evaluator now consumes these caches without
+    // per-card permission queries. Ownership and all grant-combination behavior stay in one place.
+    const views = new Map<string, PermView>();
+    for (const entity of unique) {
+        const view = await evaluateSubject({kind: 'entity', entity}, session, caches);
+        views.set(keyEnt(entity.entityType, entity.entityId), view);
+    }
+    return views;
 }
 
 /** Build bundle for an entity and all its items (view helper) */

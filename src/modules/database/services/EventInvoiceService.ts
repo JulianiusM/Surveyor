@@ -1,72 +1,245 @@
-import fs from "node:fs";
-import path from "node:path";
-import {EntityManager} from "typeorm";
-import type {InvoicePoolDistribution, InvoicePoolStatus} from "../../../types/InvoicePoolTypes";
-import {formatAmount, toAmount} from "../../lib/util";
+/*
+ * Copyright 2026 Julian Malovanij
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+import {EntityManager, type DeepPartial} from "typeorm";
+import type {InvoicePoolDistribution, InvoicePoolSubmissionState, ProjectedInvoiceShare} from "../../../types/InvoicePoolTypes";
+import {formatAmount, resolveInvoiceAmount, toAmount} from "../../lib/util";
 import {AppDataSource} from "../dataSource";
 import {Event} from "../entities/event/Event";
-import {EventInvoice, InvoiceStatus} from "../entities/event/EventInvoice";
+import {EventInvoice} from "../entities/event/EventInvoice";
 import {EventInvoicePool} from "../entities/event/EventInvoicePool";
 import {EventInvoiceShare} from "../entities/event/EventInvoiceShare";
 import {EventInvoiceSurcharge} from "../entities/event/EventInvoiceSurcharge";
 import {EventPoolAssignment} from "../entities/event/EventPoolAssignment";
 import {EventPoolTakeover} from "../entities/event/EventPoolTakeover";
 import {EventRegistration} from "../entities/event/EventRegistration";
+import {Profile} from "../entities/user/Profile";
 
-// Centralized pool loader to keep relation loading consistent across controllers
+/** Load the pool and its relation collections from one repeatable-read database snapshot. */
 async function loadPool(poolId: string) {
-    const pool = await AppDataSource.getRepository(EventInvoicePool).findOne({
-        where: {id: poolId},
-        relations: {
-            event: true,
-            assignments: {registration: true},
-            invoices: {registration: true},
-            shares: {registration: true},
-            takeovers: {payerRegistration: true, beneficiaryRegistration: true},
-            surcharges: {registration: true},
-        },
-    });
-    return pool;
-}
-
-// Best-effort cleanup to avoid orphaned uploads when invoices are declined or pools removed
-function deleteProofFile(proofPath?: string | null) {
-    if (!proofPath) return;
-    const normalized = path.isAbsolute(proofPath) ? proofPath : path.join(process.cwd(), proofPath);
-    void fs.promises.unlink(normalized).catch(() => undefined);
+    /** Read relation collections separately without mixing their revisions or multiplying joined rows. */
+    async function readSnapshot(manager: EntityManager) {
+        // Separate queries keep large invoice/share collections from multiplying one another in a join.
+        return manager.getRepository(EventInvoicePool).findOne({
+            where: {id: poolId},
+            relationLoadStrategy: "query",
+            relations: {
+                event: true,
+                assignments: {registration: true},
+                invoices: {registration: true, recordedByProfile: true},
+                shares: {registration: true},
+                takeovers: {payerRegistration: true, beneficiaryRegistration: true},
+                surcharges: {registration: true},
+            },
+        });
+    }
+    // All relation queries see the same revision, settings, and saved shares until this read finishes.
+    return AppDataSource.transaction("REPEATABLE READ", readSnapshot);
 }
 
 /**
- * Remove persisted proof metadata and delete associated files. The caller owns the
- * business rule for when this should happen (e.g., expiry windows or declines).
+ * Own the transaction and root lock without interpreting missing rows or deciding business policy.
+ * The named controller-layer operation reads and writes through this module using the same manager.
  */
-export async function clearInvoiceProofs(invoices: EventInvoice[]) {
-    if (!invoices.length) return;
-    const repo = AppDataSource.getRepository(EventInvoice);
-    invoices.forEach((inv) => {
-        deleteProofFile(inv.proofPath);
-        inv.proofPath = null;
-        inv.proofOriginalName = null;
-        inv.proofMimeType = null;
-    });
-    await repo.save(invoices);
+export async function withLockedPool<T>(
+    poolId: string,
+    operation: (manager: EntityManager, pool: EventInvoicePool | null) => Promise<T>,
+): Promise<T> {
+    /** Retain the root lock throughout the caller's checks and writes. */
+    async function runLocked(manager: EntityManager): Promise<T> {
+        // Missing rows remain raw data: only the owning feature operation decides the context-specific error.
+        const pool = await lockPool(manager, poolId);
+        return operation(manager, pool);
+    }
+    // Commit or roll back the complete operation; never release the lock between its checks and persistence.
+    return AppDataSource.transaction("READ COMMITTED", runLocked);
 }
 
+async function lockPool(manager: EntityManager, poolId: string): Promise<EventInvoicePool | null> {
+    return manager.getRepository(EventInvoicePool).findOne({
+        where: {id: poolId}, lock: {mode: "pessimistic_write"},
+    });
+}
+
+export async function savePool(pool: EventInvoicePool, manager: EntityManager): Promise<void> {
+    await manager.getRepository(EventInvoicePool).save(pool);
+}
+
+export async function saveInvoice(values: DeepPartial<EventInvoice>, manager: EntityManager): Promise<EventInvoice> {
+    const repo = manager.getRepository(EventInvoice);
+    return repo.save(repo.create(values));
+}
+
+export async function saveShare(share: EventInvoiceShare, manager: EntityManager): Promise<void> {
+    await manager.getRepository(EventInvoiceShare).save(share);
+}
+
+/** Load calculation/rollback records under the caller's root lock; repository details stay here. */
+export async function getCalculationRows(manager: EntityManager, pool: EventInvoicePool) {
+    // Every collection uses the supplied transaction manager, retaining the caller's locked view of inputs.
+    const [assignments, surcharges, takeovers, registrations, invoices, shares] = await Promise.all([
+        manager.getRepository(EventPoolAssignment).find({where: {pool: {id: pool.id}}, order: {id: "ASC"}}),
+        manager.getRepository(EventInvoiceSurcharge).find({where: {pool: {id: pool.id}}, order: {id: "ASC"}}),
+        manager.getRepository(EventPoolTakeover).find({where: {pool: {id: pool.id}}, order: {id: "ASC"}}),
+        manager.getRepository(EventRegistration).findBy({event: {id: pool.eventId}}),
+        manager.getRepository(EventInvoice).findBy({pool: {id: pool.id}}),
+        manager.getRepository(EventInvoiceShare).find({where: {pool: {id: pool.id}}, order: {id: "ASC"}}),
+    ]);
+    return {assignments, surcharges, takeovers, registrations, invoices, shares};
+}
+
+/** Return raw membership records; the corresponding feature operation decides whether they authorize an action. */
+export async function getPoolMembership(manager: EntityManager, pool: EventInvoicePool, registrationId: number) {
+    const registration = await manager.getRepository(EventRegistration).findOneBy({id: registrationId, event: {id: pool.eventId}});
+    const assignment = await manager.getRepository(EventPoolAssignment).findOneBy({pool: {id: pool.id}, registration: {id: registrationId}});
+    return {registration, assignment};
+}
+
+export async function getProfile(profileId: string, manager: EntityManager): Promise<Profile | null> {
+    return manager.getRepository(Profile).findOne({where: {id: profileId}, relations: {user: true, guest: true}});
+}
+
+export async function replaceAssignments(poolId: string, values: {registrationId: number; isExempt: boolean; factor: number}[], manager: EntityManager): Promise<void> {
+    const repo = manager.getRepository(EventPoolAssignment);
+    await repo.delete({pool: {id: poolId}});
+    const rows = values.map(value => repo.create({
+        pool: {id: poolId}, registration: {id: value.registrationId}, isExempt: value.isExempt, factor: value.factor,
+    }));
+    if (rows.length) await repo.save(rows);
+}
+
+export async function replaceSurcharges(poolId: string, values: {registrationId: number; amount: number; note: string; subtractFromPool: boolean}[], manager: EntityManager): Promise<void> {
+    const repo = manager.getRepository(EventInvoiceSurcharge);
+    await repo.delete({pool: {id: poolId}});
+    const rows = values.map(value => repo.create({
+        pool: {id: poolId}, registration: {id: value.registrationId},
+        amount: formatAmount(value.amount), note: value.note, subtractFromPool: value.subtractFromPool,
+    }));
+    if (rows.length) await repo.save(rows);
+}
+
+export async function deleteTakeovers(ids: number[], manager: EntityManager): Promise<void> {
+    if (ids.length) await manager.getRepository(EventPoolTakeover).delete(ids);
+}
+
+export async function insertTakeovers(poolId: string, values: {payerId: number; beneficiaryId: number}[], manager: EntityManager): Promise<void> {
+    const repo = manager.getRepository(EventPoolTakeover);
+    const rows = values.map(value => repo.create({
+        pool: {id: poolId}, payerRegistration: {id: value.payerId}, beneficiaryRegistration: {id: value.beneficiaryId},
+    }));
+    if (rows.length) await repo.save(rows);
+}
+
+export async function replaceTakeovers(poolId: string, values: {payerRegistrationId: number; beneficiaryRegistrationId: number}[], manager: EntityManager): Promise<void> {
+    await manager.getRepository(EventPoolTakeover).delete({pool: {id: poolId}});
+    const rows = values.map(value => ({payerId: value.payerRegistrationId, beneficiaryId: value.beneficiaryRegistrationId}));
+    await insertTakeovers(poolId, rows, manager);
+}
+
+export async function saveSurcharge(poolId: string, registrationId: number, amount: number, note: string, subtractFromPool: boolean, manager: EntityManager) {
+    const repo = manager.getRepository(EventInvoiceSurcharge);
+    return repo.save(repo.create({pool: {id: poolId}, registration: {id: registrationId}, amount: formatAmount(amount), note, subtractFromPool}));
+}
+
+export async function deleteSurcharges(ids: number[], manager: EntityManager): Promise<void> {
+    if (ids.length) await manager.getRepository(EventInvoiceSurcharge).delete(ids);
+}
+
+export async function getSurcharge(poolId: string, surchargeId: number, manager: EntityManager) {
+    return manager.getRepository(EventInvoiceSurcharge).findOneBy({id: surchargeId, pool: {id: poolId}});
+}
+
+export async function deleteSurcharge(poolId: string, surchargeId: number, manager: EntityManager): Promise<void> {
+    await manager.getRepository(EventInvoiceSurcharge).delete({id: surchargeId, pool: {id: poolId}});
+}
+
+/** Replace a feature-projected share collection within the caller's existing transaction. */
+export async function replaceShares(poolId: string, values: ProjectedInvoiceShare[], manager: EntityManager): Promise<EventInvoiceShare[]> {
+    const repo = manager.getRepository(EventInvoiceShare);
+    // Projection and settlement carry-forward are already complete; this method only replaces their rows.
+    await repo.delete({pool: {id: poolId}});
+    const rows = values.map(value => repo.create({
+        ...value, pool: {id: poolId}, registration: {id: value.registrationId}, note: value.note || null,
+    }));
+    if (rows.length) await repo.save(rows);
+    // Reload generated identifiers for post-commit consumers without exposing repository objects.
+    return repo.find({where: {pool: {id: poolId}}, order: {id: "ASC"}});
+}
+
+/** Select by the retention module's cutoff; file policy and scheduling stay outside DBAL. */
+export async function getExpiredInvoices(cutoffDate: string): Promise<EventInvoice[]> {
+    return AppDataSource.getRepository(EventInvoice).createQueryBuilder('invoice')
+        .innerJoinAndSelect('invoice.pool', 'pool')
+        .innerJoinAndSelect('pool.event', 'event')
+        .where('event.endDate <= :cutoffDate', {cutoffDate}).getMany();
+}
+
+export async function deleteInvoices(ids: number[], manager: EntityManager): Promise<void> {
+    if (ids.length) await manager.getRepository(EventInvoice).delete(ids);
+}
+
+/** Lock event pools in a stable order shared with registration writes and invoice calculations. */
+export async function lockEventPools(manager: EntityManager, eventId: string): Promise<EventInvoicePool[]> {
+    // Stable ordering prevents two registration/calculation transactions from taking opposite root locks.
+    const pools = await manager.getRepository(EventInvoicePool).find({
+        where: {event: {id: eventId}}, order: {id: "ASC"},
+    });
+    const lockedPools: EventInvoicePool[] = [];
+    for (const pool of pools) {
+        const locked = await lockPool(manager, pool.id);
+        if (locked) lockedPools.push(locked);
+    }
+    return lockedPools;
+}
+
+/** Invalidate cached calculation revisions after persisted registration or attendance inputs change. */
+export async function invalidateEventPools(manager: EntityManager, eventId: string): Promise<void> {
+    // These materialized revisions and totals describe persisted inputs; no share is recalculated here.
+    const pools = await lockEventPools(manager, eventId);
+    for (const pool of pools) {
+        pool.calculationRevision++;
+        pool.needsRecalculation = pool.status === "CLOSED";
+        await savePool(pool, manager);
+        await refreshPoolTotals(manager, pool.id);
+    }
+}
+
+/** Load an event's invoice pools and their collections from one repeatable-read snapshot. */
 export async function listPools(eventId: string) {
-    const pools = await AppDataSource.getRepository(EventInvoicePool).find({
-        where: {event: {id: eventId}},
-        relations: {
-            assignments: {registration: true},
-            invoices: {registration: true},
-            shares: {registration: true},
-            takeovers: {payerRegistration: true, beneficiaryRegistration: true},
-            surcharges: {registration: true},
-        },
-        order: {createdAt: "ASC"},
-    });
-    return pools;
+    /** Hydrate the existing list contract without multiplying independent child collections. */
+    async function readSnapshot(manager: EntityManager) {
+        // Query-loaded collections retain the creation ordering while avoiding a large multi-collection join.
+        return manager.getRepository(EventInvoicePool).find({
+            where: {event: {id: eventId}},
+            relationLoadStrategy: "query",
+            relations: {
+                assignments: {registration: true},
+                invoices: {registration: true, recordedByProfile: true},
+                shares: {registration: true},
+                takeovers: {payerRegistration: true, beneficiaryRegistration: true},
+                surcharges: {registration: true},
+            },
+            order: {track: {createdAt: "ASC"}},
+        });
+    }
+    // Hold one database snapshot for the complete list, including every pool's cached totals and shares.
+    return AppDataSource.transaction("REPEATABLE READ", readSnapshot);
 }
 
+/** Persist validated pool settings and optional explicit assignments as one creation transaction. */
 export async function createPool(
     eventId: string,
     name: string,
@@ -76,10 +249,15 @@ export async function createPool(
     assignAll: boolean,
     subtractPersonalInvoices: boolean,
     registrationIds: number[] = [],
+    sendCalculationEmails = true,
+    roundUpShares = true,
+    status: InvoicePoolSubmissionState = 'OPEN',
 ) {
-    return AppDataSource.transaction("READ COMMITTED", async (manager) => {
+    /** Insert the root before its explicit assignment rows; either both are saved or neither is. */
+    async function persistCreation(manager: EntityManager) {
         const poolRepo = manager.getRepository(EventInvoicePool);
         const assignmentRepo = manager.getRepository(EventPoolAssignment);
+        // Business validation and checkbox normalization have already happened in the request module.
         const pool = poolRepo.create({
             event: {id: eventId} as Event,
             name,
@@ -88,7 +266,10 @@ export async function createPool(
             isDefault,
             assignAll,
             subtractPersonalInvoices,
-            status: "OPEN" as InvoicePoolStatus,
+            sendCalculationEmails,
+            roundUpShares,
+            // Persist the requested initial state in this transaction; organizer-only pools never need an OPEN interval.
+            status,
             totalAmount: 0,
             openAmount: 0,
             outstandingAmount: 0,
@@ -98,6 +279,7 @@ export async function createPool(
             payableAmount: 0,
         });
         const saved = await poolRepo.save(pool);
+        // Assign-all membership is dynamic; only explicitly selected membership needs stored assignment rows.
         if (!assignAll && registrationIds.length) {
             const rows = registrationIds.map((id) => assignmentRepo.create({
                 pool: saved,
@@ -106,329 +288,36 @@ export async function createPool(
             await assignmentRepo.save(rows);
         }
         return saved.id;
-    });
+    }
+    // The returned identifier belongs to a fully committed creation, including its assignment collection.
+    return AppDataSource.transaction("READ COMMITTED", persistCreation);
 }
 
-export async function updatePoolSettings(poolId: string, distribution: InvoicePoolDistribution, description?: string) {
-    await AppDataSource.getRepository(EventInvoicePool).update(poolId, {
-        distributionMethod: distribution,
-        description: description
-    });
-}
-
-export async function getTakeovers(poolId: string) {
-    return AppDataSource.getRepository(EventPoolTakeover).find({
+export async function getTakeovers(poolId: string, manager: EntityManager = AppDataSource.manager) {
+    return manager.getRepository(EventPoolTakeover).find({
         where: {pool: {id: poolId}},
         relations: {payerRegistration: true, beneficiaryRegistration: true},
         order: {id: "ASC"},
     });
 }
 
-// Allow a payer to declare which participants they will cover. Admins may reassign; participants cannot override others.
-export async function updateTakeovers(
-    poolId: string,
-    payerRegistrationId: number,
-    beneficiaryIds: number[],
-    allowReassign: boolean,
-) {
-    return AppDataSource.transaction("READ COMMITTED", async (manager) => {
-        const poolRepo = manager.getRepository(EventInvoicePool);
-        const takeoverRepo = manager.getRepository(EventPoolTakeover);
-
-        const pool = await poolRepo.findOne({where: {id: poolId}});
-        if (!pool) throw new Error("Pool not found");
-
-        // Fetch current takeovers so we can diff them; the controller owns validation of who may edit.
-        const existing = await takeoverRepo.find({where: {pool: {id: poolId}}});
-
-        // Keep track of current mappings after applying removals so conflict checks stay accurate.
-        const normalizedBeneficiaries = Array.from(new Set(beneficiaryIds.map(Number)));
-        const removed: { payerId: number; beneficiaryId: number }[] = [];
-        const added: { payerId: number; beneficiaryId: number }[] = [];
-        const toDelete = new Set<number>();
-
-        for (const takeover of existing) {
-            const isPayer = takeover.payerRegistrationId === payerRegistrationId;
-            const beneficiaryDesired = normalizedBeneficiaries.includes(takeover.beneficiaryRegistrationId);
-            const conflictingClaim = allowReassign && beneficiaryDesired && takeover.payerRegistrationId !== payerRegistrationId;
-            if ((isPayer && !beneficiaryDesired) || conflictingClaim) {
-                removed.push({
-                    payerId: takeover.payerRegistrationId,
-                    beneficiaryId: takeover.beneficiaryRegistrationId
-                });
-                toDelete.add(takeover.id);
-            }
-        }
-
-        // Drop removed/conflicting rows once before inserting replacements to avoid duplicates.
-        if (toDelete.size) {
-            await takeoverRepo.delete(Array.from(toDelete));
-        }
-
-        const remaining = existing.filter((t) => !toDelete.has(t.id));
-        toDelete.clear();
-
-        // Ensure uniqueness per beneficiary by removing conflicting rows before inserting the new mapping when allowed.
-        // First pass: identify conflicting rows and prepare new takeovers
-        const takeoversToBeSaved: Array<{ payerId: number; beneficiaryId: number }> = [];
-        for (const beneficiaryId of normalizedBeneficiaries) {
-            const conflicting = remaining.find(
-                (t) => t.beneficiaryRegistrationId === beneficiaryId && t.payerRegistrationId !== payerRegistrationId,
-            );
-            if (conflicting && allowReassign) {
-                removed.push({
-                    payerId: conflicting.payerRegistrationId,
-                    beneficiaryId: conflicting.beneficiaryRegistrationId
-                });
-                toDelete.add(conflicting.id);
-            }
-
-            const alreadyCoveredByPayer = remaining.some(
-                (t) => t.payerRegistrationId === payerRegistrationId && t.beneficiaryRegistrationId === beneficiaryId,
-            );
-            if (!alreadyCoveredByPayer) {
-                added.push({payerId: payerRegistrationId, beneficiaryId});
-                takeoversToBeSaved.push({payerId: payerRegistrationId, beneficiaryId});
-            }
-        }
-
-        // Delete conflicting rows first to prevent unique constraint violations
-        if (toDelete.size) {
-            await takeoverRepo.delete(Array.from(toDelete));
-        }
-
-        // Then insert new takeovers in a batch for better performance
-        if (takeoversToBeSaved.length > 0) {
-            const newTakeovers = takeoversToBeSaved.map(takeover =>
-                takeoverRepo.create({
-                    pool: {id: poolId} as EventInvoicePool,
-                    payerRegistration: {id: takeover.payerId} as EventRegistration,
-                    beneficiaryRegistration: {id: takeover.beneficiaryId} as EventRegistration,
-                })
-            );
-            await takeoverRepo.save(newTakeovers);
-        }
-
-        return {added, removed};
-    });
+/** Rebuild persisted aggregate columns; the corresponding feature operation chooses when to refresh them. */
+export async function recalcPoolTotals(poolId: string): Promise<void> {
+    /** Refresh only a still-existing locked root; absence is intentionally an idempotent database no-op. */
+    async function refreshLocked(manager: EntityManager, pool: EventInvoicePool | null): Promise<void> {
+        if (pool) await refreshPoolTotals(manager, poolId);
+    }
+    await withLockedPool(poolId, refreshLocked);
 }
 
-export async function submitInvoice(
-    poolId: string,
-    registrationId: number,
-    amount: number,
-    description: string | null,
-    proof: { path: string; originalName: string; mimeType: string } | null,
-) {
-    const invoiceRepo = AppDataSource.getRepository(EventInvoice);
-    const invoice = invoiceRepo.create({
-        pool: {id: poolId} as EventInvoicePool,
-        registration: {id: registrationId} as EventRegistration,
-        amount: formatAmount(amount),
-        description: description || null,
-        status: "NEW" as InvoiceStatus,
-        proofPath: proof?.path || null,
-        proofOriginalName: proof?.originalName || null,
-        proofMimeType: proof?.mimeType || null,
-    });
-    await invoiceRepo.save(invoice);
-    await recalcPoolTotals(poolId);
-    return invoice.id;
-}
+/** Rebuild the pool's materialized aggregate columns from its persisted invoice, adjustment, and share rows. */
+export async function refreshPoolTotals(manager: EntityManager, poolId: string) {
+    const poolRepo = manager.getRepository(EventInvoicePool);
+    const invoiceRepo = manager.getRepository(EventInvoice);
+    const shareRepo = manager.getRepository(EventInvoiceShare);
+    const surchargeRepo = manager.getRepository(EventInvoiceSurcharge);
 
-export async function approveInvoice(poolId: string, invoiceId: number) {
-    const repo = AppDataSource.getRepository(EventInvoice);
-    const invoice = await repo.findOne({where: {id: invoiceId, pool: {id: poolId}}});
-    if (!invoice) throw new Error("Invoice not found");
-    if (invoice.status !== "NEW") return;
-    invoice.status = "APPROVED";
-    await repo.save(invoice);
-    await recalcPoolTotals(poolId);
-}
-
-export async function closeInvoice(poolId: string, invoiceId: number) {
-    const repo = AppDataSource.getRepository(EventInvoice);
-    const invoice = await repo.findOne({where: {id: invoiceId, pool: {id: poolId}}});
-    if (!invoice) throw new Error("Invoice not found");
-    if (invoice.status === "CLOSED") return;
-    invoice.status = "CLOSED";
-    await repo.save(invoice);
-    await recalcPoolTotals(poolId);
-}
-
-export async function declineInvoice(poolId: string, invoiceId: number) {
-    const repo = AppDataSource.getRepository(EventInvoice);
-    const invoice = await repo.findOne({
-        where: {id: invoiceId, pool: {id: poolId}},
-        relations: {registration: {user: true, guest: true}},
-    });
-    if (!invoice) throw new Error("Invoice not found");
-    const email = invoice.registration.user?.email || invoice.registration.guest?.email;
-    deleteProofFile(invoice.proofPath);
-    await repo.remove(invoice);
-    await recalcPoolTotals(poolId);
-    return email;
-}
-
-// Controller provides selected invoices and calculated shares; service keeps the transaction atomic
-export async function closePool(
-    poolId: string,
-    approvedInvoiceIds: number[],
-    sharePayloads: {
-        registrationId: number;
-        baseShareAmount: number;
-        extraAmount: number;
-        invoiceCreditAmount: number;
-        shareAmount: number;
-        note?: string | null;
-    }[],
-) {
-    await AppDataSource.transaction("READ COMMITTED", async (manager) => {
-        const poolRepo = manager.getRepository(EventInvoicePool);
-        const shareRepo = manager.getRepository(EventInvoiceShare);
-
-        const pool = await poolRepo.findOne({where: {id: poolId}});
-        if (!pool) throw new Error("Pool not found");
-        if (pool.status === "CLOSED") return;
-
-        await shareRepo.delete({pool: {id: poolId}});
-        if (sharePayloads.length) {
-            const rows = sharePayloads.map((payload) => shareRepo.create({
-                pool: {id: poolId} as EventInvoicePool,
-                registration: {id: payload.registrationId} as EventRegistration,
-                baseShareAmount: payload.baseShareAmount,
-                extraAmount: payload.extraAmount,
-                invoiceCreditAmount: payload.invoiceCreditAmount,
-                shareAmount: payload.shareAmount,
-                note: payload.note || null,
-                isPaid: false,
-            }));
-            await shareRepo.save(rows);
-        }
-
-        pool.status = "CLOSED";
-        pool.closedAt = new Date();
-        await poolRepo.save(pool);
-    });
-    await recalcPoolTotals(poolId);
-}
-
-// Reopen a closed pool to allow recalculation of shares
-// Uses transaction to prevent race conditions during concurrent recalculation attempts
-export async function reopenPool(poolId: string) {
-    await AppDataSource.transaction("SERIALIZABLE", async (manager) => {
-        const poolRepo = manager.getRepository(EventInvoicePool);
-        const pool = await poolRepo.findOne({where: {id: poolId}, lock: {mode: "pessimistic_write"}});
-        if (!pool) throw new Error("Pool not found");
-        if (pool.status !== "CLOSED") throw new Error("Pool is not closed");
-
-        pool.status = "OPEN";
-        pool.closedAt = null; // Clear closed timestamp for consistency
-        await poolRepo.save(pool);
-    });
-}
-
-export async function updateAssignments(
-    poolId: string,
-    isDefault: boolean,
-    assignAll: boolean,
-    subtractPersonalInvoices: boolean,
-    allowedRegistrationIds: number[],
-    exemptRegistrationIds: number[],
-) {
-    await AppDataSource.transaction("READ COMMITTED", async (manager) => {
-        const poolRepo = manager.getRepository(EventInvoicePool);
-        const assignmentRepo = manager.getRepository(EventPoolAssignment);
-        const takeoverRepo = manager.getRepository(EventPoolTakeover);
-        const surchargeRepo = manager.getRepository(EventInvoiceSurcharge);
-
-        const pool = await poolRepo.findOne({where: {id: poolId}});
-        if (!pool) throw new Error("Pool not found");
-
-        pool.isDefault = isDefault;
-        pool.assignAll = assignAll;
-        pool.subtractPersonalInvoices = subtractPersonalInvoices;
-        const validIds = allowedRegistrationIds.length
-            ? allowedRegistrationIds
-            : (await manager.getRepository(EventRegistration).find({where: {event: {id: pool.eventId}}})).map((r) => r.id);
-        await assignmentRepo.delete({pool: {id: poolId}});
-        const effectiveIds = pool.assignAll && !allowedRegistrationIds.length ? validIds : allowedRegistrationIds;
-        if (effectiveIds.length) {
-            const rows = effectiveIds.map((id) => assignmentRepo.create({
-                pool: {id: poolId} as EventInvoicePool,
-                registration: {id} as EventRegistration,
-                isExempt: exemptRegistrationIds.includes(id),
-            }));
-            await assignmentRepo.save(rows);
-        }
-
-        // Keep takeover mappings consistent with the new assignment scope.
-        const invalidTakeovers = await takeoverRepo.find({where: {pool: {id: poolId}}});
-        const toDrop = invalidTakeovers.filter(
-            (t) => !validIds.includes(t.payerRegistrationId) || !validIds.includes(t.beneficiaryRegistrationId),
-        );
-        if (toDrop.length) {
-            await takeoverRepo.delete(toDrop.map((t) => t.id));
-        }
-
-        // Drop surcharges for participants that are no longer assigned so the UI stays consistent.
-        const invalidSurcharges = await surchargeRepo.find({where: {pool: {id: poolId}}});
-        const surchargeDropIds = invalidSurcharges
-            .filter((s) => !validIds.includes(s.registrationId))
-            .map((s) => s.id);
-        if (surchargeDropIds.length) {
-            await surchargeRepo.delete(surchargeDropIds);
-        }
-        await poolRepo.save(pool);
-    });
-}
-
-// Add a participant-specific surcharge before closing the pool.
-export async function addSurcharge(
-    poolId: string,
-    registrationId: number,
-    amount: number,
-    note: string,
-    subtractFromPool: boolean,
-) {
-    const repo = AppDataSource.getRepository(EventInvoiceSurcharge);
-    const row = repo.create({
-        pool: {id: poolId} as EventInvoicePool,
-        registration: {id: registrationId} as EventRegistration,
-        amount: formatAmount(amount),
-        note,
-        subtractFromPool,
-    });
-    await repo.save(row);
-    await recalcPoolTotals(poolId);
-    return row;
-}
-
-// Remove a surcharge that was added earlier so the pool can be recalculated cleanly.
-export async function removeSurcharge(poolId: string, surchargeId: number) {
-    const repo = AppDataSource.getRepository(EventInvoiceSurcharge);
-    const existing = await repo.findOne({where: {id: surchargeId, pool: {id: poolId}}});
-    if (!existing) return;
-    await repo.remove(existing);
-    await recalcPoolTotals(poolId);
-}
-
-export async function setSharePaid(poolId: string, shareId: number, isPaid: boolean) {
-    const repo = AppDataSource.getRepository(EventInvoiceShare);
-    const share = await repo.findOne({where: {id: shareId, pool: {id: poolId}}});
-    if (!share) throw new Error("Share not found");
-    share.isPaid = isPaid;
-    share.paidAt = isPaid ? new Date() : null;
-    await repo.save(share);
-    await recalcPoolTotals(poolId);
-}
-
-export async function recalcPoolTotals(poolId: string) {
-    const poolRepo = AppDataSource.getRepository(EventInvoicePool);
-    const invoiceRepo = AppDataSource.getRepository(EventInvoice);
-    const shareRepo = AppDataSource.getRepository(EventInvoiceShare);
-    const surchargeRepo = AppDataSource.getRepository(EventInvoiceSurcharge);
-
+    // Read all aggregate sources through the caller's manager so a transaction never mixes committed versions.
     const [invoices, shares, pool, surcharges] = await Promise.all([
         invoiceRepo.find({where: {pool: {id: poolId}}}),
         shareRepo.find({where: {pool: {id: poolId}}}),
@@ -437,17 +326,20 @@ export async function recalcPoolTotals(poolId: string) {
     ]);
     if (!pool) return;
 
-    const invoiceTotal = invoices.filter(inv => inv.status !== "NEW")
-        .reduce((sum, inv) => sum + toAmount(inv.amount), 0);
+    // Invoice totals retain accepted/closed costs and distinguish additional from redistributed adjustments.
+    const invoiceTotal = invoices.filter(inv => inv.status === "APPROVED" || inv.status === "CLOSED")
+        .reduce((sum, inv) => sum + resolveInvoiceAmount(inv.amount, inv.correctedAmount), 0);
     const openAmount = invoices
         .filter((inv) => inv.status === "APPROVED")
-        .reduce((sum, inv) => sum + toAmount(inv.amount), 0);
+        .reduce((sum, inv) => sum + resolveInvoiceAmount(inv.amount, inv.correctedAmount), 0);
     const extraAmount = surcharges
         .filter(s => !s.subtractFromPool)
         .reduce((sum, s) => sum + toAmount(s.amount), 0);
     const subtractiveAmount = surcharges
         .filter((s) => s.subtractFromPool)
         .reduce((sum, s) => sum + toAmount(s.amount), 0);
+    // Transfer totals include unsettled rows only. The legacy credit column stores a refund magnitude;
+    // signed presentation is owned by the invoice presenter and never changes the saved share amount.
     const outstandingAmount = shares
         .filter((s) => !s.isPaid)
         .reduce((sum, s) => sum + Math.max(toAmount(s.shareAmount), 0), 0);
@@ -455,15 +347,16 @@ export async function recalcPoolTotals(poolId: string) {
         .filter((s) => !s.isPaid)
         .reduce((sum, s) => sum + Math.abs(Math.min(toAmount(s.shareAmount), 0)), 0);
 
+    // Persist derived columns together; no lifecycle, authorization, or request-specific decision happens here.
     pool.invoiceAmount = toAmount(invoiceTotal);
     pool.additionalAmount = toAmount(extraAmount);
     pool.surchargeOffsetAmount = toAmount(subtractiveAmount);
-    const payable = Math.max(invoiceTotal - subtractiveAmount, 0);
+    const payable = invoiceTotal - subtractiveAmount;
     pool.payableAmount = toAmount(payable);
     pool.openAmount = toAmount(openAmount);
     pool.outstandingAmount = toAmount(outstandingAmount);
     pool.creditAmount = toAmount(creditAmount);
-    pool.totalAmount = pool.invoiceAmount + pool.additionalAmount
+    pool.totalAmount = pool.invoiceAmount + pool.additionalAmount;
     await poolRepo.save(pool);
 }
 
@@ -480,17 +373,17 @@ export async function getApprovedInvoices(poolId: string) {
     return AppDataSource.getRepository(EventInvoice).find({where: {pool: {id: poolId}, status: "APPROVED"}});
 }
 
-export async function getInvoiceWithRegistration(poolId: string, invoiceId: number) {
-    return AppDataSource.getRepository(EventInvoice).findOne({
+export async function getInvoiceWithRegistration(poolId: string, invoiceId: number, manager: EntityManager = AppDataSource.manager) {
+    return manager.getRepository(EventInvoice).findOne({
         where: {id: invoiceId, pool: {id: poolId}},
-        relations: {registration: {user: true, guest: true}},
+        relations: {registration: {profile: {user: true, guest: true}}, recordedByProfile: {user: true, guest: true}},
     });
 }
 
-export async function getShareWithRegistration(poolId: string, shareId: number) {
-    return AppDataSource.getRepository(EventInvoiceShare).findOne({
+export async function getShareWithRegistration(poolId: string, shareId: number, manager: EntityManager = AppDataSource.manager) {
+    return manager.getRepository(EventInvoiceShare).findOne({
         where: {id: shareId, pool: {id: poolId}},
-        relations: {registration: {user: true, guest: true}},
+        relations: {registration: {profile: {user: true, guest: true}}},
     });
 }
 
@@ -533,16 +426,12 @@ export async function registerForDefaultPools(
         return [];
     }
 
-    // (Optional) If you want to avoid duplicates per event, load existing assignments
-    // const existing = await assignmentRepo.find({
-    //     where: { event: { id: eventId } },
-    //     relations: { pool: true },
-    // });
-    // const existingPoolIds = new Set(existing.map(a => a.pool.id));
+    const existing = await assignmentRepo.find({where: {registration: {id: reg.id}}});
+    const existingPoolIds = new Set(existing.map((assignment) => assignment.poolId));
 
     // 2. Create assignments in memory
     const assignments = defaultPools
-        // .filter(pool => !existingPoolIds.has(pool.id)) // uncomment if you want deduplication
+        .filter(pool => !existingPoolIds.has(pool.id))
         .map(pool =>
             assignmentRepo.create({
                 registration: reg,

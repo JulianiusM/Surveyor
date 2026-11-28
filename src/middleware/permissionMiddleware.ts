@@ -1,4 +1,20 @@
 /*
+ * Copyright 2026 Julian Malovanij
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+/*
  * lib/permissionMiddleware.ts
  */
 import {NextFunction, Request, Response} from "express";
@@ -52,14 +68,11 @@ function isOwner(
     resource?: any,
     additional: any[] = []
 ): boolean {
-    const own = req.session.user && req.session.user.id === resource?.ownerId;
+    const own = req.session.profile && req.session.profile.id === resource?.ownerId;
     if (own) return true;
 
     for (const item of additional) {
-        if (
-            (req.session.user && req.session.user.id === item.userId) ||
-            (req.session.guest && req.session.guest.id === item.guestId)
-        ) {
+        if (req.session.profile && req.session.profile.id === item.profileId) {
             return true;
         }
     }
@@ -69,10 +82,8 @@ function isOwner(
 async function isEventParticipant(req: Request, resource?: Record<string, any>) {
     const eventId = resource?.eventId;
     if (!eventId) return true; // Non-event resources are allowed
-    return await isRegisteredForEvent(
-        {userId: req.session.user?.id, guestId: req.session.guest?.id},
-        eventId
-    );
+    if (!req.session.profile) return false;
+    return await isRegisteredForEvent(req.session.profile.id, eventId);
 }
 
 /* -------------------- One generic builder -------------------- */
@@ -142,8 +153,8 @@ export const requireEventParticipant = (getResource: GetResource = defaultGetRes
 
 /* -------------------- Unchanged auth redirect middleware -------------------- */
 export function isAuthenticated(req: Request, res: Response, next: NextFunction) {
-    if (req.session.user) return next();
-    req.flash("info", "You must be logged in to access this site.");
+    if (req.session.auth?.user && req.session.profile) return next();
+    req.flash("info", "You must be logged in as user to access this site.");
     let nxt = "";
     if (typeof req.query.next === "string") {
         nxt = `?next=${req.query.next}`;
@@ -154,9 +165,21 @@ export function isAuthenticated(req: Request, res: Response, next: NextFunction)
 }
 
 export function isGuest(req: Request, res: Response, next: NextFunction) {
-    if (req.session.guest) return next();
+    if (req.session.auth?.guest && req.session.profile) return next();
     req.flash("info", "You must be logged in as guest to access this site.");
     res.redirect("/guest/recovery");
+}
+
+export function isLoggedIn(req: Request, res: Response, next: NextFunction) {
+    if (req.session.auth && req.session.profile) return next();
+    req.flash("info", "You must be logged in to access this site.");
+    let nxt = "";
+    if (typeof req.query.next === "string") {
+        nxt = `?next=${req.query.next}`;
+    } else {
+        nxt = `?next=${req.baseUrl}${req.path}`;
+    }
+    res.redirect(`/users/login${nxt}`);
 }
 
 /* ---------- Entity Administration ---------- */

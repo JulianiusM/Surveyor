@@ -5,7 +5,13 @@
 
 import {formatDateLabel} from "../../core/formatting";
 import {ActivityRecommendationsState} from './activity-recommendations-state';
-import type {RecommendationParticipantOption, RecommendationRow} from './activity-types';
+import type {RecommendationInput} from '../../../../types/ActivityTypes';
+import type {
+    ExistingActivityAssignment,
+    RecommendationOperation,
+    RecommendationParticipantOption,
+    RecommendationRow,
+} from './activity-types';
 
 /**
  * Business logic class for recommendations
@@ -15,40 +21,37 @@ export class RecommendationsLogic {
     constructor(private readonly state: ActivityRecommendationsState) {
     }
 
+    /** One serializer for draft previews and application; additional rows do not mutate the draft. */
+    createReviewPayload(additional: RecommendationRow[] = []): RecommendationInput[] {
+        const payload: RecommendationInput[] = [];
+        for (const recommendation of [...this.state.getRecommendations(), ...additional]) {
+            if (recommendation.manual && recommendation.status === 'REJECTED') continue;
+            payload.push({id: recommendation.id, itemId: recommendation.item.id, profileId: recommendation.profile?.id,
+                status: recommendation.status, operation: recommendation.operation ?? 'ASSIGN',
+                sourceItemId: recommendation.sourceItem?.id ?? null, manual: Boolean(recommendation.manual)});
+        }
+        return payload;
+    }
+
     /**
      * Approve a recommendation
      */
     approveRecommendation(rec: RecommendationRow): boolean {
-        return this.state.updateRecommendationStatus(
-            rec.slot.id,
-            rec.user?.id ?? null,
-            rec.guest?.id ?? null,
-            'APPROVED'
-        );
+        return this.state.updateRecommendationStatus(rec, 'APPROVED');
     }
 
     /**
      * Reject a recommendation
      */
     rejectRecommendation(rec: RecommendationRow): boolean {
-        return this.state.updateRecommendationStatus(
-            rec.slot.id,
-            rec.user?.id ?? null,
-            rec.guest?.id ?? null,
-            'REJECTED'
-        );
+        return this.state.updateRecommendationStatus(rec, 'REJECTED');
     }
 
     /**
      * Revert recommendation to pending
      */
     revertToPending(rec: RecommendationRow): boolean {
-        return this.state.updateRecommendationStatus(
-            rec.slot.id,
-            rec.user?.id ?? null,
-            rec.guest?.id ?? null,
-            'PENDING'
-        );
+        return this.state.updateRecommendationStatus(rec, 'PENDING');
     }
 
     /**
@@ -65,7 +68,7 @@ export class RecommendationsLogic {
      * Get participant value for form
      */
     getParticipantValue(option: RecommendationParticipantOption): string {
-        return option.userId ? `user:${option.userId}` : `guest:${option.guestId}`;
+        return `profile:${option.profileId}`;
     }
 
     /**
@@ -83,10 +86,10 @@ export class RecommendationsLogic {
     /**
      * Find participant by ID
      */
-    findParticipant(userId: number | null, guestId: string | null): RecommendationParticipantOption | undefined {
+    findParticipant(profileId: string | null): RecommendationParticipantOption | undefined {
         const options = this.state.getParticipantOptions();
         return options.find((p) =>
-            (userId && p.userId === userId) || (guestId && p.guestId === guestId)
+            (profileId && p.profileId === profileId)
         );
     }
 
@@ -129,43 +132,19 @@ export class RecommendationsLogic {
     /**
      * Check for duplicate recommendation
      */
-    isDuplicate(slotId: string, userId: number | null, guestId: string | null): boolean {
-        return this.state.hasDuplicateRecommendation(slotId, userId, guestId);
+    isDuplicate(slotId: string, profileId: string | null): boolean {
+        return this.state.hasDuplicateRecommendation(slotId, profileId);
     }
 
-    /**
-     * Check for overlapping assignments on same day
-     */
-    hasOverlappingAssignment(
-        userId: number | null,
-        guestId: string | null,
-        slotId: string
-    ): boolean {
-        const slots = this.state.getSlots();
-        const slot = slots.find((s: any) => s.id === slotId);
-        if (!slot) return false;
+    isAlreadyAssigned(slotId: string, profileId: string | null): boolean {
+        return Boolean(profileId && this.state.getExistingAssignments().some((assignment) =>
+            assignment.item.id === slotId && assignment.profile.id === profileId));
+    }
 
-        const slotDate = new Date(slot.day);
-        const existingAssignments = this.state.getExistingAssignments();
-
-        return existingAssignments.some((assignment: any) => {
-            const matchesParticipant =
-                (userId && assignment.user?.id === userId) ||
-                (guestId && assignment.guest?.id === guestId);
-
-            if (!matchesParticipant) return false;
-
-            const assignmentDate = new Date(assignment.slot.day);
-            if (assignmentDate.toDateString() !== slotDate.toDateString()) return false;
-
-            // Check time overlap
-            const slotStart = new Date(`${slot.day}T${slot.startTime}`);
-            const slotEnd = new Date(`${slot.day}T${slot.endTime}`);
-            const assignmentStart = new Date(`${assignment.slot.day}T${assignment.slot.startTime}`);
-            const assignmentEnd = new Date(`${assignment.slot.day}T${assignment.slot.endTime}`);
-
-            return slotStart < assignmentEnd && slotEnd > assignmentStart;
-        });
+    getRolelessAssignments(profileId?: string | null): ExistingActivityAssignment[] {
+        return this.state.getExistingAssignments().filter((assignment) =>
+            (!profileId || assignment.profile.id === profileId)
+            && assignment.roles.every((role) => role === 'default'));
     }
 
     /**
@@ -196,7 +175,7 @@ export class RecommendationsLogic {
         const bySlot = new Map<string, RecommendationRow[]>();
 
         recommendations.forEach((rec) => {
-            const slotId = rec.slot.id;
+            const slotId = rec.item.id;
             if (!bySlot.has(slotId)) {
                 bySlot.set(slotId, []);
             }
@@ -210,16 +189,19 @@ export class RecommendationsLogic {
      * Create new recommendation
      */
     createRecommendation(
-        slot: any,
+        slot: RecommendationRow['item'],
         participant: RecommendationParticipantOption,
-        userId: number | null,
-        guestId: string | null
+        profileId: string | null,
+        operation: RecommendationOperation = 'ASSIGN',
+        sourceItem?: RecommendationRow['item'] | null,
     ): RecommendationRow {
         return {
-            slot,
-            user: userId ? {id: userId, username: participant.label} : null,
-            guest: guestId ? {id: guestId, username: participant.label} : null,
+            item: slot,
+            sourceItem: sourceItem ?? null,
+            profile: profileId ? {id: profileId, name: participant.label} : null,
             status: 'APPROVED',
+            operation,
+            manual: true,
         };
     }
 
@@ -228,5 +210,9 @@ export class RecommendationsLogic {
      */
     addRecommendation(recommendation: RecommendationRow): void {
         this.state.addRecommendation(recommendation);
+    }
+
+    removeRecommendation(recommendation: RecommendationRow): boolean {
+        return this.state.removeRecommendation(recommendation);
     }
 }

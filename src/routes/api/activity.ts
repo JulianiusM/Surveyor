@@ -1,7 +1,23 @@
+/*
+ * Copyright 2026 Julian Malovanij
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
 import express, {Request, Response} from 'express';
 
 import controller from '../../controller/activityController';
-import {createEntityAdminApiRouter} from "../../middleware/adminApiFactory";
+import {createEntityAdminApiRouter, createEntityArchiveApiRouter, createEntityPropertyApiRouter} from "../../middleware/adminApiFactory";
 import {attachAssignRoleRoutes, attachAssignRoutes} from '../../middleware/assignFlowFactory';
 import {createEntityHeaderUpdateRouter} from "../../middleware/entityHeaderUpdateHandler";
 
@@ -44,10 +60,15 @@ apiParamHandler('textFieldId', app, activityService.getActivityPlanTextFieldById
 app.use("/:id", attachPermBundle(permFct, itemPermFct));
 
 createEntityAdminApiRouter(app, entityName, permFct)
+// Reuse the :id loader above; the shared controller checks archival authority on this plan.
+// Its linked event affects archival state, while permanent deletion keeps its existing route.
+createEntityArchiveApiRouter(app, entityName, resFct);
+createEntityPropertyApiRouter(app, entityName, resFct, controller.updateProperties, controller.invalidateEventContext);
 createEntityHeaderUpdateRouter(app, permFct, resFct, controller.updateHeaderImg, controller.deleteHeaderImg);
 
 app.post('/:id/description', requirePermissionApi(permFct, PERM.EDIT_DESC), async (req: Request, res: Response) => {
-    const msg = await controller.updateDescription(resFct(req).id, req.body);
+    const plan = resFct(req);
+    const msg = await controller.updateDescription(plan.id, req.body, plan.eventId ?? null);
     renderer.respondWithSuccessJson(res, msg);
 })
 
@@ -90,15 +111,16 @@ app.post('/:id/roles', requirePermissionApi(permFct, PERM.MANAGE_ASSIGNMENTS), a
 
 app.post(
     '/:id/slot/:slotId/warnings',
+    requirePermissionApi(permFct, PERM.ACCESS_VIEW),
     asyncHandler(async (req: Request, res: Response) => {
-        const warnings = await controller.getAssignmentWarnings(
+        const preview = await controller.getAssignmentWarningPreview(
             resFct(req).id,
             req.params.slotId as string,
             req.session,
             res.locals.permData as PermBundle | undefined,
             req.body,
         );
-        renderer.respondWithSuccessDataJson(res, undefined, {warnings});
+        renderer.respondWithSuccessDataJson(res, undefined, preview);
     }),
 );
 
@@ -133,7 +155,7 @@ app.get(
     '/:id/recommendations',
     requirePermissionApi(permFct, PERM.MANAGE_ASSIGNMENTS),
     asyncHandler(async (req: Request, res: Response) => {
-        const data = await controller.getRecommendations(resFct(req).id);
+        const data = await controller.getRecommendations(resFct(req).id, req.session);
         renderer.respondWithSuccessDataJson(res, undefined, data);
     })
 );
@@ -142,17 +164,36 @@ app.post(
     '/:id/recommendations',
     requirePermissionApi(permFct, PERM.MANAGE_ASSIGNMENTS),
     asyncHandler(async (req: Request, res: Response) => {
-        const data = await controller.updateRecommendations(resFct(req).id, req.body);
+        const data = await controller.updateRecommendations(resFct(req).id, req.body, req.session);
         renderer.respondWithSuccessDataJson(res, data.message, {warnings: data.warnings});
     })
+);
+
+app.post(
+    '/:id/recommendations/warnings',
+    requirePermissionApi(permFct, PERM.MANAGE_ASSIGNMENTS),
+    asyncHandler(async (req: Request, res: Response) => {
+        const preview = await controller.getRecommendationWarningPreview(resFct(req).id, req.body, req.session);
+        renderer.respondWithSuccessDataJson(res, undefined, preview);
+    }),
 );
 
 app.post(
     '/:id/recommendations/auto',
     requirePermissionApi(permFct, PERM.MANAGE_ASSIGNMENTS),
     asyncHandler(async (req: Request, res: Response) => {
-        const data = await controller.autoGenerateRecommendations(resFct(req).id);
-        renderer.respondWithSuccessDataJson(res, data.message, {warnings: data.warnings});
+        const data = await controller.queueAutoGenerateRecommendations(resFct(req).id);
+        res.status(202);
+        renderer.respondWithSuccessDataJson(res, data.message, {job: data.job, coalesced: data.coalesced});
+    })
+);
+
+app.get(
+    '/:id/recommendations/auto/:jobId',
+    requirePermissionApi(permFct, PERM.MANAGE_ASSIGNMENTS),
+    asyncHandler(async (req: Request, res: Response) => {
+        const data = await controller.getAutoRecommendationJob(resFct(req).id, req.params.jobId as string);
+        renderer.respondWithSuccessDataJson(res, undefined, data);
     })
 );
 
@@ -160,7 +201,7 @@ app.post(
     '/:id/recommendations/apply',
     requirePermissionApi(permFct, PERM.MANAGE_ASSIGNMENTS),
     asyncHandler(async (req: Request, res: Response) => {
-        const data = await controller.applyRecommendations(resFct(req).id, req.body);
+        const data = await controller.applyRecommendations(resFct(req).id, req.body, req.session);
         renderer.respondWithSuccessDataJson(res, data.message, data.skipped !== undefined ? {
             applied: data.applied,
             skipped: data.skipped,
@@ -172,8 +213,31 @@ app.post(
 /* Assign / Unassign identical to packing routes … */
 /* ───────────────── ASSIGN / UNASSIGN (JSON) ───────────────── */
 
-attachAssignRoutes(app, controller.getAssignmentAccessMapping());
-attachAssignRoleRoutes(app, controller.getRoleAccessMapping());
+const assignmentRouteSecurity = {
+    middleware: [requirePermissionApi(permFct, PERM.ACCESS_VIEW)],
+    resolveItemEntityId: async (itemId: string) => (await activityService.getActivitySlotById(itemId))?.entityId,
+    enforceActivityBindingDeadline: true,
+};
+
+attachAssignRoutes(app, controller.getAssignmentAccessMapping(), {
+    ...assignmentRouteSecurity,
+    authorize: async (req, profileId, operation) => controller.authorizeSelfAssignment(
+        resFct(req).id,
+        req.body.itemId,
+        profileId,
+        operation,
+    ),
+});
+attachAssignRoleRoutes(app, controller.getRoleAccessMapping(), {
+    ...assignmentRouteSecurity,
+    authorize: async (req, profileId, operation) => controller.authorizeSelfAssignment(
+        resFct(req).id,
+        req.body.itemId,
+        profileId,
+        operation,
+        req.body.role,
+    ),
+});
 
 /* ───────────────── REORDER (Owner) ────────────────────────── */
 
@@ -196,7 +260,7 @@ app.post('/:id/slot/:slotId/description', requireItemPermissionApi(permFctItems,
 }));
 
 /* ---------- PATCH einzelnes Attribut -------------------------------- */
-app.post('/:id/slot/:slotId/attr', requireItemPermissionApi(permFctItems, PERM.EDIT_META, PERM.ITEM_EDIT), asyncHandler(async (req: Request, res: Response) => {
+app.post('/:id/slot/:slotId/attr', requireItemPermissionApi(permFctItems, PERM.EDIT_META, [PERM.ITEM_EDIT, PERM.ITEM_EDIT_META]), asyncHandler(async (req: Request, res: Response) => {
     const msg = await controller.updateSlotAttr(req.params.slotId as string, req.body, res.locals.permData);
     renderer.respondWithSuccessJson(res, msg);
 }));

@@ -1,8 +1,25 @@
-import {Request} from "express";
-import {Guest} from "../modules/database/entities/user/Guest";
-import {User} from "../modules/database/entities/user/User";
-import {PERM} from "../modules/lib/permissions";
-import {EntityItemType, EntityType, PartialRecord} from "./UtilTypes";
+/*
+ * Copyright 2026 Julian Malovanij
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+import type {Request} from "express";
+import type {Guest} from "../modules/database/entities/user/Guest";
+import type {Profile} from "../modules/database/entities/user/Profile";
+import type {User} from "../modules/database/entities/user/User";
+import type {PERM} from "../modules/lib/permissions";
+import type {EntityItemType, EntityType, PartialRecord} from "./UtilTypes";
 
 export type PermType = keyof typeof PERM;
 
@@ -15,8 +32,7 @@ export type ItemWithParentGetter = (req: Request) => Promise<ItemSubject> | Item
 
 type DescriptorBase = {
     entityId: string;
-    ownerUserId?: number | null;
-    ownerGuestId?: string | null;
+    ownerId?: string | null;
     eventId?: string | null;
 }
 
@@ -40,8 +56,11 @@ export type Subject = { kind: 'entity'; entity: EntityDescriptor } | {
 };
 
 export type SessionLike = {
-    user?: Partial<User> & { id: number } | null,
-    guest?: Partial<Guest> & { id: string } | null
+    auth?: {
+        user?: Partial<User> & { id: number } | null,
+        guest?: Partial<Guest> & { id: string } | null
+    },
+    profile?: Partial<Profile> & { id: string } | null
 };
 
 export type PermMeta = {
@@ -59,6 +78,13 @@ export type PermPreset = {
 export type PermData = PartialRecord<Audience, number>
 
 export type Audience = 'guest' | 'participant' | 'authenticated' | 'public';
+
+/** Engine-provided one-bit candidate filter; the DBAL translates it without inferring policy. */
+export interface EntityPermissionQueryScope {
+    profileId: string | null;
+    audiences: Exclude<Audience, 'participant'>[];
+    requiredMask: number;
+}
 
 export type SaveOpts = {
     /** Name of the root field in the form body (default: "defaultPerms") */

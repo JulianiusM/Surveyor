@@ -1,14 +1,28 @@
-import {BeforeInsert, BeforeUpdate, Column, Entity, Index, OneToMany, PrimaryGeneratedColumn,} from "typeorm";
-import {TrackedBase} from "../abstract/TrackedBase";
+/*
+ * Copyright 2026 Julian Malovanij
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+import {BeforeInsert, BeforeUpdate, Column, Entity, Index, OneToMany,} from "typeorm";
+
+import {NumericBase} from "../abstract/TrackedBase";
 import {Profile} from "./Profile";
 
 @Index("email", ["email"], {unique: true})
 @Index("username", ["username"], {unique: true})
 @Entity("users", {schema: "surveyor"})
-export class User extends TrackedBase {
-    @PrimaryGeneratedColumn({type: "int", name: "id"})
-    id!: number;
-
+export class User extends NumericBase {
     @Column("varchar", {name: "username", unique: true, length: 50})
     username!: string;
 

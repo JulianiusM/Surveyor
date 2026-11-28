@@ -1,6 +1,24 @@
-import {ActivitySlot} from "../database/entities/activity/ActivitySlot";
+/*
+ * Copyright 2026 Julian Malovanij
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+import type {ActivitySlot} from "../database/entities/activity/ActivitySlot";
+import type {ParticipantAttendance} from "./requirements";
 import {parseTimeToMinutes, slotsOverlap, SlotTimeboxCandidate} from "./timebox";
-import {ParticipantAttendance} from "./requirements";
+import type {AssignmentCandidate, AssignmentWarning} from '../../types/ActivityTypes';
+export type {AssignmentCandidate, AssignmentWarning, AssignmentWarningType} from '../../types/ActivityTypes';
 
 /**
  * Availability helpers for assignment warnings. These utilities normalize slot assignments
@@ -11,26 +29,6 @@ import {ParticipantAttendance} from "./requirements";
 export interface AttendanceCheck {
     allowed: boolean;
     boundary?: "arrival" | "departure" | "before" | "after";
-}
-
-export type AssignmentWarningType =
-    | "outside_attendance"
-    | "arrival_day"
-    | "departure_day"
-    | "arrival_time_restricted"
-    | "departure_time_restricted"
-    | "overlap"
-    | "over_capacity";
-
-export interface AssignmentWarning {
-    type: AssignmentWarningType;
-    conflicts?: string[];
-}
-
-export interface AssignmentCandidate extends SlotTimeboxCandidate {
-    id: string;
-    isArrivalEvening?: boolean | null;
-    isDepartureMorning?: boolean | null;
 }
 
 function isBefore(a: string, b: string): boolean {
@@ -110,25 +108,37 @@ export function collectAssignmentWarnings(
     const attendance = checkAttendanceForDay(slot.day, participant.arrivalDate ?? null, participant.departureDate ?? null);
     if (!attendance.allowed) {
         warnings.push({type: "outside_attendance"});
-    } else if (attendance.boundary === "arrival") {
-        warnings.push({type: "arrival_day"});
-        // Check explicit slot flag first, fall back to time-based heuristic
-        const isEvening = slot.isArrivalEvening != null ? slot.isArrivalEvening : isEveningSlot(slot);
-        if (!attendancePolicy.allowArrivalDayEvening && isEvening) {
-            warnings.push({type: "arrival_time_restricted"});
+    } else {
+        if (participant.arrivalDate && slot.day === participant.arrivalDate) {
+            warnings.push({type: "arrival_day"});
+            // Arrival mornings are never eligible. Later arrival-day slots require
+            // the corresponding plan setting.
+            const isEvening = parseTimeToMinutes(slot.startTime) == null
+                ? slot.isArrivalEvening === true
+                : isEveningSlot(slot);
+            if (!isEvening || !attendancePolicy.allowArrivalDayEvening) {
+                warnings.push({type: "arrival_time_restricted"});
+            }
         }
-    } else if (attendance.boundary === "departure") {
-        warnings.push({type: "departure_day"});
-        // Check explicit slot flag first, fall back to time-based heuristic
-        const isMorning = slot.isDepartureMorning != null ? slot.isDepartureMorning : isMorningSlot(slot);
-        if (!attendancePolicy.allowDepartureDayMorning && isMorning) {
-            warnings.push({type: "departure_time_restricted"});
+        if (participant.departureDate && slot.day === participant.departureDate) {
+            warnings.push({type: "departure_day"});
+            // Departure afternoons/evenings are never eligible. Morning slots
+            // require the corresponding plan setting.
+            const isMorning = parseTimeToMinutes(slot.startTime) == null
+                ? slot.isDepartureMorning === true
+                : isMorningSlot(slot);
+            if (!isMorning || !attendancePolicy.allowDepartureDayMorning) {
+                warnings.push({type: "departure_time_restricted"});
+            }
         }
     }
 
     const conflicts = findOverlapConflicts(slot, existingAssignments);
     if (conflicts.length) {
-        warnings.push({type: "overlap", conflicts});
+        // Preserve provenance for the controller's priority decision and confirmation digest.
+        // Display permissions are deliberately handled later, at the HTTP boundary.
+        const overlapDetails = existingAssignments.filter((assignment) => conflicts.includes(assignment.id));
+        warnings.push({type: "overlap", conflicts, overlapDetails, overlapTarget: slot});
     }
 
     return warnings;

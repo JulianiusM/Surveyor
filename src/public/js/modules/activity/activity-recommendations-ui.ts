@@ -6,8 +6,13 @@
 import {RecommendationsLogic} from './activity-recommendations-logic';
 import {ActivityRecommendationsState} from './activity-recommendations-state';
 import type {BootstrapGlobal, RecommendationRow} from './activity-types';
+import type {AssignmentWarning, RecommendationModalRequest} from '../../../../types/ActivityTypes';
+import {describeWarning} from './activity-assignments';
+import {cancelAlertDismissal, scheduleAlertDismissal} from '../../shared/alerts';
 
 declare const bootstrap: BootstrapGlobal;
+
+export type {RecommendationModalRequest} from '../../../../types/ActivityTypes';
 
 /**
  * UI class for recommendations
@@ -19,14 +24,22 @@ export class RecommendationsUI {
     private readonly summaryStats: HTMLElement | null;
     private readonly addModal: HTMLElement | null;
     private readonly addSlotIdInput: HTMLInputElement | null;
+    private readonly addOperationSelect: HTMLSelectElement | null;
     private readonly addParticipantSelect: HTMLSelectElement | null;
+    private readonly addSourceSelect: HTMLSelectElement | null;
+    private readonly addSwapParticipantSelect: HTMLSelectElement | null;
+    private readonly sourceAssignmentGroup: HTMLElement | null;
+    private readonly swapAssignmentGroup: HTMLElement | null;
     private readonly addConfirmBtn: HTMLButtonElement | null;
     private readonly addWarningBox: HTMLElement | null;
+    private previewRequest = 0;
+    private readonly disabledControls = new Map<HTMLButtonElement | HTMLSelectElement, boolean>();
 
     constructor(
         private readonly state: ActivityRecommendationsState,
         private readonly logic: RecommendationsLogic,
-        private readonly container: HTMLElement
+        private readonly container: HTMLElement,
+        private readonly describeSlot: (slotId: string) => string
     ) {
         this.scheduleView = container.querySelector<HTMLElement>('#recommendationScheduleView');
         this.alertBox = container.querySelector<HTMLElement>('[data-recommendations-alert]');
@@ -35,7 +48,12 @@ export class RecommendationsUI {
         // Modal elements
         this.addModal = document.getElementById('addRecommendationModal');
         this.addSlotIdInput = this.addModal?.querySelector<HTMLInputElement>('#addRecommendationSlotId') || null;
+        this.addOperationSelect = this.addModal?.querySelector<HTMLSelectElement>('#addRecommendationOperation') || null;
         this.addParticipantSelect = this.addModal?.querySelector<HTMLSelectElement>('#addRecommendationParticipant') || null;
+        this.addSourceSelect = this.addModal?.querySelector<HTMLSelectElement>('#addRecommendationSource') || null;
+        this.addSwapParticipantSelect = this.addModal?.querySelector<HTMLSelectElement>('#addRecommendationSwapParticipant') || null;
+        this.sourceAssignmentGroup = this.addModal?.querySelector<HTMLElement>('[data-source-assignment-group]') || null;
+        this.swapAssignmentGroup = this.addModal?.querySelector<HTMLElement>('[data-swap-assignment-group]') || null;
         this.addConfirmBtn = this.addModal?.querySelector<HTMLButtonElement>('#addRecommendationConfirm') || null;
         this.addWarningBox = this.addModal?.querySelector<HTMLElement>('[data-add-warning]') || null;
 
@@ -45,11 +63,29 @@ export class RecommendationsUI {
         }
     }
 
+    /** Freeze the reviewed draft while preview/confirmation/save is in progress, preserving disabled policies. */
+    setBusy(busy: boolean): void {
+        if (!busy) {
+            for (const [control, disabled] of this.disabledControls) control.disabled = disabled;
+            this.disabledControls.clear();
+            return;
+        }
+        for (const root of [this.container, this.addModal]) {
+            if (!root) continue;
+            const controls = root.querySelectorAll<HTMLButtonElement | HTMLSelectElement>('button, select');
+            for (const control of controls) {
+                if (!this.disabledControls.has(control)) this.disabledControls.set(control, control.disabled);
+                control.disabled = true;
+            }
+        }
+    }
+
     /**
      * Show alert message
      */
-    setAlert(message?: string, variant: 'info' | 'danger' = 'info'): void {
+    setAlert(message?: string, variant: 'info' | 'danger' = 'info', persistent = false): void {
         if (!this.alertBox) return;
+        cancelAlertDismissal(this.alertBox);
         const target = this.alertBox.querySelector('span') || this.alertBox;
 
         if (!message) {
@@ -60,7 +96,12 @@ export class RecommendationsUI {
 
         this.alertBox.classList.remove('d-none', 'alert-info', 'alert-danger');
         this.alertBox.classList.add(variant === 'danger' ? 'alert-danger' : 'alert-info');
+        this.alertBox.classList.toggle('alert', !persistent);
+        this.alertBox.classList.toggle('status-notice', persistent);
+        this.alertBox.setAttribute('role', persistent ? 'status' : 'alert');
         target.textContent = message;
+        const alertBox = this.alertBox;
+        if (!persistent) scheduleAlertDismissal(alertBox, () => alertBox.classList.add('d-none'));
     }
 
     /**
@@ -103,14 +144,22 @@ export class RecommendationsUI {
         container: HTMLElement,
         onApprove: () => void,
         onReject: () => void,
-        onRevert: () => void
+        onRevert: () => void,
+        onRemove: () => void,
     ): void {
         const recDiv = document.createElement('div');
-        recDiv.className = 'd-flex align-items-center gap-2 mb-1 p-1 border rounded';
+        recDiv.className = 'd-flex flex-wrap align-items-center gap-2 mb-1 p-1 border rounded';
         recDiv.dataset.recId = rec.id || '';
-        recDiv.dataset.slotId = rec.slot.id;
-        if (rec.user?.id) recDiv.dataset.userId = String(rec.user.id);
-        if (rec.guest?.id) recDiv.dataset.guestId = String(rec.guest.id);
+        recDiv.dataset.slotId = rec.item.id;
+        if (rec.profile?.id) recDiv.dataset.profileId = rec.profile.id;
+
+        const operation = rec.operation ?? 'ASSIGN';
+        const isSwap = operation === 'REASSIGN' && Boolean(rec.sourceItem && this.state.getRecommendations().some(
+            (candidate) => candidate !== rec
+                && candidate.operation === 'REASSIGN'
+                && candidate.item.id === rec.sourceItem!.id
+                && candidate.sourceItem?.id === rec.item.id,
+        ));
 
         // Status-based styling
         if (rec.status === 'APPROVED') {
@@ -124,8 +173,17 @@ export class RecommendationsUI {
         // Icon
         const icon = document.createElement('i');
         icon.className = 'bi bi-clock-fill text-warning';
+        if (operation === 'REASSIGN') {
+            icon.className = 'bi bi-arrow-left-right text-info';
+        } else if (operation === 'UNASSIGN') {
+            icon.className = 'bi bi-person-dash-fill text-danger';
+        }
         if (rec.status === 'APPROVED') {
-            icon.className = 'bi bi-check-circle-fill text-success'
+            icon.className = operation === 'REASSIGN'
+                ? 'bi bi-arrow-left-right text-info'
+                : operation === 'UNASSIGN'
+                    ? 'bi bi-person-dash-fill text-danger'
+                    : 'bi bi-check-circle-fill text-success';
         } else if (rec.status === 'REJECTED') {
             icon.className = 'bi bi-x-circle-fill text-danger';
         }
@@ -134,8 +192,24 @@ export class RecommendationsUI {
         // Participant name
         const nameSpan = document.createElement('span');
         nameSpan.className = 'flex-grow-1 small';
-        nameSpan.textContent = rec.user?.name || rec.user?.username || rec.guest?.username || 'Unknown';
+        const participantName = rec.profile?.name || 'Unknown';
+        nameSpan.textContent = operation === 'REASSIGN'
+            ? `${participantName} — ${isSwap ? 'swap' : 'move'} from ${rec.sourceItem?.title || 'another slot'}`
+            : operation === 'UNASSIGN'
+                ? `${participantName} — remove from this slot`
+                : participantName;
         recDiv.append(nameSpan);
+
+        if (operation !== 'ASSIGN') {
+            const operationBadge = document.createElement('span');
+            operationBadge.className = operation === 'REASSIGN'
+                ? 'badge bg-info text-dark small'
+                : 'badge bg-danger text-white small';
+            operationBadge.textContent = operation === 'REASSIGN'
+                ? isSwap ? 'SWAP' : 'REASSIGNMENT'
+                : 'UNASSIGNMENT';
+            recDiv.append(operationBadge);
+        }
 
         // Status badge
         const badge = document.createElement('span');
@@ -165,7 +239,33 @@ export class RecommendationsUI {
             const revertBtn = this.createButton('btn btn-xs btn-outline-secondary', 'Revert to Pending', '<i class="bi bi-arrow-counterclockwise"></i>', onRevert);
             recDiv.append(approveBtn, revertBtn);
         }
+        if (rec.manual) {
+            const title = operation === 'UNASSIGN' ? 'Cancel unassignment' : 'Remove manual operation';
+            const removeBtn = this.createButton(
+                'btn btn-xs btn-outline-danger',
+                title,
+                '<i class="bi bi-trash"></i>',
+                onRemove,
+            );
+            removeBtn.setAttribute('aria-label', `${title} for ${participantName}`);
+            recDiv.append(removeBtn);
+        }
 
+        // Warnings belong to the review row, not a timed alert. They remain visible after
+        // cancelling confirmation so the organizer can discuss the conflict first.
+        const warnings = this.state.getWarningsForRecommendation(rec);
+        if (warnings.length) {
+            const notice = document.createElement('div');
+            notice.className = 'status-notice alert-warning small w-100 mb-0';
+            notice.setAttribute('role', 'status');
+            notice.dataset.recommendationWarnings = '';
+            for (const warning of warnings) {
+                const message = document.createElement('div');
+                message.textContent = describeWarning(warning, this.describeSlot);
+                notice.append(message);
+            }
+            recDiv.append(notice);
+        }
         container.append(recDiv);
     }
 
@@ -192,32 +292,32 @@ export class RecommendationsUI {
     renderAllRecommendations(
         onApprove: (rec: RecommendationRow) => void,
         onReject: (rec: RecommendationRow) => void,
-        onRevert: (rec: RecommendationRow) => void
+        onRevert: (rec: RecommendationRow) => void,
+        onRemove: (rec: RecommendationRow) => void,
     ): void {
         if (!this.scheduleView) return;
 
         // Clear all recommendation containers
         const containers = this.scheduleView.querySelectorAll<HTMLElement>('[data-slot-recommendations]');
-        containers.forEach((container) => {
-            container.innerHTML = '';
-        });
+        for (const container of containers) container.innerHTML = '';
 
         // Group recommendations by slot
         const bySlot = this.logic.groupRecommendationsBySlot();
 
         // Render recommendations in their respective slots
-        bySlot.forEach((recs, slotId) => {
+        for (const [slotId, recs] of bySlot) {
             const container = this.scheduleView!.querySelector<HTMLElement>(`[data-slot-recommendations="${slotId}"]`);
             if (container) {
-                recs.forEach((rec) => this.renderRecommendation(
+                for (const rec of recs) this.renderRecommendation(
                     rec,
                     container,
                     () => onApprove(rec),
                     () => onReject(rec),
-                    () => onRevert(rec)
-                ));
+                    () => onRevert(rec),
+                    () => onRemove(rec),
+                );
             }
-        });
+        }
 
         this.updateSummaryStats();
     }
@@ -226,12 +326,19 @@ export class RecommendationsUI {
      * Setup add recommendation modal
      */
     setupAddModal(
-        onConfirm: (slotId: string, participantValue: string) => void
+        onConfirm: (request: RecommendationModalRequest) => void,
+        onUnassign: (slotId: string, profileId: string) => void,
+        onPreview: (request: RecommendationModalRequest) => Promise<AssignmentWarning[]>,
     ): void {
         if (!this.scheduleView) return;
 
         const scheduleViewClickHandler = (e: Event) => {
             const target = e.target as HTMLElement;
+            const unassignButton = target.closest('[data-unassign-recommendation]') as HTMLButtonElement | null;
+            if (unassignButton?.dataset.slotId && unassignButton.dataset.profileId) {
+                onUnassign(unassignButton.dataset.slotId, unassignButton.dataset.profileId);
+                return;
+            }
             const btn = target.closest('[data-add-recommendation]') as HTMLButtonElement;
             if (!btn) return;
 
@@ -245,27 +352,12 @@ export class RecommendationsUI {
             const slotElement = this.scheduleView!.querySelector(`[data-slot-id="${slotId}"]`);
             const slotDay = slotElement?.closest<HTMLElement>('[data-day]')?.dataset.day;
 
-            // Populate modal
+            // Opening a different slot invalidates any preview left in flight by an earlier selection.
+            this.previewRequest++;
             if (this.addSlotIdInput) this.addSlotIdInput.value = slotId;
-            if (this.addParticipantSelect) {
-                this.addParticipantSelect.innerHTML = '<option value="">Choose a participant...</option>';
-
-                // Filter participants based on attendance window
-                const availableParticipants = this.logic.getAvailableParticipants(slotDay);
-                availableParticipants.forEach((opt) => {
-                    const option = document.createElement('option');
-                    option.value = this.logic.getParticipantValue(opt);
-                    option.textContent = this.logic.formatParticipantLabel(opt);
-                    this.addParticipantSelect!.append(option);
-                });
-
-                // Add change handler to show warning when participant selected
-                // Note: This listener uses {once: true} so it self-removes and doesn't need tracking
-                this.addParticipantSelect.addEventListener('change', () => {
-                    this.showOverlapWarning(slotId);
-                }, {once: true});
-            }
+            if (this.addOperationSelect) this.addOperationSelect.value = 'ASSIGN';
             if (this.addWarningBox) this.addWarningBox.classList.add('d-none');
+            this.populateOperationFields(slotId, slotDay);
 
             modalInstance.show();
         };
@@ -273,44 +365,142 @@ export class RecommendationsUI {
         this.scheduleView.addEventListener('click', scheduleViewClickHandler);
         this.state.trackListener(this.scheduleView, 'click', scheduleViewClickHandler);
 
+        if (this.addOperationSelect) {
+            const operationHandler = () => {
+                this.populateOperationFields(
+                    this.addSlotIdInput?.value || '',
+                    this.state.getSlots().find((slot) => slot.id === this.addSlotIdInput?.value)?.day,
+                );
+                void this.showOverlapWarning(onPreview);
+            };
+            this.addOperationSelect.addEventListener('change', operationHandler);
+            this.state.trackListener(this.addOperationSelect, 'change', operationHandler);
+        }
+        if (this.addParticipantSelect) {
+            const participantHandler = () => {
+                this.populateSourceAssignments();
+                void this.showOverlapWarning(onPreview);
+            };
+            this.addParticipantSelect.addEventListener('change', participantHandler);
+            this.state.trackListener(this.addParticipantSelect, 'change', participantHandler);
+        }
+        const sourceHandler = () => { void this.showOverlapWarning(onPreview); };
+        for (const select of [this.addSourceSelect, this.addSwapParticipantSelect]) {
+            if (!select) continue;
+            select.addEventListener('change', sourceHandler);
+            this.state.trackListener(select, 'change', sourceHandler);
+        }
+
         if (this.addConfirmBtn) {
-            const addConfirmClickHandler = async () => {
-                const slotId = this.addSlotIdInput?.value;
-                const participantValue = this.addParticipantSelect?.value;
-                if (slotId && participantValue) {
-                    onConfirm(slotId, participantValue);
+            const addConfirmClickHandler = () => {
+                const request = this.readModalRequest();
+                if (!request) {
+                    this.showAddWarning('Select every assignment required for this operation.');
+                    return;
                 }
+                onConfirm(request);
             };
             this.addConfirmBtn.addEventListener('click', addConfirmClickHandler);
             this.state.trackListener(this.addConfirmBtn, 'click', addConfirmClickHandler);
         }
     }
 
+    /** Read a complete operation once, so preview and staging never disagree about the selected legs. */
+    private readModalRequest(): RecommendationModalRequest | undefined {
+        const targetSlotId = this.addSlotIdInput?.value;
+        const participantValue = this.addParticipantSelect?.value;
+        if (!targetSlotId || !participantValue) return undefined;
+        const {type, id} = this.logic.parseParticipantValue(participantValue);
+        if (type !== 'profile') return undefined;
+        const operation = (this.addOperationSelect?.value || 'ASSIGN') as RecommendationModalRequest['operation'];
+        const request: RecommendationModalRequest = {targetSlotId, profileId: id as string, operation};
+        if (operation !== 'ASSIGN') request.sourceItemId = this.addSourceSelect?.value;
+        if (operation === 'SWAP') request.swapProfileId = this.addSwapParticipantSelect?.value;
+        if ((operation !== 'ASSIGN' && !request.sourceItemId) || (operation === 'SWAP' && !request.swapProfileId)) return undefined;
+        return request;
+    }
+
+    private showAddWarning(message: string): void {
+        if (!this.addWarningBox) return;
+        this.addWarningBox.classList.remove('d-none');
+        const span = this.addWarningBox.querySelector('span');
+        if (span) span.textContent = message;
+    }
+
+    private populateOperationFields(slotId: string, slotDay?: string): void {
+        const operation = this.addOperationSelect?.value || 'ASSIGN';
+        this.addWarningBox?.classList.add('d-none');
+        this.sourceAssignmentGroup?.classList.toggle('d-none', operation === 'ASSIGN');
+        this.swapAssignmentGroup?.classList.toggle('d-none', operation !== 'SWAP');
+        if (!this.addParticipantSelect) return;
+
+        this.addParticipantSelect.innerHTML = '<option value="">Choose a participant...</option>';
+        const targetHasRolelessAssignment = this.logic.getRolelessAssignments()
+            .some((assignment) => assignment.item.id === slotId);
+        if (operation === 'SWAP' && !targetHasRolelessAssignment) {
+            this.showAddWarning('A swap needs an assignment without named roles in this slot.');
+        }
+        const availableParticipants = this.logic.getAvailableParticipants(slotDay).filter((participant) => {
+            if (!participant.profileId || this.logic.isAlreadyAssigned(slotId, participant.profileId)) return false;
+            if (operation === 'ASSIGN') return true;
+            return this.logic.getRolelessAssignments(participant.profileId)
+                .some((assignment) => assignment.item.id !== slotId);
+        });
+        availableParticipants.forEach((participant) => {
+            const option = document.createElement('option');
+            option.value = this.logic.getParticipantValue(participant);
+            option.textContent = this.logic.formatParticipantLabel(participant);
+            this.addParticipantSelect!.append(option);
+        });
+        this.populateSourceAssignments();
+        this.populateSwapAssignments(slotId);
+    }
+
+    private populateSourceAssignments(): void {
+        if (!this.addSourceSelect || !this.addParticipantSelect) return;
+        const {type, id} = this.logic.parseParticipantValue(this.addParticipantSelect.value || ':');
+        const profileId = type === 'profile' ? id as string : null;
+        this.addSourceSelect.innerHTML = '<option value="">Choose the source assignment...</option>';
+        this.logic.getRolelessAssignments(profileId).forEach((assignment) => {
+            if (assignment.item.id === this.addSlotIdInput?.value) return;
+            const option = document.createElement('option');
+            option.value = assignment.item.id;
+            option.textContent = assignment.item.title;
+            this.addSourceSelect!.append(option);
+        });
+    }
+
+    private populateSwapAssignments(slotId: string): void {
+        if (!this.addSwapParticipantSelect) return;
+        this.addSwapParticipantSelect.innerHTML = '<option value="">Choose the participant to swap...</option>';
+        this.logic.getRolelessAssignments().forEach((assignment) => {
+            if (assignment.item.id !== slotId) return;
+            const option = document.createElement('option');
+            option.value = assignment.profile.id;
+            option.textContent = assignment.profile.name;
+            this.addSwapParticipantSelect!.append(option);
+        });
+    }
+
     /**
      * Show overlap warning in modal
      */
-    private showOverlapWarning(slotId: string): void {
+    private async showOverlapWarning(onPreview: (request: RecommendationModalRequest) => Promise<AssignmentWarning[]>): Promise<void> {
         if (!this.addWarningBox || !this.addParticipantSelect) return;
-
-        // Clear warning first
+        // Selection changes can complete out of order. Only the newest server preview
+        // describes this modal; the browser never implements a second collision rule.
+        const requestId = ++this.previewRequest;
         this.addWarningBox.classList.add('d-none');
-
-        const participantValue = this.addParticipantSelect.value;
-        if (!participantValue || !slotId) return;
-
-        // Check for overlap using logic layer
-        const {type, id} = this.logic.parseParticipantValue(participantValue);
-        const userId = type === 'user' ? id as number : null;
-        const guestId = type === 'guest' ? id as string : null;
-
-        const hasOverlap = this.logic.hasOverlappingAssignment(userId, guestId, slotId);
-
-        if (hasOverlap) {
-            this.addWarningBox.classList.remove('d-none');
-            const span = this.addWarningBox.querySelector('span');
-            if (span) {
-                span.textContent = '⚠️ Warning: This participant has an overlapping assignment or recommendation on the same day';
-            }
+        const request = this.readModalRequest();
+        if (!request) return;
+        try {
+            const warnings = await onPreview(request);
+            if (requestId !== this.previewRequest) return;
+            const messages: string[] = [];
+            for (const warning of warnings) messages.push(describeWarning(warning, this.describeSlot));
+            if (messages.length) this.showAddWarning(messages.join(' '));
+        } catch {
+            if (requestId === this.previewRequest) this.showAddWarning('Warnings could not be checked. Try again before saving changes.');
         }
     }
 
@@ -318,6 +508,7 @@ export class RecommendationsUI {
      * Hide modal
      */
     hideModal(): void {
+        this.previewRequest++;
         const modalInstance = this.state.getModalInstance();
         if (modalInstance) {
             modalInstance.hide();
@@ -354,6 +545,9 @@ export class RecommendationsUI {
      * Cleanup - remove all event listeners and clear DOM
      */
     cleanup(): void {
+        this.previewRequest++;
+        this.setBusy(false);
+        if (this.alertBox) cancelAlertDismissal(this.alertBox);
         // State cleanup handles event listener removal
         this.state.reset();
     }

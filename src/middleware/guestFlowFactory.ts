@@ -1,28 +1,45 @@
+/*
+ * Copyright 2026 Julian Malovanij
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
 import express, {NextFunction, Request, Response} from 'express';
 import fs from "node:fs";
 import path from "node:path";
-import * as eventService from "../modules/database/services/EventService";
+import {canAccessEntityView, getArchivePresentations, getEntityPropertyPresentation} from "../controller/entityAdminController";
+import {authorizeEventLink, projectEventLinkOption} from "../controller/eventController";
+import {archiveKey} from "../modules/archive/policy";
 import * as userService from "../modules/database/services/UserService";
-import mailer from '../modules/email';
+import mailer, {resolveEmailRecipientName} from '../modules/email';
 import {asyncHandler} from '../modules/lib/asyncHandler';
 import {APIError, ExpectedError, ValidationError} from '../modules/lib/errors';
 import {checkNewImage, prepareFileUploader, removeImage} from "../modules/lib/fileCommons";
 import {getGuestRegistrationNags} from "../modules/lib/guestRegistrationNags";
 import {PERM} from "../modules/lib/permissions";
+import {persistSession} from "../modules/lib/session";
 import {buildGuestLink, getItemFromEntityPermFct, getResource} from "../modules/lib/util";
-import {can} from "../modules/permissionEngine";
 
 import renderer from '../modules/renderer';
 import settings from "../modules/settings";
 import type {EntityDescriptor, EntityGetter, GetResource, ItemGetter} from "../types/PermissionTypes";
 import type {EntityBase, GuestFlowConfig, GuestFlowDb} from "../types/UserTypes";
-import {paramHandler, queryHandler} from "./paramHandler";
+import {paramHandler} from "./paramHandler";
 import {
     attachAdminData,
     attachPermBundle,
     attachPermMeta,
     isAuthenticated,
-    optionalPermission,
     requireOwner,
     requirePermission
 } from "./permissionMiddleware";
@@ -83,70 +100,126 @@ export function createGuestFlowRouter(cfg: GuestFlowConfig) {
     // Preload entity for any route containing :id
     const resFct: GetResource = (req: Request) => getResource(req, entityType);
     const eventResFn: GetResource = (req: Request) => getResource(req, 'event');
-    const eventNewResFn: GetResource = (req: Request) => getResource(req, 'eventNew');
     const permFct: EntityGetter = (req: Request): EntityDescriptor => {
         const resource = getResource(req, entityType);
         return {
             entityType: entityType,
             entityId: resource?.id,
-            ownerUserId: resource?.ownerId,
+            ownerId: resource?.ownerId,
             eventId: entityType === "event" ? resource?.id : resource?.eventId,
-        };
-    }
-    const eventPermFct: EntityGetter = (req: Request): EntityDescriptor => {
-        const resource = eventNewResFn(req);
-        return {
-            entityType: 'event',
-            entityId: resource.id,
-            ownerUserId: resource.ownerId
         };
     }
     const itemPermFct: ItemGetter = getItemFromEntityPermFct(getItems, resFct, entityItemType);
 
     paramHandler('id', router, getById, entityType);
-    queryHandler("eventId", router, eventService.getEventById, 'eventNew');
 
     router.use(attachPermMeta(entityType));
+
+    /**
+     * Build the creation form's event choices and optional archival context in one place.
+     * First display, duplication and validation recovery all use this renderer-data contract;
+     * templates never need to depend on optional feature properties in res.locals.
+     * An eventId query selects context, but permission to attach content is still checked.
+     */
+    async function getCreationData(req: Request) {
+        // Search results are loaded by the shared picker endpoint. Only a permitted initial
+        // choice is rendered here, including on validation recovery; historical state never
+        // excludes a destination. A posted choice supersedes a contextual URL preselection.
+        const submitted = req.body && Object.hasOwn(req.body, 'event_id') ? req.body.event_id : req.query.eventId;
+        const selectedId = typeof submitted === 'string' ? submitted : undefined;
+        let selected = null;
+        if (addToEvent && selectedId) {
+            try { selected = await authorizeEventLink(selectedId, req.session); }
+            catch (error) {
+                if (!(error instanceof APIError)) throw error;
+                // Do not leak a forbidden selection's label into recovery HTML. Submission
+                // performs its own mandatory check after feature field normalization.
+            }
+        }
+        if (!selected) return {eventId: undefined, events: [], archive: null};
+        const ref = {type: 'event' as const, id: selected.id};
+        const archives = await getArchivePresentations([ref], req.session);
+        return {eventId: selected.id, events: [projectEventLinkOption(selected)], archive: archives.get(archiveKey(ref)) ?? null};
+    }
+
+    /** Render the initial form through the same data path used after validation failures. */
+    async function showCreatePage(req: Request, res: Response) {
+        renderer.renderWithData(res, create, await getCreationData(req));
+    }
+
+    /**
+     * Preserve the existing entity creation workflow while supplying complete recovery data.
+     * Only ValidationError carries form state; unexpected failures continue through the
+     * established error handler instead of being treated as a recoverable user-input error.
+     */
+    async function submitCreatePage(req: Request, res: Response) {
+        // Capture choices/context before parsing so image and field validation failures can
+        // render the same form, including a selected archived event's title and explanation.
+        const creationData = await getCreationData(req);
+        try {
+            checkNewImage(req.file);
+            req.body.headerImg = req.file ? path.relative(process.cwd(), req.file.path) : undefined;
+            let selectedEventId: string | undefined;
+            if (addToEvent) {
+                // Multipart parsing necessarily precedes body-target authorization. Validate
+                // that actual field before feature parsing so malformed and forbidden targets
+                // both discard only this request's fresh upload, never a persisted image.
+                try {
+                    const target = await authorizeEventLink(req.body.event_id, req.session);
+                    selectedEventId = target?.id;
+                } catch (error) {
+                    if (req.file) removeImage(path.relative(process.cwd(), req.file.path));
+                    throw error;
+                }
+            }
+            const parsed = preprocessCreate(req.body);
+            if (parsed.error) {
+                throw new ValidationError(create, parsed.error.msg, parsed.error.data);
+            }
+            // A query-string event is only a preselection. Use exactly the authorized body
+            // relationship, including an explicit empty choice, in the creation service.
+            if (addToEvent) parsed.eventId = selectedEventId;
+            parsed._body = req.body;
+            parsed._file = req.file;
+            if (!parsed.headerImg && req.file) {
+                parsed.headerImg = req.body.headerImg;
+            }
+
+            let id;
+            try {
+                // Creation and child-item initialization retain their existing domain hooks.
+                // Archival context is presentation data and never alters the submitted entity.
+                id = await createEntity(req.session.profile!.id, parsed);
+                await afterCreateItems(id, parsed);
+            } catch (error) {
+                const message = error instanceof Error ? error.message : 'Failed to create the resource.';
+                throw new ValidationError(create, message, parsed);
+            }
+            req.flash('success', `${entityType} created`);
+            res.redirect(buildRedirect(id));
+        } catch (error) {
+            if (error instanceof ValidationError) {
+                // The error renderer receives data only. Preserve submitted fields, then replace
+                // picker choices/archive state with server-owned values. The posted selection
+                // wins over URL preselection and retains a label only when it is authorized.
+                const submittedData = error.data as {eventId?: unknown};
+                error.data = {
+                    ...error.data,
+                    ...creationData,
+                    eventId: creationData.eventId ?? submittedData.eventId,
+                };
+            }
+            throw error;
+        }
+    }
 
     // GET+POST /create
     router.route('/create')
         .get(isAuthenticated,
-            optionalPermission(eventPermFct, PERM.MANAGE_ASSIGNMENTS, eventNewResFn),
-            asyncHandler(async (req: Request, res: Response) => {
-                renderer.renderWithData(res, create, {
-                    eventId: req.query.eventId,
-                    events: await eventService.getActiveManagedEventsForUser(req.session.user!.id)
-                });
-            }))
+            asyncHandler(showCreatePage))
         .post(isAuthenticated,
-            optionalPermission(eventPermFct, PERM.MANAGE_ASSIGNMENTS, eventNewResFn),
             headerImgUpload.single("headerImg"),
-            asyncHandler(async (req: Request, res: Response) => {
-                checkNewImage(req.file);
-                req.body.headerImg = req.file ? path.relative(process.cwd(), req.file.path) : undefined;
-                const parsed = preprocessCreate(req.body);
-                if (parsed.error) {
-                    throw new ValidationError(create, parsed.error.msg, parsed.error.data);
-                }
-                if (addToEvent) {
-                    parsed._injectedEventId = req.query.eventId;
-                }
-                parsed._body = req.body;
-                parsed._file = req.file;
-                if (!parsed.headerImg && req.file) {
-                    parsed.headerImg = req.body.headerImg;
-                }
-                let id;
-                try {
-                    id = await createEntity(req.session.user!.id, parsed);
-                    await afterCreateItems(id, parsed);
-                } catch (e) {
-                    const message = e instanceof Error ? e.message : 'Failed to create the resource.';
-                    throw new ValidationError(create, message, parsed);
-                }
-                req.flash('success', `${entityType} created`);
-                res.redirect(buildRedirect(id));
-            }));
+            asyncHandler(submitCreatePage));
 
     router.use("/:id", attachPermBundle(permFct, itemPermFct), attachPermMeta(entityType, (req) => req.params['id'] as string), attachAdminData(entityType, (req) => req.params['id'] as string));
 
@@ -154,7 +227,7 @@ export function createGuestFlowRouter(cfg: GuestFlowConfig) {
     router.route('/:id/guest')
         .get(asyncHandler(async (req: Request, res: Response) => {
             const {id, title} = resFct(req);
-            if (req.session.user || req.session.guest) return res.redirect(buildRedirect(id))
+            if (req.session.profile) return res.redirect(buildRedirect(id))
             renderer.renderWithData(res, guest, {
                 entityType,
                 entityId: id,
@@ -176,9 +249,12 @@ export function createGuestFlowRouter(cfg: GuestFlowConfig) {
                     email
                 });
             }
-            req.session.guest = await registerGuest(username, normEmail);
-            const link = buildGuestLink(req.session.guest.id, req.session.guest.token);
-            if (normEmail) await mailer.sendLinkEmail(normEmail, link);
+            const newGuest = await registerGuest(username, normEmail);
+            req.session.auth = {guest: newGuest};
+            req.session.profile = newGuest.profile;
+            await persistSession(req.session);
+            const link = buildGuestLink(newGuest.id, newGuest.token);
+            if (normEmail) await mailer.sendLinkEmail({name: resolveEmailRecipientName(newGuest.username, newGuest.profile?.name), address: normEmail}, link);
             req.flash('success', `Login successful. Use ${link} to edit later.`);
             res.redirect(buildRedirect(entityId));
         }));
@@ -186,12 +262,14 @@ export function createGuestFlowRouter(cfg: GuestFlowConfig) {
     // GET /:id/duplicate
     router.get('/:id/duplicate', requirePermission(permFct, PERM.DATA_DUPLICATE), asyncHandler(async (req: Request, res: Response) => {
         const data = await fetchForDuplicate(resFct(req), req.session);
+        // Duplicating copies form content, not lifecycle state. Any archive notice belongs
+        // to the explicitly selected target event, independently of the source entity.
+        const creationData = await getCreationData(req);
         renderer.renderWithData(res, create, {
             title: `Copy of ${resFct(req).title}`,
             entity: resFct(req),
             data: data,
-            eventId: req.query.eventId,
-            events: await eventService.getActiveManagedEventsForUser(req.session.user!.id),
+            ...creationData,
             isDuplicate: true
         });
     }));
@@ -240,35 +318,15 @@ export function createGuestFlowRouter(cfg: GuestFlowConfig) {
         const entity = resFct(req);
         const event = eventResFn(req);
         if (addToEvent && event) {
-            if (await eventService.isRegisteredForEvent({
-                userId: req.session.user?.id,
-                guestId: req.session.guest?.id
-            }, event.id)) {
-                // We have a valid registration --> Don't need to check in more detail.
-                return next();
-            }
-
-            if (req.session.user) {
-                const canAccess = await can({
-                    entity: {
-                        entityId: entity.id,
-                        entityType: entityType,
-                        eventId: event.id,
-                        ownerUserId: entity.ownerId
-                    },
-                    kind: "entity"
-                }, req.session, PERM.ACCESS_VIEW);
-                if (canAccess) {
-                    // We specifically are allowed to access
-                    return next();
-                }
-            }
+            // The controller shares this rule with the event-link command's post-save
+            // navigation. The middleware retains transport-specific error/guest redirects.
+            if (await canAccessEntityView(entityType, {...entity, eventId: event.id}, req.session)) return next();
 
             // No valid registration
             throw new ExpectedError('You must be registered for the event to access this resource');
         }
         // Active session
-        if (req.session.user || req.session.guest) return next();
+        if (req.session.profile) return next();
 
         // No session → redirect to guest registration
         res.redirect(`${buildRedirect(entity.id)}/guest`);
@@ -282,7 +340,13 @@ export function createGuestFlowRouter(cfg: GuestFlowConfig) {
         if (!data) {
             throw new ValidationError(view, `${entityType} not found`, {});
         }
-        renderer.renderWithData(res, view, data);
+        // Event controllers already project the event and its attached cards together.
+        // Preserve that snapshot; simpler entity pages receive their root projection here.
+        // A missing projection is explicit null so the page mixin can omit the optional notice.
+        const ref = {type: entityType, id: resFct(req).id};
+        const archive = data.archive ?? (await getArchivePresentations([ref], req.session)).get(archiveKey(ref)) ?? null;
+        const entityProperties = await getEntityPropertyPresentation(entityType, resFct(req), req.session);
+        renderer.renderWithData(res, view, {...data, archive, entityProperties});
     }));
 
     return router;

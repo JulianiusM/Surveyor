@@ -1,14 +1,30 @@
+/*
+ * Copyright 2026 Julian Malovanij
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
 import pdfmake, {TCreatedPdf} from 'pdfmake';
 import type {Content, Table, TableCell, TDocumentDefinitions, TFontDictionary} from 'pdfmake/interfaces';
 import type {ParticipantRow} from "../../types/EventTypes";
 import type {Event} from '../database/entities/event/Event';
 import {ALLOWED_DIETARY} from "../database/entities/event/EventRegistrationDietary";
 
-const PAGE_MARGINS: [number, number, number, number] = [28, 28, 28, 36];
-const FONT_SIZE_BASE = 8;
-const FONT_SIZE_SMALL = 7;
-const FONT_SIZE_TITLE = 16;
-const FONT_SIZE_SECTION = 11;
+export const PAGE_MARGINS: [number, number, number, number] = [28, 28, 28, 36];
+export const FONT_SIZE_BASE = 8;
+export const FONT_SIZE_SMALL = 7;
+export const FONT_SIZE_TITLE = 16;
+export const FONT_SIZE_SECTION = 11;
 const FONT_SIZE_SUBSECTION = 9;
 const CHIP_MAX_PER_ROW = 7;
 
@@ -95,7 +111,7 @@ function chipGrid(values: Array<string | number | null | undefined>, maxPerRow =
     } as Content;
 }
 
-function keyValueLine(label: string, value: string): Content {
+export function keyValueLine(label: string, value: string): Content {
     return {
         columns: [
             {text: `${label}:`, width: "auto", bold: true, marginRight: 4},

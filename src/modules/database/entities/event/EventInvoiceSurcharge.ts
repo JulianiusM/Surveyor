@@ -1,16 +1,30 @@
-import {Column, Entity, JoinColumn, ManyToOne, PrimaryGeneratedColumn, RelationId} from "typeorm";
+/*
+ * Copyright 2026 Julian Malovanij
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+import {Column, Entity, JoinColumn, ManyToOne, RelationId} from "typeorm";
+import {NumericBase} from "../abstract/TrackedBase";
 import {EventInvoicePool} from "./EventInvoicePool";
 import {EventRegistration} from "./EventRegistration";
 
 /**
- * Additional charge assigned to a participant before a pool is closed.
+ * Signed adjustment assigned to a participant. Negative amounts are rebates.
  * This is paid only by the participant (or their covering payer) rather than split evenly.
  */
 @Entity("event_invoice_surcharges", {schema: "surveyor"})
-export class EventInvoiceSurcharge {
-    @PrimaryGeneratedColumn({type: "int", name: "id"})
-    id!: number;
-
+export class EventInvoiceSurcharge extends NumericBase {
     @ManyToOne(() => EventInvoicePool, (pool) => pool.surcharges, {onDelete: "CASCADE", onUpdate: "CASCADE"})
     @JoinColumn([{name: "pool_id", referencedColumnName: "id"}])
     pool!: EventInvoicePool;
@@ -35,11 +49,8 @@ export class EventInvoiceSurcharge {
 
     // Whether this surcharge should be removed from the shared pool total
     @Column("tinyint", {
-     name: "subtract_from_pool",
-     default: 1
+        name: "subtract_from_pool",
+        default: 1
     })
     subtractFromPool!: boolean;
-
-    @Column("timestamp", {name: "created_at", default: () => "CURRENT_TIMESTAMP"})
-    createdAt!: Date;
 }

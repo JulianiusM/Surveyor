@@ -1,6 +1,21 @@
+/*
+ * Copyright 2026 Julian Malovanij
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
 import {EntityManager, In, Not} from "typeorm";
-import type {PlanParticipant, PlanParticipantRow, SlotAssignmentMap} from "../../../types/ActivityTypes";
-import type {Agent} from "../../../types/UtilTypes";
+import type {ActivityPropertyPatch, PlanParticipant, PlanParticipantRow, SlotAssignmentMap} from "../../../types/ActivityTypes";
 import {AssignmentCandidate} from "../../activity/availability";
 import {toParticipantKey} from "../../activity/requirements";
 import {generateUniqueId} from "../../lib/util";
@@ -12,162 +27,216 @@ import {ActivityPlanTextField} from "../entities/activity/ActivityPlanTextField"
 import {ActivityRole} from "../entities/activity/ActivityRole";
 import {ActivitySlot} from "../entities/activity/ActivitySlot";
 import {ActivitySlotRole} from "../entities/activity/ActivitySlotRole";
-import {ensureOneByObjectsAuthed} from "../utils/relation-upsert";
+import {EventRegistration} from "../entities/event/EventRegistration";
+import {Event} from '../entities/event/Event';
+import {ActivityAssignmentRecommendation} from '../entities/activity/ActivityAssignmentRecommendation';
 import * as entityAdminService from "./EntityAdminService";
+import * as eventService from "./EventService";
+
+/**
+ * Transaction ownership stays at the database boundary; the named callback belongs to
+ * the controller and performs decisions between these reads and writes. A supplied manager
+ * must be reused by every operation so validation never observes a different transaction.
+ */
+export async function withActivityTransaction<T>(work: (manager: EntityManager) => Promise<T>): Promise<T> {
+    // Discovery before a lock wait must not pin a repeatable-read snapshot of the old event.
+    return AppDataSource.transaction('READ COMMITTED', work);
+}
+
+/** A calculation is assembled from one snapshot; workers receive plain values after this read ends. */
+export async function withActivityReadSnapshot<T>(work: (manager: EntityManager) => Promise<T>): Promise<T> {
+    return AppDataSource.transaction('REPEATABLE READ', work);
+}
+
+/**
+ * Serialize linked-plan writers through their event before acquiring child locks, matching
+ * event reassociation's parent-before-child order. Lock sibling roots and commitment rows too:
+ * ordinary repository deletion remains simple and waits on these same database row locks.
+ * A changed discovery relationship is returned for the controller to reject, never interpreted here.
+ */
+export async function lockActivityContext(manager: EntityManager, planId: string) {
+    const repo = manager.getRepository(ActivityPlan);
+    const initial = await repo.findOneBy({id: planId});
+    const initialEventId = initial?.eventId ?? null;
+    let planIds = [planId];
+    if (initialEventId) {
+        await manager.getRepository(Event).findOne({where: {id: initialEventId}, lock: {mode: 'pessimistic_write'}});
+        const siblings = await repo.find({
+            where: {event: {id: initialEventId}}, order: {id: 'ASC'}, lock: {mode: 'pessimistic_write'},
+        });
+        planIds = [...new Set([planId, ...siblings.map((plan) => plan.id)])].sort();
+    }
+    const plan = await lockActivityPlan(manager, planId);
+    // Rejecting a concurrent reassociation is the controller's responsibility. Avoid taking
+    // locks in its new event before that decision, which would invert the parent lock order.
+    if (plan && (plan.eventId ?? null) === initialEventId) {
+        await manager.getRepository(ActivitySlot).find({
+            where: {entity: {id: In(planIds)}}, select: {id: true}, order: {id: 'ASC'}, lock: {mode: 'pessimistic_write'},
+        });
+        await manager.getRepository(ActivityAssignment).find({
+            where: {entity: {id: In(planIds)}}, select: {id: true}, order: {id: 'ASC'}, lock: {mode: 'pessimistic_write'},
+        });
+        await manager.getRepository(ActivityAssignmentRecommendation).find({
+            where: {entity: {id: In(planIds)}}, select: {id: true}, order: {id: 'ASC'}, lock: {mode: 'pessimistic_write'},
+        });
+        if (initialEventId) {
+            await manager.getRepository(EventRegistration).find({
+                where: {event: {id: initialEventId}}, select: {id: true}, order: {id: 'ASC'}, lock: {mode: 'pessimistic_write'},
+            });
+        }
+    }
+    return {initialEventId, plan};
+}
+
+/** Membership is the saved event relationship, independent of archival or personal overview placement. */
+export async function getLinkedActivityPlans(eventId: string, planId: string, manager: EntityManager = AppDataSource.manager) {
+    return manager.getRepository(ActivityPlan).find({
+        where: {event: {id: eventId}, id: Not(planId)}, order: {id: 'ASC'},
+    });
+}
+
+/** Batched assignment data for controller-owned collision projections; no eligibility decisions. */
+export async function getAssignmentsForPlans(planIds: string[], manager: EntityManager = AppDataSource.manager) {
+    if (!planIds.length) return [];
+    return manager.getRepository(ActivityAssignment).find({
+        where: {entity: {id: In(planIds)}}, relations: {item: true, profile: true}, order: {id: 'ASC'},
+    });
+}
+
+/** Root-before-slot lock order is shared with entity relinking and activity date edits. */
+export async function lockActivityPlan(manager: EntityManager, planId: string): Promise<ActivityPlan | null> {
+    return manager.getRepository(ActivityPlan).findOne({where: {id: planId}, lock: {mode: 'pessimistic_write'}});
+}
+
+/** Lock the requested child rows after their plan root; absence is returned for controller interpretation. */
+export async function getLockedActivitySlots(manager: EntityManager, ids: string[]): Promise<ActivitySlot[]> {
+    if (!ids.length) return [];
+    return manager.getRepository(ActivitySlot).find({where: {id: In(ids)}, lock: {mode: 'pessimistic_write'}});
+}
+
+/** Read locked signup/role snapshots so capacity and reassignment decisions share one transaction. */
+export async function getLockedPlanAssignments(manager: EntityManager, planId: string, itemId?: string): Promise<ActivityAssignment[]> {
+    return manager.getRepository(ActivityAssignment).find({
+        where: {entity: {id: planId}, ...(itemId ? {item: {id: itemId}} : {})},
+        relations: {item: true, profile: true, activityAssignmentRoles: {role: true}},
+        lock: {mode: 'pessimistic_write'},
+    });
+}
+
+/** Return membership data for the event selected from the locked plan, without deciding eligibility. */
+export async function getRegisteredProfileIds(manager: EntityManager, eventId: string): Promise<string[]> {
+    const registrations = await manager.getRepository(EventRegistration).findBy({event: {id: eventId}});
+    return registrations.map((registration) => registration.profileId);
+}
+
+/** Load configured role limits under the already-held root/slot locks. */
+export async function getConfiguredSlotRoles(manager: EntityManager, slotId: string): Promise<ActivitySlotRole[]> {
+    return manager.getRepository(ActivitySlotRole).find({
+        where: {item: {id: slotId}}, relations: {role: true}, lock: {mode: 'pessimistic_write'},
+    });
+}
+
+/** Return a nullable role lookup; callers decide whether a missing role can be created. */
+export async function getActivityRoleByName(manager: EntityManager, planId: string, title: string): Promise<ActivityRole | null> {
+    return manager.getRepository(ActivityRole).findOneBy({entity: {id: planId}, title});
+}
+
+/** Insert the validated assignment/role link; uniqueness and foreign keys remain database constraints. */
+export async function saveActivityAssignmentRole(
+    manager: EntityManager, planId: string, itemId: string, profileId: string, roleId: number, assignmentId?: number,
+): Promise<void> {
+    if (assignmentId === undefined) {
+        const repo = manager.getRepository(ActivityAssignment);
+        const assignment = await repo.save(repo.create({entity: {id: planId}, item: {id: itemId}, profile: {id: profileId}}));
+        assignmentId = assignment.id;
+    }
+    const roleRepo = manager.getRepository(ActivityAssignmentRole);
+    await roleRepo.save(roleRepo.create({assignment: {id: assignmentId}, role: {id: roleId}}));
+}
+
+/** Apply the controller's complete write set without interpreting recommendation rules. */
+export async function writeAssignmentChanges(
+    manager: EntityManager, planId: string, removals: number[], additions: {itemId: string; profileId: string; roleId: number}[],
+): Promise<void> {
+    if (removals.length) await manager.getRepository(ActivityAssignment).delete(removals);
+    if (!additions.length) return;
+    for (const addition of additions) {
+        await saveActivityAssignmentRole(manager, planId, addition.itemId, addition.profileId, addition.roleId);
+    }
+}
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Role & Assignment helpers
 // ─────────────────────────────────────────────────────────────────────────────
 
-export async function ensureRoleId(planId: string, roleNames: string[] | string, isDefault?: boolean, description?: string): Promise<ActivityRole[]> {
-    return await AppDataSource.transaction(async (manager) => {
+export async function ensureRoleId(planId: string, roleNames: string[] | string, isDefault?: boolean, description?: string, manager?: EntityManager): Promise<ActivityRole[]> {
+    async function persistRoles(manager: EntityManager): Promise<ActivityRole[]> {
         const repo = manager.getRepository(ActivityRole);
         if (!Array.isArray(roleNames)) {
             roleNames = [roleNames];
         }
-        const roles = await repo.findBy({name: In(roleNames), plan: {id: planId}});
+        const roles = await repo.findBy({title: In(roleNames), entity: {id: planId}});
 
         for (const name of roleNames) {
-            if (roles.some(val => val.name === name)) continue;
+            if (roles.some(val => val.title === name)) continue;
 
             roles.push(repo.create({
-                name: name,
-                isDefault: isDefault ?? name === "default",
+                title: name,
+                isDefault: isDefault ?? false,
                 description: description,
-                plan: {id: planId}
+                entity: {id: planId}
             }));
         }
 
         return await repo.save(roles);
-    });
+    }
+    return manager ? persistRoles(manager) : AppDataSource.transaction(persistRoles);
 }
 
 export async function ensureAssignment(
-    slotId: string,
-    userId?: number | null,
-    guestId?: string | null
-): Promise<number> {
-    if (!slotId) throw new Error("slotId is required");
-
+    itemId: string,
+    profileId: string
+): Promise<number | null> {
     const repo = AppDataSource.getRepository(ActivityAssignment);
-    const planId = (
-        await AppDataSource.getRepository(ActivitySlot).findOneOrFail({
-            where: {id: slotId},
-            relations: {plan: true},
-            select: {id: true, plan: {id: true}},
-        })
-    ).plan.id;
-
-    const entity = await ensureOneByObjectsAuthed(repo, {
-        relations: {slot: slotId, plan: planId},
-        // no extra scalar columns in this case
-        party: {
-            user: userId,
-            guest: guestId,
-        },
-    });
-
-    return entity.id;
-}
-
-export async function assignRole(assignmentId: number, roleName: string[] | string, manager?: EntityManager) {
-    async function doAssign(manager: EntityManager): Promise<void> {
-        const repo = manager.getRepository(ActivityAssignmentRole);
-        const ass = await manager.getRepository(ActivityAssignment).findOneBy({id: assignmentId});
-        if (!ass) throw new Error("assignment not found");
-
-        const roles = await ensureRoleId(ass.planId, roleName);
-
-        const newRoles: ActivityAssignmentRole[] = [];
-        for (const role of roles) {
-            const exists = await repo
-                .createQueryBuilder('aar')
-                .where('aar.assignment_id = :aid AND aar.role_id = :rid', {aid: assignmentId, rid: role.id})
-                .getExists();
-
-            if (!exists) {
-                newRoles.push(repo.create({assignment: {id: assignmentId}, role: {id: role.id}}));
-            }
-        }
-        await repo.save(newRoles);
-    }
-
-    if (manager) return await doAssign(manager);
-    return AppDataSource.transaction(doAssign);
-}
-
-export async function doUnassignRole(assignmentId: number, roleName: string) {
-    // Get assignment to find planId
-    const assignment = await AppDataSource.getRepository(ActivityAssignment).findOne({
-        where: {id: assignmentId},
-        relations: {plan: true},
-        select: {id: true, plan: {id: true}},
-    });
-    if (!assignment) return false;
-
-    // Find role by name AND planId to avoid cross-plan conflicts
-    const role = await AppDataSource.getRepository(ActivityRole).findOne({
-        where: {name: roleName, plan: {id: assignment.plan.id}},
-    });
-    if (!role) return false;
-
-    const aarRepo = AppDataSource.getRepository(ActivityAssignmentRole);
-    await aarRepo.delete({assignment: {id: assignmentId}, role: {id: role.id}});
-
-    const remaining = await aarRepo.count({where: {assignment: {id: assignmentId}}});
-
-    if (remaining === 0 || roleName === "default") {
-        await AppDataSource.getRepository(ActivityAssignment).delete(assignmentId);
-    }
-
-    return true;
-}
-
-export async function getAllRoles(planId: string) {
-    return AppDataSource.getRepository(ActivityRole).findBy({plan: {id: planId}, name: Not("default")});
-}
-
-export async function updateRoleAssignments(slotId: string, assign: {
-    assignmentId: number | null,
-    role: string
-}[]) {
-    await AppDataSource.transaction(async (manager) => {
-        const repo = manager.getRepository(ActivityAssignmentRole);
-        const assRepo = manager.getRepository(ActivityAssignment);
-
-        // 1. Get all assignments for this slot
-        const assignments = await assRepo.find({
-            where: {slot: {id: slotId}}, // relations ARE allowed in find()
-            select: {
-                id: true
-            },
+    const slot = await AppDataSource.getRepository(ActivitySlot).findOne({
+            where: {id: itemId},
+            relations: {entity: true},
+            select: {id: true, entity: {id: true}},
         });
+    if (!slot) return null;
+    const planId = slot.entity.id;
 
-        const assignmentIds = assignments.map(a => a.id);
-        if (assignmentIds.length === 0) {
-            // nothing to delete
-            return;
-        }
-
-        // 2. Delete all roles for those assignments
-        await repo.delete({assignment: {id: In(assignmentIds)}});
-
-        for (const part of assign) {
-            if (!part.assignmentId) continue;
-            const ass = await assRepo.findOneBy({id: part.assignmentId, slot: {id: slotId}});
-            if (!ass) throw new Error("Assignment not found");
-            await assignRole(part.assignmentId, part.role, manager);
-        }
+    let ass = await repo.findOneBy({
+        item: {id: itemId},
+        profile: {id: profileId}
     });
+
+    if (ass) {
+        return ass.id;
+    }
+
+    ass = repo.create({item: {id: itemId}, entity: {id: planId}, profile: {id: profileId}});
+
+    return (await repo.save(ass)).id
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
-// Plan CRUD
-// ─────────────────────────────────────────────────────────────────────────────
+export async function getAllRoles(planId: string, manager: EntityManager = AppDataSource.manager) {
+    return manager.getRepository(ActivityRole).findBy({entity: {id: planId}, title: Not("default")});
+}
+
+/** Replace the supplied assignments' role links with a controller-validated set of IDs. */
+export async function replaceActivityAssignmentRoles(
+    manager: EntityManager, assignmentIds: number[], entries: {assignmentId: number; roleId: number}[],
+): Promise<void> {
+    const repo = manager.getRepository(ActivityAssignmentRole);
+    if (assignmentIds.length) await repo.delete({assignment: {id: In(assignmentIds)}});
+    const rows = entries.map((entry) => repo.create({assignment: {id: entry.assignmentId}, role: {id: entry.roleId}}));
+    if (rows.length) await repo.save(rows);
+}
 
 export async function createActivityPlan(
     id: string,
-    ownerId: number,
+    ownerId: string,
     title: string,
     desc: string,
     startDate: string,
@@ -188,7 +257,7 @@ export async function createActivityPlan(
 }
 
 export async function createActivityPlanTx(
-    ownerId: number,
+    ownerId: string,
     title: string,
     desc: string,
     startDate: string,
@@ -217,7 +286,7 @@ export async function createActivityPlanTx(
             const slotEntities = slots.map((s) =>
                 slotRepo.create({
                     id: generateUniqueId(),
-                    plan: {id},
+                    entity: {id: id},
                     title: s.title,
                     description: s.description,
                     day: s.day,
@@ -234,8 +303,8 @@ export async function createActivityPlanTx(
     });
 }
 
-export async function getActivityPlanById(id: string) {
-    return await AppDataSource.getRepository(ActivityPlan).findOne({
+export async function getActivityPlanById(id: string, manager: EntityManager = AppDataSource.manager) {
+    return await manager.getRepository(ActivityPlan).findOne({
         where: {id},
         relations: {
             event: true
@@ -247,9 +316,9 @@ export async function deleteActivityPlan(id: string) {
     await AppDataSource.getRepository(ActivityPlan).delete(id);
 }
 
-export async function getActivityPlansByUserId(userId: number) {
+export async function getActivityPlansByProfileId(profileId: string) {
     return await AppDataSource.getRepository(ActivityPlan).find({
-        where: {owner: {id: userId}},
+        where: {owner: {id: profileId}},
         relations: {
             event: true,
             owner: true
@@ -257,35 +326,56 @@ export async function getActivityPlansByUserId(userId: number) {
     });
 }
 
-export async function getActivityPlansByParticipantUserId(userId: number) {
-    return await AppDataSource.getRepository(ActivityPlan).createQueryBuilder('plan')
-        .whereExists(AppDataSource.getRepository(ActivityAssignment)
-            .createQueryBuilder("ass")
-            .where("ass.plan_id = plan.id")
-            .andWhere("ass.user_id = :userId", {userId: userId})
-        ).getMany();
+export async function getActivityPlansByParticipant(profileId: string) {
+    return getActivityParticipationQuery(profileId).getMany();
 }
 
-export async function getActivityPlansByParticipantGuestId(guestId: string) {
-    return await AppDataSource.getRepository(ActivityPlan).createQueryBuilder('plan')
-        .whereExists(AppDataSource.getRepository(ActivityAssignment)
+/**
+ * Build the existing assignment-based participation query without executing it.
+ * Overview discovery loads every matching plan; personal visibility adds one plan ID
+ * and checks existence using its transaction manager. Sharing this predicate keeps
+ * those two entry points consistent without loading an entire overview for a write.
+ */
+export function getActivityParticipationQuery(profileId: string, manager: EntityManager = AppDataSource.manager) {
+    // EXISTS returns each plan once even when the profile has several assignments.
+    return manager.getRepository(ActivityPlan).createQueryBuilder('plan')
+        .whereExists(manager.getRepository(ActivityAssignment)
             .createQueryBuilder("ass")
-            .where("ass.plan_id = plan.id")
-            .andWhere("ass.guest_id = :guestId", {guestId: guestId})
-        ).getMany();
+            .where("ass.entity_id = plan.id")
+            .andWhere("ass.profile_id = :profileId", {profileId: profileId})
+        );
 }
 
 export async function updateActivityPlanDescription(
     planId: string,
     description: string
 ) {
-    await AppDataSource.getRepository(ActivityPlan).update(planId, {description});
+    await updateActivityPlanProperties(planId, {description});
+}
+
+/** Persist an already validated root-property patch in the caller's transaction. */
+export async function updateActivityPlanProperties(
+    planId: string,
+    patch: ActivityPropertyPatch,
+    manager: EntityManager = AppDataSource.manager,
+): Promise<void> {
+    await manager.getRepository(ActivityPlan).update(planId, patch);
+}
+
+/** Read only: the controller decides whether an excluded slot makes a proposed range invalid. */
+export async function hasActivitySlotsOutsideRange(
+    manager: EntityManager, planId: string, startDate: string, endDate: string,
+): Promise<boolean> {
+    return manager.getRepository(ActivitySlot).createQueryBuilder('slot')
+        .where('slot.entity_id = :planId', {planId})
+        .andWhere('(slot.day < :startDate OR slot.day > :endDate)', {startDate, endDate})
+        .getExists();
 }
 
 export async function getActivityPlanTextFields(planId: string) {
     return await AppDataSource.getRepository(ActivityPlanTextField).find({
-        where: {plan: {id: planId}},
-        order: {createdAt: "ASC"},
+        where: {entity: {id: planId}},
+        order: {track: {createdAt: "ASC"}},
     });
 }
 
@@ -293,7 +383,7 @@ export async function getActivityPlanTextFieldById(id: string) {
     return await AppDataSource.getRepository(ActivityPlanTextField).findOne({
         where: {id},
         relations: {
-            plan: true
+            entity: true
         },
     });
 }
@@ -302,7 +392,7 @@ export async function createActivityPlanTextField(planId: string, title: string,
     const repo = AppDataSource.getRepository(ActivityPlanTextField);
     const field = repo.create({
         id: generateUniqueId(),
-        plan: {id: planId},
+        entity: {id: planId},
         title,
         text,
     });
@@ -325,62 +415,46 @@ export async function updateHeaderImage(id: string, headerImg?: string | null) {
     await AppDataSource.getRepository(ActivityPlan).update(id, {headerImg});
 }
 
-export async function getManagedPlansForUser(userId: number) {
-    const ids = await entityAdminService.getIdsForUser('activity', userId);
-    return await AppDataSource.getRepository(ActivityPlan).find({
-        where: [
-            {
-                owner: {id: userId},
-            },
-            {
-                id: In(ids),
-            }
-        ],
-    });
+export async function getManagedPlans(profileId: string) {
+    // Ownership and explicit administration assignments define overview membership.
+    // The permission engine separately decides which actions each member may perform.
+    return entityAdminService.createManagedEntityQuery(AppDataSource.getRepository(ActivityPlan), 'activity', profileId).getMany();
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Slot CRUD
 // ─────────────────────────────────────────────────────────────────────────────
 
-export async function addActivitySlot(planId: string, slot: Partial<ActivitySlot>, agent: Agent) {
-    const repo = AppDataSource.getRepository(ActivitySlot);
-    const slotEntity = repo.create({
-        id: slot.id,
-        plan: {id: planId},
-        title: slot.title,
-        description: slot.description,
-        day: slot.day,
-        pos: slot.pos,
-        startTime: slot.startTime,
-        endTime: slot.endTime,
-        maxAssignees: slot.maxAssignees,
-        ...agent,
-    });
-    await repo.save(slotEntity);
+export async function addActivitySlot(planId: string, slot: Partial<ActivitySlot>, profileId: string) {
+    await addActivitySlots(planId, [slot], profileId);
 }
 
-export async function addActivitySlots(planId: string, slots: Partial<ActivitySlot>[], agent: Agent) {
-    const repo = AppDataSource.getRepository(ActivitySlot);
-    const slotEntities = slots.map((s) =>
-        repo.create({
-            id: s.id,
-            plan: {id: planId},
-            title: s.title,
-            description: s.description,
-            day: s.day,
-            pos: s.pos,
-            startTime: s.startTime,
-            endTime: s.endTime,
-            maxAssignees: s.maxAssignees,
-            ...agent
-        })
-    );
-    await repo.save(slotEntities);
+export async function addActivitySlots(planId: string, slots: Partial<ActivitySlot>[], profileId: string, manager?: EntityManager) {
+    async function saveSlots(manager: EntityManager): Promise<void> {
+        const repo = manager.getRepository(ActivitySlot);
+        const slotEntities: ActivitySlot[] = [];
+        for (const slot of slots) {
+            slotEntities.push(repo.create({
+                id: slot.id,
+                entity: {id: planId},
+                title: slot.title,
+                description: slot.description,
+                day: slot.day,
+                pos: slot.pos,
+                startTime: slot.startTime,
+                endTime: slot.endTime,
+                maxAssignees: slot.maxAssignees,
+                profile: {id: profileId},
+            }));
+        }
+        await repo.save(slotEntities);
+    }
+    if (manager) await saveSlots(manager);
+    else await AppDataSource.transaction(saveSlots);
 }
 
-export async function getActivitySlotsFlat(planId: string) {
-    const repo = AppDataSource.getRepository(ActivitySlot);
+export async function getActivitySlotsFlat(planId: string, manager: EntityManager = AppDataSource.manager) {
+    const repo = manager.getRepository(ActivitySlot);
 
     const {entities: slots, raw} = await repo
         .createQueryBuilder("s")
@@ -388,10 +462,10 @@ export async function getActivitySlotsFlat(planId: string) {
         .addSelect((qb) =>
                 qb.select("COUNT(*)")
                     .from("activity_assignments", "a")
-                    .where("a.slot_id = s.id"),
+                    .where("a.item_id = s.id"),
             "assignedCount"
         )
-        .where("s.plan_id = :planId", {planId})
+        .where("s.entity_id = :planId", {planId})
         .orderBy("s.day", "ASC")
         .addOrderBy("s.start_time IS NULL", "ASC")
         .addOrderBy("s.start_time", "ASC")
@@ -423,12 +497,12 @@ export async function getActivitySlots(planId: string) {
     return grouped;
 }
 
-export async function getActivitySlotById(slotId: string) {
-    return await AppDataSource.getRepository(ActivitySlot).findOneBy({id: slotId});
+export async function getActivitySlotById(slotId: string, manager: EntityManager = AppDataSource.manager) {
+    return await manager.getRepository(ActivitySlot).findOneBy({id: slotId});
 }
 
-export async function updateActivitySlot(slotId: string, fields: Partial<ActivitySlot>) {
-    const repo = AppDataSource.getRepository(ActivitySlot);
+export async function updateActivitySlot(slotId: string, fields: Partial<ActivitySlot>, manager: EntityManager = AppDataSource.manager) {
+    const repo = manager.getRepository(ActivitySlot);
 
     // Build partial update object conditionally
     const updateData: Partial<ActivitySlot> = {};
@@ -455,135 +529,56 @@ export async function reorderActivitySlots(planId: string, order: { slotId: stri
     const repo = AppDataSource.getRepository(ActivitySlot);
     await Promise.all(
         order.map((o) =>
-            repo.update({id: o.slotId, plan: {id: planId},}, {pos: o.pos})
+            repo.update({id: o.slotId, entity: {id: planId},}, {pos: o.pos})
         )
     );
 }
 
 export async function getLastActivitySlotNumber(planId: string, date: string) {
-    return (await AppDataSource.getRepository(ActivitySlot).maximum("pos", {plan: {id: planId}, day: date})) ?? 0;
+    return (await AppDataSource.getRepository(ActivitySlot).maximum("pos", {
+        entity: {id: planId},
+        day: date
+    })) ?? 0;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Role-based assignment wrappers
 // ─────────────────────────────────────────────────────────────────────────────
 
-export async function assignActivityAssignmentRoleToUser(
-    slotId: string,
-    userId: number,
-    roleName = "default"
-) {
-    const assignmentId = await ensureAssignment(slotId, userId);
-    await assignRole(assignmentId, roleName);
-}
-
-export async function assignActivityAssignmentRoleToGuest(
-    slotId: string,
-    guestId: string,
-    roleName = "default"
-) {
-    const assignmentId = await ensureAssignment(slotId, undefined, guestId);
-    await assignRole(assignmentId, roleName);
-}
-
-export async function unassignActivityAssignmentRoleFromUser(
-    slotId: string,
-    userId: number,
-    roleName = "default"
-) {
-    const assignment = await AppDataSource.getRepository(ActivityAssignment).findOne({
-        where: {slot: {id: slotId}, user: {id: userId}},
-    });
-
-    if (assignment) {
-        await doUnassignRole(assignment.id, roleName);
-    }
-}
-
-export async function unassignActivityAssignmentRoleFromGuest(
-    slotId: string,
-    guestId: string,
-    roleName = "default"
-) {
-    const assignment = await AppDataSource.getRepository(ActivityAssignment).findOne({
-        where: {slot: {id: slotId}, guest: {id: guestId}},
-    });
-
-    if (assignment) {
-        await doUnassignRole(assignment.id, roleName);
-    }
-}
-
-// ─────────────────────────────────────────────────────────────────────────────
-// Legacy Compatibility
-// ─────────────────────────────────────────────────────────────────────────────
-
-export const assignActivitySlotToUser = assignActivityAssignmentRoleToUser;
-export const unassignActivitySlotUser = unassignActivityAssignmentRoleFromUser;
-export const assignActivitySlotToGuest = assignActivityAssignmentRoleToGuest;
-export const unassignActivitySlotGuest = unassignActivityAssignmentRoleFromGuest;
-
-export async function getActivitySlotAssignmentsForUser(planId: string, userId: number) {
+export async function getActivitySlotAssignments(planId: string, profileId: string) {
     const assignments = await AppDataSource.getRepository(ActivityAssignment).find({
         select: {
-            slot: true
+            item: true
         },
-        where: {plan: {id: planId}, user: {id: userId}},
+        where: {entity: {id: planId}, profile: {id: profileId}},
         relations: {
-            slot: true
+            item: true
         }
     });
 
-    return assignments.map(a => a.slot.id);
+    return assignments.map(a => a.item.id);
 }
 
-export async function getActivitySlotAssignmentsForGuest(planId: string, guestId: string) {
-    const assignments = await AppDataSource.getRepository(ActivityAssignment).find({
-        select: {
-            slot: true
-        },
-        where: {plan: {id: planId}, guest: {id: guestId}},
-        relations: {
-            slot: true
-        }
-    });
-
-    return assignments.map(a => a.slot.id);
-}
-
-export async function getParticipantAssignmentsWithSlots(planId: string): Promise<Record<string, AssignmentCandidate[]>> {
-    const repo = AppDataSource.getRepository(ActivityAssignment);
+export async function getParticipantAssignmentsWithSlots(planId: string, manager: EntityManager = AppDataSource.manager): Promise<Record<string, AssignmentCandidate[]>> {
+    const repo = manager.getRepository(ActivityAssignment);
     const assignments = await repo.find({
-        where: {plan: {id: planId}},
-        relations: {slot: true, user: true, guest: true},
-        select: {
-            id: true,
-            slot: {
-                id: true,
-                day: true,
-                startTime: true,
-                endTime: true,
-                pos: true,
-                isArrivalEvening: true,
-                isDepartureMorning: true
-            },
-            user: {id: true},
-            guest: {id: true},
-        },
+        where: {entity: {id: planId}},
+        relations: {item: true, profile: true, activityAssignmentRoles: {role: true}},
     });
 
     const map: Record<string, AssignmentCandidate[]> = {};
     for (const assignment of assignments) {
-        const participantKey = toParticipantKey({userId: assignment.user?.id, guestId: assignment.guest?.id});
+        const participantKey = toParticipantKey({profileId: assignment.profile.id});
         if (!map[participantKey]) map[participantKey] = [];
         map[participantKey].push({
-            id: assignment.slot.id,
-            day: assignment.slot.day,
-            startTime: assignment.slot.startTime,
-            endTime: assignment.slot.endTime,
-            pos: assignment.slot.pos,
-            isArrivalEvening: assignment.slot.isArrivalEvening,
-            isDepartureMorning: assignment.slot.isDepartureMorning,
+            id: assignment.item.id,
+            day: assignment.item.day,
+            startTime: assignment.item.startTime,
+            endTime: assignment.item.endTime,
+            pos: assignment.item.pos,
+            isArrivalEvening: assignment.item.isArrivalEvening,
+            isDepartureMorning: assignment.item.isDepartureMorning,
+            hasNamedRole: assignment.activityAssignmentRoles.some(({role}) => !role.isDefault),
         });
     }
 
@@ -594,7 +589,7 @@ export async function getActivitySlotAssignmentById(assignId: number) {
     return await AppDataSource.getRepository(ActivityAssignment).findOne({
         where: {id: assignId},
         relations: {
-            slot: true
+            item: true
         }
     });
 }
@@ -603,37 +598,31 @@ export async function getActivitySlotAssignmentById(assignId: number) {
 // Aggregates
 // ─────────────────────────────────────────────────────────────────────────────
 
-export async function getActivitySlotAssignees(planId: string): Promise<SlotAssignmentMap> {
+export async function getActivitySlotAssignees(planId: string, manager: EntityManager = AppDataSource.manager): Promise<SlotAssignmentMap> {
     // Use QueryBuilder to avoid DISTINCT alias issues in MySQL/MariaDB when loading nested relations.
-    const assignments = await AppDataSource.getRepository(ActivityAssignment)
+    const assignments = await manager.getRepository(ActivityAssignment)
         .createQueryBuilder('aa')
-        .innerJoinAndSelect('aa.slot', 'slot')
-        .leftJoinAndSelect('aa.user', 'user')
-        .leftJoinAndSelect('aa.guest', 'guest')
+        .innerJoinAndSelect('aa.item', 'slot')
+        .leftJoinAndSelect('aa.profile', 'profile')
         .leftJoinAndSelect('aa.activityAssignmentRoles', 'aar')
         .leftJoinAndSelect('aar.role', 'role')
-        .where('aa.plan_id = :planId', {planId})
+        .where('aa.entity_id = :planId', {planId})
         .getMany();
 
     const map: SlotAssignmentMap = {};
 
     for (const assignment of assignments) {
-        const slotId = assignment.slot.id;
+        const slotId = assignment.item.id;
 
-        const name =
-            assignment.user?.name ??
-            assignment.user?.username ??
-            assignment.guest?.username ??
-            "—";
+        const name = assignment.profile.name ?? "—";
 
         const roles = assignment.activityAssignmentRoles.map(
-            (ar) => ar.role.name
+            (ar) => ar.role.title
         );
 
         const assignee = {
             id: assignment.id,
-            user_id: assignment.user?.id ?? null,
-            guest_id: assignment.guest?.id ?? null,
+            profileId: assignment.profile.id,
             name,
             roles,
         };
@@ -657,15 +646,14 @@ export async function getActivityPlanParticipants(planId: string): Promise<PlanP
     const qb = AppDataSource
         .getRepository(ActivityAssignment)
         .createQueryBuilder("aa")
-        .leftJoin("aa.user", "user")
-        .leftJoin("aa.guest", "guest")
+        .leftJoin("aa.profile", "profile")
         .leftJoin("aa.activityAssignmentRoles", "ar")
         .leftJoin("ar.role", "role")
-        .where("aa.plan_id = :planId", {planId})
+        .where("aa.entity_id = :planId", {planId})
         .select([
-            `COALESCE(user.name, user.username, guest.username) AS name`,
+            `profile.name AS name`,
             `COUNT(DISTINCT aa.id) AS count`,
-            `GROUP_CONCAT(DISTINCT role.name ORDER BY role.name) AS roles`
+            `GROUP_CONCAT(DISTINCT role.title ORDER BY role.title) AS roles`
         ])
         .groupBy("name");
 
@@ -683,7 +671,6 @@ export async function getActivityPlanParticipants(planId: string): Promise<PlanP
 
     // If plan is associated with an event, also include all event participants
     if (plan?.event?.id) {
-        const eventService = await require("./EventService");
         const eventParticipants = await eventService.getEventParticipants(plan.event.id);
 
         for (const ep of eventParticipants) {
@@ -702,17 +689,16 @@ export async function getActivityPlanParticipants(planId: string): Promise<PlanP
     return Array.from(participantMap.values());
 }
 
-export async function getParticipantRolesForPlan(planId: string): Promise<{
+export async function getParticipantRolesForPlan(planId: string, manager: EntityManager = AppDataSource.manager): Promise<{
     participantKey: string;
     roleIds: number[]
 }[]> {
-    const assignments = await AppDataSource
+    const assignments = await manager
         .getRepository(ActivityAssignment)
         .find({
-            where: {plan: {id: planId}},
+            where: {entity: {id: planId}},
             relations: {
-                user: true,
-                guest: true,
+                profile: true,
 
                 activityAssignmentRoles: {
                     role: true
@@ -724,10 +710,8 @@ export async function getParticipantRolesForPlan(planId: string): Promise<{
 
     for (const assignment of assignments) {
         let participantKey: string | null = null;
-        if (assignment.user?.id) {
-            participantKey = `user:${assignment.user.id}`;
-        } else if (assignment.guest?.id) {
-            participantKey = `guest:${assignment.guest.id}`;
+        if (assignment.profile?.id) {
+            participantKey = `profile:${assignment.profile.id}`;
         }
 
         if (!participantKey) continue;
@@ -737,7 +721,7 @@ export async function getParticipantRolesForPlan(planId: string): Promise<{
         }
 
         for (const assignmentRole of assignment.activityAssignmentRoles || []) {
-            if (assignmentRole.role?.id) {
+            if (assignmentRole.role?.id && !assignmentRole.role.isDefault) {
                 roleMap.get(participantKey)!.add(Number(assignmentRole.role.id));
             }
         }
@@ -749,8 +733,8 @@ export async function getParticipantRolesForPlan(planId: string): Promise<{
     }));
 }
 
-export async function deleteActivitySlotAssignment(assignId: number) {
-    return await AppDataSource.getRepository(ActivityAssignment).delete(assignId);
+export async function deleteActivitySlotAssignment(assignId: number, manager: EntityManager = AppDataSource.manager) {
+    return await manager.getRepository(ActivityAssignment).delete(assignId);
 }
 
 export async function getActivitySlotRoles(planId: string) {
@@ -758,18 +742,41 @@ export async function getActivitySlotRoles(planId: string) {
     // when using Repository.find with nested relations. Use an explicit QueryBuilder instead.
     const qb = AppDataSource.getRepository(ActivitySlotRole)
         .createQueryBuilder('sr')
-        .innerJoinAndSelect('sr.slot', 'slot')
+        .innerJoinAndSelect('sr.item', 'slot')
         .innerJoinAndSelect('sr.role', 'role')
-        .innerJoin('slot.plan', 'plan')
+        .innerJoin('slot.entity', 'plan')
         .where('plan.id = :planId', {planId});
 
     const slotRoles = await qb.getMany();
 
-    const map: Record<string, { id: number; name: string }[]> = {};
+    const assignedRows: Array<{slotId: string; roleId: string; assignedQty: string}> = await AppDataSource
+        .getRepository(ActivityAssignmentRole)
+        .createQueryBuilder('assignmentRole')
+        .innerJoin('assignmentRole.assignment', 'assignment')
+        .innerJoin('assignment.item', 'slot')
+        .innerJoin('assignmentRole.role', 'assignedRole')
+        .where('assignment.entity_id = :planId', {planId})
+        .andWhere('assignedRole.is_default = :isDefault', {isDefault: false})
+        .select('slot.id', 'slotId')
+        .addSelect('assignedRole.id', 'roleId')
+        .addSelect('COUNT(DISTINCT assignment.id)', 'assignedQty')
+        .groupBy('slot.id')
+        .addGroupBy('assignedRole.id')
+        .getRawMany();
+    const assignedBySlotRole = new Map(
+        assignedRows.map((row) => [`${row.slotId}:${row.roleId}`, Number(row.assignedQty)]),
+    );
+
+    const map: Record<string, { id: number; name: string; maxQty: number; assignedQty: number }[]> = {};
     for (const sr of slotRoles) {
-        const slotId = sr.slot.id;
+        const slotId = sr.item.id;
         if (!map[slotId]) map[slotId] = [];
-        map[slotId].push({id: sr.role.id, name: sr.role.name});
+        map[slotId].push({
+            id: sr.role.id,
+            name: sr.role.title,
+            maxQty: sr.maxQty ?? 0,
+            assignedQty: assignedBySlotRole.get(`${slotId}:${sr.role.id}`) ?? 0,
+        });
     }
     return map;
 }
@@ -778,7 +785,7 @@ export async function getActivitySlotRoles(planId: string) {
 export async function addActivitySlotRoles(slotId: string, roles: number[]) {
     const repo = AppDataSource.getRepository(ActivitySlotRole);
     const entries = roles.map((roleId) =>
-        repo.create({slot: {id: slotId}, role: {id: roleId}, maxQty: 1})
+        repo.create({item: {id: slotId}, role: {id: roleId}, maxQty: 1})
     );
     await repo.save(entries);
 }
@@ -789,7 +796,7 @@ export async function updateActivitySlotRoles(slotId: string, roles: number[]) {
 
         // 1. Get all roles for this slot
         const currentRoles = await repo.find({
-            where: {slot: {id: slotId}}, // relations ARE allowed in find()
+            where: {item: {id: slotId}}, // relations ARE allowed in find()
             select: {
                 id: true,
                 role: true
@@ -808,9 +815,14 @@ export async function updateActivitySlotRoles(slotId: string, roles: number[]) {
 
         const newRoles: ActivitySlotRole[] = [];
         for (const roleId of toCreate) {
-            newRoles.push(repo.create({slot: {id: slotId}, role: {id: roleId}, maxQty: 1}));
+            newRoles.push(repo.create({item: {id: slotId}, role: {id: roleId}, maxQty: 1}));
         }
 
         await repo.save(newRoles);
     });
+}
+
+/** Delete one already selected role link without deciding whether its signup should survive. */
+export async function deleteActivityAssignmentRole(manager: EntityManager, id: number): Promise<void> {
+    await manager.getRepository(ActivityAssignmentRole).delete(id);
 }

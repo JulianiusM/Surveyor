@@ -1,4 +1,21 @@
+/*
+ * Copyright 2026 Julian Malovanij
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
 import {Request} from "express";
+import {assertEntityPropertyContext, normalizeBasicProperties} from './entityAdminController';
 import Joi from 'joi';
 import {Survey} from "../modules/database/entities/surveys/Survey";
 import {SurveyCombination} from "../modules/database/entities/surveys/SurveyCombination";
@@ -74,7 +91,7 @@ function preprocessCreate(body: any): Partial<Survey> & { combinations: Partial<
 }
 
 async function createEntity(
-    ownerId: number,
+    ownerId: string,
     p: Partial<Survey> & { combinations: Partial<SurveyCombination>[] },
 ) {
     return surveyService.createSurveyTx(
@@ -115,17 +132,22 @@ async function addCombination(survey: Survey, weekday: WeekDay, nth: WeekInMonth
 
 async function submitResponses(survey: Survey, session: Request['session'], body: any) {
     const answers: { [p: string]: SurveyAnswer } = body;
-    if (session.user) {
-        const uid = session.user.id;
-        await surveyService.deleteResponsesByUserId(uid, survey.id);
-        for (const [combId, ans] of Object.entries(answers)) {
-            await surveyService.saveResponseUser(survey.id, uid, Number(combId), ans);
+    if (session.profile) {
+        const gid = session.profile.id;
+        const combinations = await surveyService.getCombinationsBySurveyId(survey.id);
+        const allowedCombinationIds = new Set(combinations.map((combination) => combination.id));
+        const invalidEntry = Object.entries(answers).find(([combId, answer]) => {
+            const parsedId = Number(combId);
+            return !Number.isInteger(parsedId)
+                || !allowedCombinationIds.has(parsedId)
+                || !['yes', 'maybe', 'no', ''].includes(answer ?? '');
+        });
+        if (invalidEntry) {
+            throw new ExpectedError('Invalid survey response', 'error', 400);
         }
-    } else if (session.guest) {
-        const gid = session.guest.id;
-        await surveyService.deleteResponsesByGuestId(gid, survey.id);
+        await surveyService.deleteResponsesByProfileId(gid, survey.id);
         for (const [combId, ans] of Object.entries(answers)) {
-            await surveyService.saveResponseGuest(survey.id, gid, Number(combId), ans);
+            await surveyService.saveResponse(survey.id, gid, Number(combId), ans);
         }
     }
 }
@@ -140,7 +162,22 @@ async function deleteHeaderImg(entity: EntityBase) {
     return 'Image deleted';
 }
 
+/**
+ * Surveys keep their owner-only authorization in the shared property controller. Normalize before
+ * locking, then check existence under the lock so a concurrent deletion cannot report a false save.
+ * The service receives a plain patch and transaction manager, never request-specific error policy.
+ */
+async function updateProperties(entity: EntityBase, body: unknown) {
+    const patch = normalizeBasicProperties(body);
+    await surveyService.withSurveyLock(entity.id, async function saveLocked(manager, current) {
+        assertEntityPropertyContext(current);
+        await surveyService.updateSurveyProperties(entity.id, patch, manager);
+    });
+    return 'Properties updated';
+}
+
 export default {
+    updateProperties,
     preprocessCreate,
     createEntity,
     afterCreateItems,

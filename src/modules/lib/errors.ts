@@ -1,3 +1,19 @@
+/*
+ * Copyright 2026 Julian Malovanij
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
 // lib/errors.js
 // Custom error types for centralized error handling in Express routes
 
@@ -18,9 +34,10 @@ export class ValidationError extends Error {
      * @param {string} template - Template name or identifier for rendering.
      * @param {string} message - Error message to display.
      * @param {object} data - Data to re-populate the form or context.
+     * @param {ErrorOptions} options - ErrorOptions
      */
-    constructor(template: string, message: string, data: object = {}) {
-        super(message);
+    constructor(template: string, message: string, data: object = {}, options?: ErrorOptions) {
+        super(message, options);
         this.name = 'ValidationError';
         this.template = template;
         this.data = data;
@@ -45,9 +62,10 @@ export class APIError extends Error {
      * @param {string} message - Error message to display.
      * @param {object} data - Data to re-populate the form or context.
      * @param {number} status - HTTP status
+     * @param {ErrorOptions} options - ErrorOptions
      */
-    constructor(message: string, data: object = {}, status: number = 500) {
-        super(message);
+    constructor(message: string, data: object = {}, status: number = 500, options?: ErrorOptions) {
+        super(message, options);
         this.name = 'APIError';
         this.data = data;
         this.status = status;
@@ -64,6 +82,7 @@ export class APIError extends Error {
  * @property {Severity} severity - Message severity (error - info - success)
  * @property {object} data - Contextual data to pass back to the client.
  * @property {number} status - HTTP status
+ * @param {ErrorOptions} options - ErrorOptions
  */
 export class ExpectedError extends Error {
     data: object;
@@ -75,9 +94,10 @@ export class ExpectedError extends Error {
      * @param {Severity} severity - Message severity (error - info - success)
      * @param {number} status - HTTP status
      * @param {object} data - Data to re-populate the form or context.
+     * @param {ErrorOptions} options - ErrorOptions
      */
-    constructor(message: string, severity: Severity = 'error', status: number = 400, data: object = {}) {
-        super(message);
+    constructor(message: string, severity: Severity = 'error', status: number = 400, data: object = {}, options?: ErrorOptions) {
+        super(message, options);
         this.name = 'ExpectedError';
         this.severity = severity;
         this.data = data;

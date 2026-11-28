@@ -1,3 +1,19 @@
+/*
+ * Copyright 2026 Julian Malovanij
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
 // src/modules/lib/permissions.ts
 import type {PermData, PermMeta, PermPreset} from "../../types/PermissionTypes";
 import type {CombEntityType} from "../../types/UtilTypes";
@@ -11,6 +27,7 @@ export const PERM = {
     ITEM_ADD: 1 << 4,
     ITEM_EDIT: 1 << 5,
     ITEM_EDIT_DESC: 1 << 18,
+    ITEM_EDIT_META: 1 << 20,
     ITEM_DELETE: 1 << 6,
 
     MANAGE_ASSIGNMENTS: 1 << 7,
@@ -38,7 +55,7 @@ export const DEFAULT_PERM = (() => {
     const FULL_EDIT =
         PERM.EDIT_TITLE | PERM.EDIT_DESC | PERM.EDIT_CAPACITY | PERM.EDIT_META;
     const FULL_ITEM =
-        PERM.ITEM_ADD | PERM.ITEM_EDIT | PERM.ITEM_EDIT_DESC | PERM.ITEM_DELETE;
+        PERM.ITEM_ADD | PERM.ITEM_EDIT | PERM.ITEM_EDIT_DESC | PERM.ITEM_EDIT_META | PERM.ITEM_DELETE;
     const FULL_MANAGE =
         PERM.MANAGE_ASSIGNMENTS | PERM.MANAGE_REQUIREMENTS | PERM.MANAGE_REGISTRATIONS | PERM.MANAGE_PERMISSIONS;
     const FULL_DATA =

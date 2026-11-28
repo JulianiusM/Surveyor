@@ -1,3 +1,19 @@
+/*
+ * Copyright 2026 Julian Malovanij
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
 // src/settings-csv.ts
 import * as dotenv from "dotenv";
 import crypto from "node:crypto";
@@ -11,6 +27,7 @@ const envPath =
 dotenv.config({path: envPath});
 
 export type Settings = {
+    appName: string;
     appPort: number;
     file: string;
     dbType: "mariadb" | "mysql";
@@ -28,6 +45,7 @@ export type Settings = {
     smtpPort: number;
     smtpSecure: boolean;
     smtpUser: string;
+    emailAccentColor: string;
     localLoginEnabled: boolean;
     oidcEnabled: boolean;
     oidcName: string;
@@ -36,6 +54,17 @@ export type Settings = {
     oidcClientSecret: string;
     oidcRedirectUrl: string;
     invoiceDir: string;
+    invoiceRetentionMonths: number;
+    /**
+     * Controls the background archival job; manual archival and personal choices remain available.
+     * This setting has no connection to invoice/file retention or permanent entity deletion.
+     */
+    autoArchiveEnabled: boolean;
+    /**
+     * Complete UTC days after the inclusive end date; zero still waits until the following day.
+     * The archival policy validates the integer and resulting database-date cutoff at startup.
+     */
+    autoArchiveAfterDays: number;
     headerImgDir: string;
     imprintUrl: string;
     privacyPolicyUrl: string;
@@ -47,6 +76,7 @@ export type Settings = {
 
 const defaults: Settings = {
     initialized: false,
+    appName: "Surveyor",
     rootUrl: "http://localhost:3000",
 
     dbType: "mariadb",
@@ -63,6 +93,7 @@ const defaults: Settings = {
     smtpEmail: "test@example.com",
     smtpUser: "username",
     smtpPassword: "password",
+    emailAccentColor: "#6d5dfc",
 
     oidcEnabled: false,
     oidcName: "OIDC Provider",
@@ -80,6 +111,12 @@ const defaults: Settings = {
     file: "./settings.csv",
 
     invoiceDir: "uploads/invoices/",
+    invoiceRetentionMonths: 6,
+    // A fresh installation archives expired dated roots after the waiting period.
+    // Deployments may disable the job or choose a different delay through the normal
+    // settings-file/environment precedence below; feature code uses this store only.
+    autoArchiveEnabled: true,
+    autoArchiveAfterDays: 30,
     headerImgDir: "uploads/headerImgs/",
 
     imprintUrl: "http://example.com/imprint",
@@ -92,6 +129,7 @@ const defaults: Settings = {
 
 // CSV_KEY -> settings key
 const keyMap: Record<string, keyof Settings> = {
+    APP_NAME: "appName",
     ROOT_URL: "rootUrl",
     DB_TYPE: "dbType",
     DB_HOST: "dbHost",
@@ -106,6 +144,7 @@ const keyMap: Record<string, keyof Settings> = {
     SMTP_EMAIL: "smtpEmail",
     SMTP_USER: "smtpUser",
     SMTP_PASSWORD: "smtpPassword",
+    EMAIL_ACCENT_COLOR: "emailAccentColor",
     OIDC_ENABLED: "oidcEnabled",
     OIDC_NAME: "oidcName",
     OIDC_CLIENT_ID: "oidcClientId",
@@ -116,6 +155,10 @@ const keyMap: Record<string, keyof Settings> = {
     SESSION_SECRET: "sessionSecret",
     APP_PORT: "appPort",
     INVOICE_DIR: "invoiceDir",
+    INVOICE_RETENTION_MONTHS: "invoiceRetentionMonths",
+    // Keep archival on the existing settings path instead of reading process.env in the job.
+    AUTO_ARCHIVE_ENABLED: "autoArchiveEnabled",
+    AUTO_ARCHIVE_AFTER_DAYS: "autoArchiveAfterDays",
     HEADER_IMG_DIR: "headerImgDir",
     IMPRINT_URL: "imprintUrl",
     PRIVACY_POLICY_URL: "privacyPolicyUrl",
@@ -136,6 +179,11 @@ const coerce: Partial<Record<keyof Settings, (v: string) => any>> = {
     activityAvailabilityWeight: Number,
     activitySwapOptimizationIterations: Number,
     activityArrivalDeparturePenalty: Number,
+    invoiceRetentionMonths: Number,
+    // Match the existing boolean setting convention. Number conversion is followed by
+    // stricter integer/range validation in the archival policy before any database write.
+    autoArchiveEnabled: (v) => /^(1|true|yes|on)$/i.test(v),
+    autoArchiveAfterDays: Number,
 };
 
 // Apply environment variable overrides AFTER reading CSV.

@@ -1,25 +1,43 @@
-import {Column, Entity, JoinColumn, ManyToOne, OneToMany, PrimaryGeneratedColumn, RelationId,} from "typeorm";
-import type {EntityBase} from "../../../../types/UserTypes";
+/*
+ * Copyright 2026 Julian Malovanij
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+import {Column, Entity, Index, JoinColumn, ManyToOne, OneToMany, RelationId,} from "typeorm";
+import {DefaultEntity} from "../abstract/BaseEntity";
 import {Event} from "../event/Event";
-import {User} from "../user/User";
 import {ActivityAssignment} from "./ActivityAssignment";
 import {ActivityAssignmentRecommendation} from "./ActivityAssignmentRecommendation";
 import {ActivityPlanRequirement} from "./ActivityPlanRequirement";
 import {ActivityPlanRequirementOverride} from "./ActivityPlanRequirementOverride";
+import {ActivityPlanStayRequirement} from "./ActivityPlanStayRequirement";
 import {ActivityPlanTextField} from "./ActivityPlanTextField";
 import {ActivityRole} from "./ActivityRole";
 import {ActivitySlot} from "./ActivitySlot";
 
 @Entity("activity_plans", {schema: "surveyor"})
-export class ActivityPlan implements EntityBase {
-    @PrimaryGeneratedColumn("uuid", {name: "id"})
-    id!: string;
-
-    @Column("varchar", {name: "title", length: 255})
-    title!: string;
-
-    @Column("text", {name: "description", nullable: true})
-    description?: string | null;
+// Match the automatic sweep's eligibility filters and (endDate, id) batch cursor.
+// event IS NULL limits the schedule to standalone plans without scanning linked ones.
+@Index("idx_activity_plans_auto_archive", ["archivedAt", "autoArchivePaused", "event", "endDate", "id"])
+export class ActivityPlan extends DefaultEntity {
+    /**
+     * Applies only to standalone plans; linked plans follow their event's schedule.
+     * Restoring a standalone plan sets this flag so its expired period is not archived
+     * again by the next sweep. Date edits preserve it until explicit resumption.
+     */
+    @Column("boolean", {name: "auto_archive_paused", default: false})
+    autoArchivePaused!: boolean;
 
     @Column("date", {name: "start_date"})
     startDate!: string;
@@ -39,6 +57,12 @@ export class ActivityPlan implements EntityBase {
     })
     allowOverfillAfterFull!: boolean;
 
+    @Column("tinyint", {
+        name: "allow_external_assignees",
+        default: () => 0
+    })
+    allowExternalAssignees!: boolean;
+
     @Column('simple-enum', {name: 'rounding_mode', enum: ['CEIL', 'ROUND', 'FLOOR'], nullable: true})
     roundingMode?: 'CEIL' | 'ROUND' | 'FLOOR' | null;
 
@@ -57,73 +81,49 @@ export class ActivityPlan implements EntityBase {
     })
     allowDepartureDayMorning!: boolean;
 
-    @Column("varchar", {name: "header_img", length: 255, nullable: true})
-    headerImg?: string | null;
-
-    @Column("timestamp", {
-        name: "created_at",
-        nullable: true,
-        default: () => "CURRENT_TIMESTAMP",
-    })
-    createdAt: Date | null;
-
-    @Column("timestamp", {
-        name: "updated_at",
-        nullable: true,
-        default: () => "CURRENT_TIMESTAMP",
-    })
-    updatedAt: Date | null;
-
     @OneToMany(
         () => ActivityAssignment,
-        (activityAssignments) => activityAssignments.plan
+        (activityAssignments) => activityAssignments.entity
     )
-    activityAssignments: ActivityAssignment[];
+    assignments: ActivityAssignment[];
 
-    @RelationId((a: ActivityPlan) => a.owner)
-    ownerId!: number;
-
-    @ManyToOne(() => User, {
-        onDelete: "CASCADE",
-        onUpdate: "CASCADE",
-    })
-    @JoinColumn([{name: "owner_id", referencedColumnName: "id"}])
-    owner!: User;
-
-    @RelationId((a: ActivityPlan) => a.event)
+    @RelationId((r: ActivityPlan) => r.event)
     eventId?: string;
 
-    @ManyToOne(() => Event, (event) => event.activityPlans, {
-        onDelete: "CASCADE",
-        onUpdate: "CASCADE",
-    })
+    @ManyToOne(() => Event, {onDelete: "CASCADE", onUpdate: "CASCADE"})
     @JoinColumn([{name: "event_id", referencedColumnName: "id"}])
     event?: Event;
 
-    @OneToMany(() => ActivitySlot, (activitySlots) => activitySlots.plan)
-    activitySlots: ActivitySlot[];
+    @OneToMany(() => ActivitySlot, (activitySlots) => activitySlots.entity)
+    items: ActivitySlot[];
 
-    @OneToMany(() => ActivityRole, (role) => role.plan)
+    @OneToMany(() => ActivityRole, (role) => role.entity)
     roles?: ActivityRole[];
 
     @OneToMany(
         () => ActivityPlanRequirement,
-        (activityPlanRequirements) => activityPlanRequirements.plan
+        (activityPlanRequirements) => activityPlanRequirements.entity
     )
     activityPlanRequirements: ActivityPlanRequirement[];
 
     @OneToMany(
         () => ActivityPlanRequirementOverride,
-        (activityPlanRequirementOverrides) => activityPlanRequirementOverrides.plan
+        (activityPlanRequirementOverrides) => activityPlanRequirementOverrides.entity
     )
     activityPlanRequirementOverrides: ActivityPlanRequirementOverride[];
 
     @OneToMany(
+        () => ActivityPlanStayRequirement,
+        (stayRequirement) => stayRequirement.entity
+    )
+    activityPlanStayRequirements: ActivityPlanStayRequirement[];
+
+    @OneToMany(
         () => ActivityAssignmentRecommendation,
-        (recommendation) => recommendation.plan
+        (recommendation) => recommendation.entity
     )
     activityAssignmentRecommendations: ActivityAssignmentRecommendation[];
 
-    @OneToMany(() => ActivityPlanTextField, (textField) => textField.plan)
+    @OneToMany(() => ActivityPlanTextField, (textField) => textField.entity)
     textFields?: ActivityPlanTextField[];
 }

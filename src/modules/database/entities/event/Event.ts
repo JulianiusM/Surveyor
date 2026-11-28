@@ -1,22 +1,39 @@
-import {Column, Entity, JoinColumn, ManyToOne, OneToMany, PrimaryGeneratedColumn, RelationId} from "typeorm";
-import type {EntityBase} from "../../../../types/UserTypes";
+/*
+ * Copyright 2026 Julian Malovanij
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+import {Column, Entity, Index, OneToMany} from "typeorm";
+import {BaseEntity} from "../abstract/BaseEntity";
 import {ActivityPlan} from "../activity/ActivityPlan";
 import {DriversList} from "../drivers/DriversList";
 import {PackingList} from "../packing/PackingList";
-import {User} from "../user/User";
 import {EventRegBypassLink} from "./EventRegBypassLink";
 import {EventRegistration} from "./EventRegistration";
 
 @Entity("events", {schema: "surveyor"})
-export class Event implements EntityBase {
-    @PrimaryGeneratedColumn("uuid", {name: "id"})
-    id!: string;
-
-    @Column("varchar", {name: "title", length: 255})
-    title!: string;
-
-    @Column("text", {name: "description", nullable: true})
-    description?: string | null;
+// The sweep filters archive/pause state and advances through (endDate, id) batches.
+@Index("idx_events_auto_archive", ["archivedAt", "autoArchivePaused", "endDate", "id"])
+export class Event extends BaseEntity {
+    /**
+     * Explicit organizer override; date changes do not silently clear it.
+     * Manual restoration sets the pause in the same write as clearing archivedAt,
+     * preventing the hourly sweep from immediately archiving an expired event again.
+     * Attached entities inherit this event's eventual archive state without a copied flag.
+     */
+    @Column("boolean", {name: "auto_archive_paused", default: false})
+    autoArchivePaused!: boolean;
 
     @Column("date", {name: "start_date"})
     startDate!: string; // YYYY-MM-DD
@@ -45,17 +62,26 @@ export class Event implements EntityBase {
     })
     allowDietComment!: boolean;
 
+    @Column("tinyint", {
+        name: "allow_reg_date_update",
+        default: 0
+    })
+    allowRegDateUpdatesAfterDeadline!: boolean;
+
+    @Column("tinyint", {
+        name: "allow_reg_cancel",
+        default: 0
+    })
+    allowRegCancelationAfterDeadline!: boolean;
+
+    @Column("tinyint", {
+        name: "allow_reg_diet_update",
+        default: 0
+    })
+    allowRegDietUpdateAfterDeadline!: boolean;
+
     @Column("int", {name: "max_participants", nullable: true})
     maxParticipants?: number | null;
-
-    @Column("varchar", {name: "header_img", length: 255, nullable: true})
-    headerImg?: string | null;
-
-    @Column("timestamp", {name: "created_at", default: () => "CURRENT_TIMESTAMP"})
-    createdAt!: Date;
-
-    @Column("timestamp", {name: "updated_at", default: () => "CURRENT_TIMESTAMP"})
-    updatedAt!: Date;
 
     @OneToMany(() => EventRegistration, (r) => r.event)
     registrations: EventRegistration[];
@@ -71,14 +97,4 @@ export class Event implements EntityBase {
 
     @OneToMany(() => EventRegBypassLink, (d) => d.event)
     eventRegBypassLinks: EventRegBypassLink[];
-
-    @RelationId((a: Event) => a.owner)
-    ownerId!: number;
-
-    @ManyToOne(() => User, {
-        onDelete: "CASCADE",
-        onUpdate: "CASCADE",
-    })
-    @JoinColumn([{name: "owner_id", referencedColumnName: "id"}])
-    owner!: User;
 }

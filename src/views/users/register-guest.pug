@@ -16,7 +16,7 @@ block title
 
 block content
     if data.guestRegistrationNags && data.guestRegistrationNags.accountRecommendation
-        .alert.alert-info.text-center.border-info.mb-4(role="alert")
+        .status-notice.alert-info.text-center.border-info.mb-4(role="status")
             .d-flex
                 i.bi.bi-info-circle-fill.me-2
                 .flex-grow-1
@@ -28,20 +28,20 @@ block content
 
     //- Intro
     .text-center.mb-4
-        p.lead.mb-2 Get the full experience — no juggling links.
+        h3.mb-2 Get the full experience with your own user account!
         ul.list-unstyled.small.d-inline-block.text-start.mb-0
             li.mb-1
                 i.bi.bi-check-circle-fill.me-2
-                | See all your surveys in one place
+                | Create your own events, plans, lists and more!
             li.mb-1
                 i.bi.bi-check-circle-fill.me-2
-                | One link for everything — no duplicates
+                | One login for all features - no need to keep track of links!
             li.mb-1
                 i.bi.bi-check-circle-fill.me-2
-                | Track events you're part of
+                | Create multiple profiles - Ideal for families!
             li
                 i.bi.bi-check-circle-fill.me-2
-                | Create your own surveys
+                | Jointly administrate events, plans and more!
 
     //- Primary actions
     .d-flex.flex-wrap.justify-content-center.gap-2.mb-4
@@ -62,7 +62,7 @@ block content
             | or continue as a guest
 
     //- Guest note
-    .alert.alert-warning.text-center.border-warning.mb-4(role="alert")
+    .status-notice.alert-warning.text-center.border-warning.mb-4(role="status")
         .d-flex
             i.bi.bi-exclamation-triangle-fill.me-2
             .flex-grow-1
