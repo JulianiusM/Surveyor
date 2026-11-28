@@ -10,26 +10,28 @@
  */
 
 import type {NormalizedDriversCreateInputContract} from '../../src/types/shared/ApiSchemas';
+import {updateRootHeader} from '../../src/backend/modules/database/services/EntityLifecycleService';
 import {afterAll, beforeAll, describe, expect, it, afterEach} from 'vitest';
 afterEach(drainIntegrationDatabaseFixtures);
-import * as drivers from '../../src/backend/controller/driversController';
+import * as drivers from '../../src/backend/controller/lists/drivers';
 import {deletePreparedList} from '../../src/backend/controller/lists/commands';
 import {createPreparedDrivers, readPreparedCreationContext, readPreparedDuplicate} from '../../src/backend/controller/entity/creation';
 import {readPreparedEntityAccess, readPreparedPermissionAssociation, readPreparedPermissionPolicy, reviewPreparedPermissionAssociation,
     savePreparedPermissionAssociation, searchPreparedPermissionProfiles} from '../../src/backend/controller/entity/access';
 
-import {archivePermissionEntity, restorePermissionEntity} from '../../src/backend/modules/entityArchival';
+import {archivePermissionEntity, restorePermissionEntity} from '../../src/backend/modules/archive/lifecycle';
 import {AppDataSource} from '../../src/backend/modules/database/dataSource';
 import {DriversAssignment} from '../../src/backend/modules/database/entities/drivers/DriversAssignment';
 import {DriversList} from '../../src/backend/modules/database/entities/drivers/DriversList';
 import {PermissionAudiencePolicy} from '../../src/backend/modules/database/entities/permissions/PermissionAudiencePolicy';
 import type {Profile} from '../../src/backend/modules/database/entities/user/Profile';
-import * as adminService from '../../src/backend/modules/database/services/EntityAdminService';
-import * as driverService from '../../src/backend/modules/database/services/DriverService';
-import * as eventService from '../../src/backend/modules/database/services/EventService';
+import * as adminService from '../../src/backend/modules/database/services/permissions/EntityAdminService';
+import * as driverService from '../../src/backend/modules/database/services/lists/DriverService';
+import {getListSnapshotRoot} from '../../src/backend/modules/database/services/lists/ListService';
+import * as eventService from '../../src/backend/modules/database/services/event/EventService';
 import {contractValidator} from '../../src/backend/modules/api/contracts';
 import {captureApiSessionAdmission} from '../../src/backend/modules/api/session';
-import {readPermissionHeaderBaseline, savePermissionHeader} from '../../src/backend/modules/entityHeader';
+import {readPermissionHeaderBaseline, savePermissionHeader} from '../../src/backend/modules/entity/header';
 import {readPermissionListDescription, readPermissionListMetadata, readPermissionListSettings,
     savePermissionListDescription, savePermissionListMetadata} from '../../src/backend/modules/lists/metadata';
 import {readPermissionListActionView, readPermissionListItemEditBaseline, readPermissionListOrderBaseline} from '../../src/backend/modules/lists/reading';
@@ -218,7 +220,7 @@ describe('versioned Drivers production operations', () => {
                 expect(result.values.title).toBe('Uncommitted title');
                 throw failure;
             })).rejects.toBe(failure);
-        expect(await driverService.getDriversListById(id)).toMatchObject({title: 'Shared journeys'});
+        expect(await getListSnapshotRoot('drivers', id)).toMatchObject({title: 'Shared journeys'});
         expect(await readPermissionListMetadata('drivers', id, admission)).toEqual(metadata);
 
         const description = await readPermissionListDescription('drivers', id, admission);
@@ -234,7 +236,7 @@ describe('versioned Drivers production operations', () => {
                 expect(result.description).toBe('Uncommitted description');
                 throw failure;
             })).rejects.toBe(failure);
-        expect(await driverService.getDriversListById(id)).toMatchObject({description: 'Airport and station'});
+        expect(await getListSnapshotRoot('drivers', id)).toMatchObject({description: 'Airport and station'});
         expect(await readPermissionListDescription('drivers', id, admission)).toEqual(description);
     }));
 
@@ -254,7 +256,7 @@ describe('versioned Drivers production operations', () => {
             .rejects.toMatchObject({status: 401});
 
         const id = await fixture();
-        expect(await driverService.getDriversListById(id)).toMatchObject({ownerId: owner.id, title: 'Shared journeys'});
+        expect(await getListSnapshotRoot('drivers', id)).toMatchObject({ownerId: owner.id, title: 'Shared journeys'});
         expect((await readPreparedPermissionPolicy({resourceType: 'drivers', resourceId: id}, ownerOfferAdmission, profilePolicy)).cells)
             .toEqual(expect.arrayContaining([...creationCells]));
         const view = await readPermissionListActionView('drivers', id, ownerOfferAdmission);
@@ -574,7 +576,7 @@ describe('versioned Drivers production operations', () => {
             {capability: 'self.contribute', responsibility: 'use', value: 'allow'},
         ]);
         await setPermissionListSelfAssignment('drivers', id, itemId, true, passengerAdmission);
-        await driverService.updateHeaderImage(id, 'private-original.png');
+        await updateRootHeader('drivers', id, 'private-original.png');
         const admission = captureApiSessionAdmission(await persistIntegrationPermissionSession(owner));
         await expect(archivePermissionEntity({type: 'drivers', id}, admission)).resolves.toEqual({changed: true});
         const duplicate = await readPreparedDuplicate('drivers', id, admission);
@@ -587,9 +589,9 @@ describe('versioned Drivers production operations', () => {
         const copy = await createPreparedDrivers({title: 'Copied journeys', description: duplicate.description ?? null,
             eventId: duplicate.eventId, permissions: {policies: duplicate.formContext.policies, groups: []}}, undefined, admission,
             result => expect(contractValidator('EntityCreationResult')(result)).toBe(true));
-        expect(await driverService.getDriversListById(copy.id)).toMatchObject({title: 'Copied journeys', eventId: null, headerImg: null});
+        expect(await getListSnapshotRoot('drivers', copy.id)).toMatchObject({title: 'Copied journeys', eventId: null, headerImg: null});
         expect(await readPermissionListActionView('drivers', copy.id, admission)).toMatchObject({items: [], archived: false, inheritedArchived: false});
-        expect(await driverService.getDriversListById(id)).toMatchObject({eventId, headerImg: 'private-original.png', archivedAt: expect.any(Date)});
+        expect(await getListSnapshotRoot('drivers', id)).toMatchObject({eventId, headerImg: 'private-original.png', archivedAt: expect.any(Date)});
         expect(await AppDataSource.getRepository(DriversAssignment).countBy({item: {id: itemId}})).toBe(1);
     }));
 
@@ -637,9 +639,9 @@ describe('versioned Drivers production operations', () => {
         expect((await readPermissionListActionView('drivers', id, ownerAdmission)).archived).toBe(false);
         expect((await driverService.getDriversItems(id))).toHaveLength(1);
         await expect(deletePreparedList(id, otherAdmission, drivers.deleteEntity)).rejects.toMatchObject({status: 403});
-        expect(await driverService.getDriversListById(id)).toMatchObject({eventId});
+        expect(await getListSnapshotRoot('drivers', id)).toMatchObject({eventId});
         await deletePreparedList(id, ownerAdmission, drivers.deleteEntity);
-        expect(await driverService.getDriversListById(id)).toBeNull();
+        expect(await getListSnapshotRoot('drivers', id)).toBeNull();
     }));
 
     it('qualifies Drivers Personal candidate search independently and revokes the same Session', withIntegrationDatabaseFixture(async () => {
@@ -708,14 +710,14 @@ describe('versioned Drivers production operations', () => {
         // No bytes exist at this task-owned path. Change only its stored reference
         // to test stale review without opening or deleting any unrelated file.
         const storedPath = 'artifacts/p3/uncreated-header.png';
-        await driverService.updateHeaderImage(id, storedPath);
+        await updateRootHeader('drivers', id, storedPath);
         expect(await readPermissionHeaderPath({resource, session: reader})).toBe(storedPath);
         await expect(savePermissionHeader('drivers', id, undefined, baseline.editToken, editor)).rejects.toMatchObject({status: 412});
         await adminService.withLockedPermissionWrite(resource, [other.id], manager =>
             writePermissionDecisions(manager, resource, editorTarget, [{...read, value: 'inherit'}]));
         await expect(readPermissionHeaderPath({resource, session: editor})).rejects.toMatchObject({status: 403});
         await expect(readPermissionHeaderBaseline('drivers', id, editor)).rejects.toMatchObject({status: 403});
-        expect((await driverService.getDriversListById(id))!.headerImg).toBe(storedPath);
-        await driverService.updateHeaderImage(id, null);
+        expect((await getListSnapshotRoot('drivers', id))!.headerImg).toBe(storedPath);
+        await updateRootHeader('drivers', id, null);
     }));
 });

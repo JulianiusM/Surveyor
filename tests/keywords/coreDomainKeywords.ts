@@ -19,13 +19,13 @@ import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import * as activityController from '../../src/backend/controller/activityController';
 import {assignActivityAssignmentRole} from '../../src/backend/modules/activity/participation/slots';
-import * as driversController from '../../src/backend/controller/driversController';
-import * as eventController from '../../src/backend/controller/eventController';
-import * as packingController from '../../src/backend/controller/packingController';
+import * as driversController from '../../src/backend/controller/lists/drivers';
+import * as eventController from '../../src/backend/controller/event/event';
+import * as packingController from '../../src/backend/controller/lists/packing';
 import * as surveyController from '../../src/backend/controller/surveyController';
 import {readPreparedPermissionAssociation, reviewPreparedPermissionAssociation,
     savePreparedPermissionAssociation} from '../../src/backend/controller/entity/access';
-import {submitResponses} from '../../src/backend/modules/survey';
+import {submitResponses} from '../../src/backend/modules/survey/commands';
 import {AppDataSource} from '../../src/backend/modules/database/dataSource';
 import {DriversItem} from '../../src/backend/modules/database/entities/drivers/DriversItem';
 import {PackingItem} from '../../src/backend/modules/database/entities/packing/PackingItem';
@@ -33,12 +33,14 @@ import {SurveyCombination} from '../../src/backend/modules/database/entities/sur
 import {Guest} from '../../src/backend/modules/database/entities/user/Guest';
 import {Profile} from '../../src/backend/modules/database/entities/user/Profile';
 import {User} from '../../src/backend/modules/database/entities/user/User';
-import {withLockedPermissionWrite} from '../../src/backend/modules/database/services/EntityAdminService';
-import * as driverService from '../../src/backend/modules/database/services/DriverService';
-import * as eventService from '../../src/backend/modules/database/services/EventService';
-import * as packingService from '../../src/backend/modules/database/services/PackingService';
+import {withLockedPermissionWrite} from '../../src/backend/modules/database/services/permissions/EntityAdminService';
+import * as driverService from '../../src/backend/modules/database/services/lists/DriverService';
+import {getListSnapshotRoot} from '../../src/backend/modules/database/services/lists/ListService';
+import * as eventService from '../../src/backend/modules/database/services/event/EventService';
+import * as packingService from '../../src/backend/modules/database/services/lists/PackingService';
 import * as surveyService from '../../src/backend/modules/database/services/SurveyService';
 import * as userService from '../../src/backend/modules/database/services/UserService';
+import {createSessionStore} from '../../src/backend/modules/database/services/identity/sessionStore';
 import {persistSession} from '../../src/backend/modules/lib/identity/session';
 import {writePermissionDecisions} from '../../src/backend/modules/permissions/management/policies';
 import {WithRequired} from '../../src/types/shared/UtilityTypes';
@@ -72,7 +74,7 @@ export async function persistIntegrationProfile(overrides: Partial<User> = {}): 
 export async function persistIntegrationPermissionSession(profile?: Profile): Promise<Request> {
     const user = profile?.user ?? (profile?.userId ? await AppDataSource.getRepository(User).findOneByOrFail({id: profile.userId}) : undefined);
     const guest = profile?.guest ?? (profile?.guestId ? await AppDataSource.getRepository(Guest).findOneByOrFail({id: profile.guestId}) : undefined);
-    const store = userService.createSessionStore(AppDataSource.manager);
+    const store = createSessionStore(AppDataSource.manager);
     const request = {sessionID: randomUUID(), sessionStore: store, headers: {cookie: 'fixture-present'}} as unknown as Request;
     store.createSession(request, {cookie: {expires: new Date(Date.now() + 86_400_000), originalMaxAge: 86_400_000,
         httpOnly: true, secure: false, path: '/', sameSite: 'lax'}} as SessionData);
@@ -205,7 +207,7 @@ export async function createEventActivityPlan(ownerId: string, eventId: string):
 export async function createDriversListWithItem(ownerId: string): Promise<TestDriversListItemResult> {
     const list = driversController.preprocessCreate({title: 'Camp drivers', description: 'Shared rides'});
     const listId = await driversController.createEntity(ownerId, list);
-    const persistedList = await driverService.getDriversListById(listId);
+    const persistedList = await getListSnapshotRoot('drivers', listId);
     await driversController.quickAddItem(
         persistedList!,
         createDriversItemEntity({title: 'Airport journey'}),

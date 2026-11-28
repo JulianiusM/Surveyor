@@ -15,8 +15,8 @@ import {afterAll, afterEach, beforeAll, describe, expect, it, vi} from 'vitest';
 import settings from '../../src/backend/modules/settings';
 import {AppDataSource, initDataSource} from '../../src/backend/modules/database/dataSource';
 import {PermissionReadAdmissionError} from '../../src/backend/modules/database/errors';
-import {reservePermissionReadBatch} from '../../src/backend/modules/database/services/permissionReads/reading';
-import {withPermissionReadSnapshot} from '../../src/backend/modules/database/services/permissionReads/reading';
+import {reservePermissionReadBatch} from '../../src/backend/modules/database/services/permissions/reads/reading';
+import {withPermissionReadSnapshot} from '../../src/backend/modules/database/services/permissions/reads/reading';
 import {evaluatePermissions, withPermissionQuery} from '../../src/backend/modules/permissions/evaluation/evaluator';
 import {
     closeIntegrationDatabase, drainIntegrationDatabaseFixtures, withIntegrationDatabaseFixture,

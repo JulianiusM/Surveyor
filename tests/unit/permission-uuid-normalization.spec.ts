@@ -25,7 +25,7 @@ import {
 } from '../../src/backend/modules/database/services/EntityLifecycleService';
 import {
     assertPermissionGroupIdentityScope, readCompiledPermissionInputsOnManager,
-} from '../../src/backend/modules/database/services/EntityAdminService';
+} from '../../src/backend/modules/database/services/permissions/EntityAdminService';
 import {PermissionStorageScopeError} from '../../src/backend/modules/database/errors';
 
 const profile = 'a1234567-b89c-4def-a123-456789abcdef';

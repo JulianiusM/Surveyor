@@ -10,16 +10,17 @@ import * as surveyController from '../../src/backend/controller/surveyController
 import {readPreparedPermissionAssociation, reviewPreparedPermissionAssociation,
     savePreparedPermissionAssociation} from '../../src/backend/controller/entity/access';
 import {changePermissionAssociation, readPermissionAssociation} from '../../src/backend/modules/event/linkage';
-import {archivePermissionEntity} from '../../src/backend/modules/entityArchival';
+import {archivePermissionEntity} from '../../src/backend/modules/archive/lifecycle';
 import {AppDataSource} from '../../src/backend/modules/database/dataSource';
 import {Event} from '../../src/backend/modules/database/entities/event/Event';
 import {EventRegistration} from '../../src/backend/modules/database/entities/event/EventRegistration';
 import {PermissionAudiencePolicy} from '../../src/backend/modules/database/entities/permissions/PermissionAudiencePolicy';
 import {PermissionPersonalPolicy} from '../../src/backend/modules/database/entities/permissions/PermissionPersonalPolicy';
 import type {Profile} from '../../src/backend/modules/database/entities/user/Profile';
-import * as adminService from '../../src/backend/modules/database/services/EntityAdminService';
-import * as eventService from '../../src/backend/modules/database/services/EventService';
-import * as packingService from '../../src/backend/modules/database/services/PackingService';
+import * as adminService from '../../src/backend/modules/database/services/permissions/EntityAdminService';
+import * as eventService from '../../src/backend/modules/database/services/event/EventService';
+import * as packingService from '../../src/backend/modules/database/services/lists/PackingService';
+import {getListSnapshotRoot} from '../../src/backend/modules/database/services/lists/ListService';
 import * as surveyService from '../../src/backend/modules/database/services/SurveyService';
 import type {PermissionStoredDecision, SessionLike} from '../../src/types/server/PermissionTypes';
 import {captureApiSessionAdmission} from '../../src/backend/modules/api/session';
@@ -90,7 +91,7 @@ describe('entity property permissions and atomic persistence', () => {
                 {capability: 'resource.title.edit', responsibility: 'use', value: 'allow'},
             ]));
         const admission = captureApiSessionAdmission(await persistIntegrationPermissionSession(editor));
-        const list = (await packingService.getPackingListById(id))!;
+        const list = (await getListSnapshotRoot('packing', id))!;
         const projection = await readPermissionListMetadata('packing', id, admission);
         expect(projection.view.editableFields).toEqual(['title']);
         expect(projection.values).toEqual({title: list.title});
@@ -98,9 +99,9 @@ describe('entity property permissions and atomic persistence', () => {
             .toMatchObject({linkEvent: false, editHeader: false, remove: false});
         await expect(savePermissionListMetadata('packing', id, {title: 'Allowed', description: 'Forbidden'}, projection.editToken, admission))
             .rejects.toMatchObject({status: 403});
-        expect(await packingService.getPackingListById(id)).toMatchObject({title: list.title, description: list.description});
+        expect(await getListSnapshotRoot('packing', id)).toMatchObject({title: list.title, description: list.description});
         await savePermissionListMetadata('packing', id, {title: 'Saved title'}, projection.editToken, admission);
-        expect(await packingService.getPackingListById(id)).toMatchObject({title: 'Saved title', description: list.description});
+        expect(await getListSnapshotRoot('packing', id)).toMatchObject({title: 'Saved title', description: list.description});
     }));
 
     /**
@@ -115,13 +116,13 @@ describe('entity property permissions and atomic persistence', () => {
         expect(saved.values).toEqual({title: 'Saved title', description: 'Saved description'});
         await expect(async () => savePermissionListMetadata('packing', id, {title: 'Must not save', description: 'x'.repeat(16001)},
             saved.editToken, admission)).rejects.toMatchObject({status: 400});
-        expect(await packingService.getPackingListById(id)).toMatchObject(saved.values);
+        expect(await getListSnapshotRoot('packing', id)).toMatchObject(saved.values);
         const description = await readPermissionListDescription('packing', id, admission);
         const prepare = vi.fn();
         const cleared = await savePermissionListDescription('packing', id, {description: ''}, description.editToken, admission, prepare);
         expect(prepare).toHaveBeenCalledExactlyOnceWith(cleared);
         expect(cleared.description).toBeNull();
-        expect(await packingService.getPackingListById(id)).toMatchObject({title: 'Saved title', description: null});
+        expect(await getListSnapshotRoot('packing', id)).toMatchObject({title: 'Saved title', description: null});
     }));
 
     /** Retain Survey’s owner-only metadata rule even when another Profile has a named policy. */
@@ -351,14 +352,14 @@ describe('authorized event discovery and reassociation', () => {
         await archivePermissionEntity({type: 'event', id: targetId}, destinationOwner);
         await expect(changePermissionAssociation(resource, draft, sessionFor(owner))).resolves.toEqual({changed: true, eventId: targetId});
         expect((await readPermissionListSettings('packing', id, admission)).archive).toMatchObject({inherited: true, direct: false});
-        expect((await packingService.getPackingListById(id))!.eventId).toBe(targetId);
+        expect((await getListSnapshotRoot('packing', id))!.eventId).toBe(targetId);
         expect((await packingService.getPackingItems(id)).map(row => row.id)).toContain(item.id);
         await archivePermissionEntity({type: 'packing', id}, admission);
         const linked = await readPermissionAssociation(resource, sessionFor(owner));
         await expect(changePermissionAssociation(resource, {eventId: null, expectedEventId: targetId, editToken: linked.editToken},
             sessionFor(owner))).resolves.toEqual({changed: true, eventId: null});
         expect((await readPermissionListSettings('packing', id, admission)).archive).toMatchObject({inherited: false, direct: true});
-        expect((await packingService.getPackingListById(id))!.eventId).toBeNull();
+        expect((await getListSnapshotRoot('packing', id))!.eventId).toBeNull();
     }));
 
     /**
@@ -394,7 +395,7 @@ describe('authorized event discovery and reassociation', () => {
         await savePermissionListMetadata('packing', id, {title: 'Current title'}, currentMetadata.editToken, sessionFor(owner));
         await expect(savePermissionListMetadata('packing', id, {title: 'Stale title'}, oldMetadata.editToken,
             sessionFor(owner))).rejects.toMatchObject({status: 412});
-        expect(await packingService.getPackingListById(id)).toMatchObject({eventId: targetId, title: 'Current title'});
+        expect(await getListSnapshotRoot('packing', id)).toMatchObject({eventId: targetId, title: 'Current title'});
     }));
 
     /** Withdraw ordinary parent authority while retaining the independently admitted connection comparison. */
@@ -486,6 +487,6 @@ describe('authorized event discovery and reassociation', () => {
         const review = await reviewPreparedPermissionAssociation(resource, admission, draft);
         expect(await savePreparedPermissionAssociation(resource, admission, draft,
             {reviewToken: review.reviewToken, prospectiveGroupIds: review.prospectiveGroupIds})).toEqual({changed: true, eventId: null});
-        expect((await packingService.getPackingListById(id))!.eventId).toBeNull();
+        expect((await getListSnapshotRoot('packing', id))!.eventId).toBeNull();
     }));
 });

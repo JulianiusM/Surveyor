@@ -7,7 +7,7 @@ status: current
 last-verified: 2026-11-24
 verification-baseline: docs-baseline-2026-09-06-d14
 verification-scope: canonical Access, page admission, protected information and feature-specific actions checked against current source and locale labels
-source-anchors: src/frontend/features/packing/PackingPage.vue; src/frontend/features/packing/packed.ts; src/common/locales/en.json; tests/frontend/frontend-editor.spec.ts; src/backend/controller/packingController.ts; docs/user-guide/en/assets/packing-shared-vs-local.png; src/frontend/features/packing/; src/frontend/components/entity/EntitySettingsDialog.vue; src/common/locales/; src/frontend/components/entity/PermissionCreationEditor.vue; src/frontend/; src/backend/controller/helpController.ts; src/backend/modules/lists/reading.ts; src/backend/modules/lists/management/actions.ts; src/frontend/features/packing/PackingPage.vue
+source-anchors: src/frontend/features/packing/PackingPage.vue; src/frontend/features/packing/packed.ts; src/common/locales/en.json; tests/frontend/frontend-editor.spec.ts; src/backend/controller/lists/packing.ts; docs/user-guide/en/assets/packing-shared-vs-local.png; src/frontend/features/packing/; src/frontend/components/entity/EntitySettingsDialog.vue; src/common/locales/; src/frontend/components/entity/PermissionCreationEditor.vue; src/frontend/; src/backend/controller/helpController.ts; src/backend/modules/lists/reading.ts; src/backend/modules/lists/management/actions.ts; src/frontend/features/packing/PackingPage.vue
 next-review: packing-visible-UI-or-behavior-change
 -->
 

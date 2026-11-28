@@ -7,11 +7,13 @@ status: current
 last-verified: 2026-11-24
 verification-baseline: docs-baseline-2026-09-05-d00
 verification-scope: mounted release-source admission, normalized resolution, localized permission presentation, Survey, temporary Finance and predecessor conversion reference
-source-anchors: contracts/api/v1/access.yaml; contracts/api/v1/permission-links.yaml; src/backend/modules/permissions/; src/backend/controller/entity/; src/frontend/components/entity/PermissionAccessEditor.vue; src/backend/modules/entityArchival.ts; src/backend/modules/invoice/authority.ts; src/backend/middleware/guestFlowFactory.ts; src/common/localization/permissionLabels.ts; scripts/generate-locales.mjs; docs/permission-rework/AUTHORIZATION.md
+source-anchors: contracts/api/v1/access.yaml; contracts/api/v1/permission-links.yaml; src/backend/modules/permissions/; src/backend/controller/entity/; src/frontend/components/entity/PermissionAccessEditor.vue; src/backend/modules/archive/lifecycle.ts; src/backend/modules/invoice/authority.ts; src/backend/middleware/guestFlowFactory.ts; src/common/localization/permissionLabels.ts; scripts/generate-locales.mjs; docs/features/permissions/history/HISTORY.md
 next-review: permission-semantics-or-generated-reference-change
 -->
 
 This reference describes the current release source for Events, Packing lists, Drivers lists and Activity plans. It covers root permissions and the operation checks on their registrations, items and slots. The [user guide](user-guide/en/PERMISSIONS.md) covers common workflows.
+
+For the design rationale and its dated amendments, see the [permission concept](features/permissions/concept/README.md).
 
 **Surveys** retain their own invitation, participation, results and ownership rules. They have no general Access editor or Event association. Shared guest entry and settings layout leave those rules with the Survey controllers and service. See [Survey creation permissions](decisions/DEC-005-SURVEY-CREATION-PERMISSIONS.md) and [Survey combination authorization](decisions/DEC-001-SURVEY-COMBINATION-AUTHORIZATION.md).
 
@@ -73,13 +75,13 @@ The server checks each action and private field separately from page admission. 
 
 ## Persistence
 
-Normalized storage keeps Audience and Personal policies, Groups and direct members, accepted inheritance pairs, and permission links and their fixed pairs. The exact root is identified by resource type and canonical UUID. Persisted decisions encode stable symbolic pairs; compiled Allow/Deny vectors are evaluator representations. The [storage service](../src/backend/modules/database/services/PermissionStorageService.ts) owns persistence. The permission converter remains separate from installed execution. See [Database and Migrations](DATABASE.md) for the operator boundary.
+Normalized storage keeps Audience and Personal policies, Groups and direct members, accepted inheritance pairs, and permission links and their fixed pairs. The exact root is identified by resource type and canonical UUID. Persisted decisions encode stable symbolic pairs; compiled Allow/Deny vectors are evaluator representations. The [storage service](../src/backend/modules/database/services/permissions/PermissionStorageService.ts) owns persistence. The permission converter remains separate from installed execution. See [Database and Migrations](DATABASE.md) for the operator boundary.
 
 ### Archival authority and personal visibility
 
 Events, Packing lists, Drivers lists and Activity plans require ordinary Read and effective archive-management authority for archive and restore. These commands can use an applicable Everyone grant. A Survey command requires actual ownership through the controlled Profile. Automatic archival has its existing Event and standalone Activity scope. An archived Event governs linked children. Child restore conflicts while the Event remains archived. Parent details are withheld without independent Event Read. Archival preserves applicable ordinary access, policy and files.
 
-A personal visibility preference requires current membership in the caller’s applicable Overview collection, checked again in the write transaction. The caller’s current Profile supplies the preference identity. A preference changes personal placement and grants no access or shared authority. See the [lifecycle owner](../src/backend/modules/entityArchival.ts).
+A personal visibility preference requires current membership in the caller’s applicable Overview collection, checked again in the write transaction. The caller’s current Profile supplies the preference identity. A preference changes personal placement and grants no access or shared authority. See the [Overview visibility owner](../src/backend/modules/overview/visibility.ts).
 
 ## Entity and item evaluation
 
@@ -111,7 +113,7 @@ The [permission link API](../contracts/api/v1/permission-links.yaml) maintains e
 
 ## Legacy mask conversion reference
 
-The following tables describe retained predecessor evidence for conversion and historical comparisons. The current editor and operation bindings use the normalized catalogue above. `entity_permissions` stored one mask per resource/audience and `entity_admin_assignments` one per resource/Profile. The old evaluator ORed applicable masks and returned `ALL_MASK` for the owner. Preserve the difference between a missing grant and a recorded zero. The approved mapping sends predecessor Public and broad Guest to Profile. Everyone starts at Inherit for converted resources. Retain unmapped or item-only evidence for its permitted disposition. See [Conversion Baseline](permission-rework/CONVERSION_BASELINE.md).
+The following tables describe retained predecessor evidence for conversion and historical comparisons. The current editor and operation bindings use the normalized catalogue above. `entity_permissions` stored one mask per resource/audience and `entity_admin_assignments` one per resource/Profile. The old evaluator ORed applicable masks and returned `ALL_MASK` for the owner. Preserve the difference between a missing grant and a recorded zero. The approved mapping sends predecessor Public and broad Guest to Profile. Everyone starts at Inherit for converted resources. Unresolved sources require controlled refusal unless a bounded disposition applies. See the [conversion decisions and original inventory](features/permissions/history/HISTORY.md#decisions-retained-from-the-rework).
 
 ### Generated permission-bit reference
 
@@ -196,4 +198,4 @@ Do not apply this table to surveys. Survey creation deliberately does not persis
 
 ## Validation anchors
 
-Use [resolution](../src/backend/modules/permissions/evaluation/resolution.ts) for source order and mandatory floors, [creation defaults](../src/backend/modules/permissions/catalogue/defaults.ts) for starters, [Access routes](../src/backend/routes/api/v1/access.ts) for independent admitted settings operations, [guest entry](../src/backend/middleware/guestFlowFactory.ts) for the ordinary Read handoff, and the preserved legacy definitions above for numeric conversion evidence. The release-source dispositions are recorded in [Permission Rework Authorization](permission-rework/AUTHORIZATION.md).
+Use [resolution](../src/backend/modules/permissions/evaluation/resolution.ts) for source order and mandatory floors, [creation defaults](../src/backend/modules/permissions/catalogue/defaults.ts) for starters, [Access routes](../src/backend/routes/api/v1/access.ts) for independent admitted settings operations, [guest entry](../src/backend/middleware/guestFlowFactory.ts) for the ordinary Read handoff, and the preserved legacy definitions above for numeric conversion evidence. The [permission rework history](features/permissions/history/HISTORY.md) links to the original release-source decisions.

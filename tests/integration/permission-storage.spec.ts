@@ -21,9 +21,9 @@ import type {EntityType} from '../../src/types/shared/UtilityTypes';
 import {randomUUID} from 'node:crypto';
 import {afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi} from 'vitest';
 import * as activityController from '../../src/backend/controller/activityController';
-import * as driversController from '../../src/backend/controller/driversController';
-import * as eventController from '../../src/backend/controller/eventController';
-import * as packingController from '../../src/backend/controller/packingController';
+import * as driversController from '../../src/backend/controller/lists/drivers';
+import * as eventController from '../../src/backend/controller/event/event';
+import * as packingController from '../../src/backend/controller/lists/packing';
 import * as surveyController from '../../src/backend/controller/surveyController';
 import {AppDataSource} from '../../src/backend/modules/database/dataSource';
 import {getMigrationColumnStorage} from '../../src/backend/modules/database/utils/migrations/columns';
@@ -46,31 +46,32 @@ import {PermissionLink} from '../../src/backend/modules/database/entities/permis
 import {PermissionLinkPair} from '../../src/backend/modules/database/entities/permissions/PermissionLinkPair';
 import {Profile} from '../../src/backend/modules/database/entities/user/Profile';
 import {Session} from '../../src/backend/modules/database/entities/session/Session';
-import * as admin from '../../src/backend/modules/database/services/EntityAdminService';
+import * as admin from '../../src/backend/modules/database/services/permissions/EntityAdminService';
 import * as lifecycle from '../../src/backend/modules/database/services/EntityLifecycleService';
-import * as storage from '../../src/backend/modules/database/services/PermissionStorageService';
+import * as storage from '../../src/backend/modules/database/services/permissions/PermissionStorageService';
 import {PermissionStorageScopeError} from '../../src/backend/modules/database/errors';
-import {readCompiledPermissionSources} from '../../src/backend/modules/database/services/PermissionSourceService';
+import {readCompiledPermissionSources} from '../../src/backend/modules/database/services/permissions/PermissionSourceService';
 import * as policies from '../../src/backend/modules/permissions/management/policies';
 import {compilePermissionPolicy, PERMISSION_WORD_COUNT} from '../../src/backend/modules/permissions/evaluation/compilation';
 import {readPermissionListSettings} from '../../src/backend/modules/lists/metadata';
 import {inlinePolicyData} from '../factories/permissionStorageFactory';
-import * as driverService from '../../src/backend/modules/database/services/DriverService';
-import {lockEvent} from '../../src/backend/modules/database/services/EventService';
-import * as activityService from '../../src/backend/modules/database/services/ActivityService';
-import * as packingService from '../../src/backend/modules/database/services/PackingService';
+import * as driverService from '../../src/backend/modules/database/services/lists/DriverService';
+import {getListSnapshotRoot} from '../../src/backend/modules/database/services/lists/ListService';
+import {lockEvent} from '../../src/backend/modules/database/services/event/EventService';
+import * as activityService from '../../src/backend/modules/database/services/activity/ActivityService';
+import * as packingService from '../../src/backend/modules/database/services/lists/PackingService';
 import * as surveyService from '../../src/backend/modules/database/services/SurveyService';
 import * as userService from '../../src/backend/modules/database/services/UserService';
 import {applyPreparedPermissionAssociation, changePermissionAssociation, permissionConnectionUses, readPermissionAssociation,
     withPreparedPermissionAssociation} from '../../src/backend/modules/event/linkage';
-import {setOwnedSurveyArchive} from '../../src/backend/modules/entityArchival';
+import {setOwnedSurveyArchive} from '../../src/backend/modules/archive/lifecycle';
 import {
     migrateProfile,
     deactivateProfile,
     updateProfile
 } from '../../src/backend/modules/identity/profiles/lifecycle';
 import {cleanupOrphanPermissionState, runPermissionCleanup} from '../../src/backend/modules/permissions/management/cleanup';
-import {generateUniqueToken} from '../../src/backend/modules/lib/util';
+import {generateUniqueToken} from '../../src/backend/modules/lib/identity/generation';
 import {PERM} from '../../src/backend/modules/lib/permissions';
 import {persistIntegrationPermissionSession, persistIntegrationProfile} from '../keywords/coreDomainKeywords';
 import {
@@ -1847,12 +1848,12 @@ describe('canonical permission persistence', () => {
                 break;
             }
             case 'packing': {
-                const captured = await packingService.getPackingListById(resource.resourceId);
+                const captured = await getListSnapshotRoot('packing', resource.resourceId);
                 remove = () => packingController.deleteEntity(captured!, actor);
                 break;
             }
             case 'drivers': {
-                const captured = await driverService.getDriversListById(resource.resourceId);
+                const captured = await getListSnapshotRoot('drivers', resource.resourceId);
                 remove = () => driversController.deleteEntity(captured!, actor);
                 break;
             }
@@ -1965,7 +1966,7 @@ describe('canonical permission persistence', () => {
             await fence.commitTransaction();
             await refused;
 
-            const current = await packingService.getPackingListById(child.root.id);
+            const current = await getListSnapshotRoot('packing', child.root.id);
             expect(current).toMatchObject({id: child.root.id, ownerId: child.owner.id});
             expect(current?.eventId ?? null).toBe(change === 'registration' ? parent.root.id : null);
             expect(await admin.readPermissionAccess([child.resource], PERMISSION_WORD_COUNT * 4)).toEqual(before);

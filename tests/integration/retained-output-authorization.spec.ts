@@ -16,14 +16,15 @@ import flash from 'express-flash';
 import http from 'node:http';
 import path from 'node:path';
 import {randomUUID} from 'node:crypto';
-import * as userController from '../../src/backend/controller/userController';
+import * as userController from '../../src/backend/controller/identity/authentication';
 import {captureApiActor} from '../../src/backend/modules/api/session';
 import {asyncHandler} from '../../src/backend/modules/lib/transport/asyncHandler';
 import {AppDataSource} from '../../src/backend/modules/database/dataSource';
 import {Session} from '../../src/backend/modules/database/entities/session/Session';
 import * as userService from '../../src/backend/modules/database/services/UserService';
-import {withLockedPermissionWrite} from '../../src/backend/modules/database/services/EntityAdminService';
-import * as invoiceService from '../../src/backend/modules/database/services/EventInvoiceService';
+import {createSessionStore} from '../../src/backend/modules/database/services/identity/sessionStore';
+import {withLockedPermissionWrite} from '../../src/backend/modules/database/services/permissions/EntityAdminService';
+import * as invoiceService from '../../src/backend/modules/database/services/event/EventInvoiceService';
 import {writePermissionDecisions} from '../../src/backend/modules/permissions/management/policies';
 import activityRouter from '../../src/backend/routes/activity';
 import eventRouter from '../../src/backend/routes/event';
@@ -48,7 +49,7 @@ const prepareRetainedOutputFixture = withIntegrationDatabaseFixture(async () => 
     app.set('views', path.resolve('src/backend/views'));
     app.use(express.json());
     app.use(session({secret: 'retained-output-real-identity-fixture', resave: false, saveUninitialized: false,
-        store: userService.createSessionStore(AppDataSource.manager)}));
+        store: createSessionStore(AppDataSource.manager)}));
     app.use(flash());
 
     // Exercise the real identity operations and serialized database-backed Session.

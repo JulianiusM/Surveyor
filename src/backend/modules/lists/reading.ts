@@ -20,11 +20,12 @@ import type {Profile} from '../database/entities/user/Profile';
 import {APIError} from '../lib/errors';
 import {ApiProblem} from '../api/errors';
 import {comparisonToken} from '../api/transport';
-import {countListItems} from '../lib/util';
+import {countListItems} from '../lib/presentation/assignmentCounts';
 import {groupByUuid, isUuidIdentity, sameUuid, uuidKey} from '../../../common/lib/uuid';
 import {projectEntityHeader} from '../lib/presentation/entityCards';
-import * as packing from '../database/services/PackingService';
-import * as drivers from '../database/services/DriverService';
+import * as packing from '../database/services/lists/PackingService';
+import {getListSnapshotRoot} from '../database/services/lists/ListService';
+import * as drivers from '../database/services/lists/DriverService';
 import {readPermissionChildReadableEvent} from '../event/reading/discovery';
 import {permissionOperationAllowed, permissionReadAllows, preparedAccessSettingsHint, readPermissionSourceContext,
     withPermissionOperationActorRead, withPermissionResourceRead} from '../permissions/reading/reading';
@@ -65,7 +66,7 @@ export function permissionDriversCounterparts(viewerProfileId: string | null, dr
 export async function preparePermissionPackingContent(manager: EntityManager, context: PermissionReadContext): Promise<ListPermissionPresentation<'packing'>> {
 
     // Load the already admitted physical root and complete saved items/assignments on the same held snapshot.
-    const root = await packing.getPackingSnapshotRoot(manager, context.resource.resourceId);
+    const root = await getListSnapshotRoot('packing', context.resource.resourceId, manager);
     if (!root) throw new APIError('Resource not found', {}, 404);
     const source = await packing.getPackingSnapshotRows(manager, root.id);
     const assignments = groupByUuid(source.assignments, row => row.itemId);
@@ -102,7 +103,7 @@ export async function preparePermissionPackingContent(manager: EntityManager, co
 export async function preparePermissionDriversContent(manager: EntityManager, context: PermissionReadContext): Promise<ListPermissionPresentation<'drivers'>> {
 
     // Load complete saved offers/passengers from the already admitted root before deriving any counterpart exception.
-    const root = await drivers.getDriversSnapshotRoot(manager, context.resource.resourceId);
+    const root = await getListSnapshotRoot('drivers', context.resource.resourceId, manager);
     if (!root) throw new APIError('Resource not found', {}, 404);
     const source = await drivers.getDriversSnapshotRows(manager, root.id);
     const assignments = groupByUuid(source.assignments, row => row.itemId);

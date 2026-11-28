@@ -8,9 +8,9 @@
 
 import type {ListType, ListMembershipTransport, ListMembershipSnapshot, ListMembershipReference} from '../../../types/server/ListTypes';
 
-import {unassignPackingItem} from '../database/services/PackingService';
-import {unassignDriversItem} from '../database/services/DriverService';
-import {insertListAssignment} from '../database/services/ListService';
+import {unassignPackingItem} from '../database/services/lists/PackingService';
+import {unassignDriversItem} from '../database/services/lists/DriverService';
+import {insertListAssignment} from '../database/services/lists/ListService';
 import {ApiProblem} from '../api/errors';
 import {APIError} from '../lib/errors';
 import {sameUuid, uuidKey} from '../../../common/lib/uuid';

@@ -10,7 +10,7 @@ import type {EntityRouteView, GuestFlow, GuestFlowConfig, GuestFlowCreateEntry, 
     GuestFlowSchemas, GuestFlowParsedInput, GuestFlowDocumentEntryReader, GuestFlowOrganizerEntryReader,
     SurveyGuestTransport} from '../../types/server/GuestFlowTypes';
 import {Router, type Request} from 'express';
-import {getAccountPageEntry, registerGuestWithSession} from '../controller/userController';
+import {getAccountPageEntry, registerGuestWithSession} from '../controller/identity/authentication';
 import {safeFrontendReturn} from '../../common/lib/frontendIdentity';
 import {captureApiActor, captureApiSessionAdmission, prepareGuestIdentityReplies, requireApiContext} from '../modules/api/session';
 import type {ApiSessionAdmissionEvidence} from '../../types/server/ApiServerTypes';
@@ -22,9 +22,8 @@ import {
 } from '../modules/api/transport';
 import {asyncHandler} from '../modules/lib/transport/asyncHandler';
 import {prepareFileUploader, removeImage} from '../modules/lib/files/fileCommons';
-import {getResource} from '../modules/lib/util';
 import settings from '../modules/settings';
-import {renderFrontend} from '../modules/frontendRenderer';
+import {renderFrontend} from '../modules/frontend/renderer';
 import {applyPageEntry, bootstrap} from './frontendDocuments';
 import {createHeaderHandler, createPermissionHeaderHandler} from './entityHeaderDownloadHandler';
 import {paramHandler} from './paramHandler';
@@ -216,9 +215,17 @@ function createGuestFlowRouter<Type extends EntityType, Root extends EntityBase>
     // alone retains its existing preload; other features keep their own reads.
     paramHandler(config.parameter, router, config.document.preload ? config.loadRoot : undefined, config.entityType);
 
-    /** Packing retains its preloaded canonical ID; other documents retain requested addressing. */
+    /**
+     * Return the preloaded canonical Packing ID or the original route parameter for other flows.
+     * The parameter loader must have completed for preloaded flows. A missing preload remains an
+     * invariant failure because falling back to the request parameter could change addressed identity.
+     */
     function documentResourceId(request: Request): string {
-        return config.document.preload ? getResource(request, config.entityType).id : String(request.params[config.parameter]);
+        if (!config.document.preload) return String(request.params[config.parameter]);
+
+        // The parameter handler supplies the admitted row before the document handler runs.
+        const resource = request.resource?.[config.entityType];
+        return resource.id;
     }
 
     /** Admit the account before seeding feature form data in the shared Vue document. */

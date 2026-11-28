@@ -21,7 +21,7 @@ import {
 } from '../../src/backend/modules/identity/validation';
 import {
     projectProviderDisplayName
-} from '../../src/backend/modules/identity/authentication/oidc';
+} from '../../src/backend/modules/identity/authentication/oidcProvisioning';
 
 /** Restore wall-clock behavior after the expiry guard case, even when its assertions reject. */
 afterEach(() => vi.useRealTimers());

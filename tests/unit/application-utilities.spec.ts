@@ -19,19 +19,15 @@ import {
     invoiceCostTotals,
     toAmount
 } from '../../src/common/lib/invoiceCosts';
-import {
-    maskEmail,
-    projectEventParticipants,
-    resolveActorLabel,
-    countListItems,
-    sanitizeForEmail
-} from '../../src/backend/modules/lib/util';
+import {projectEventParticipants} from '../../src/backend/modules/lib/presentation/eventParticipants';
+import {countListItems} from '../../src/backend/modules/lib/presentation/assignmentCounts';
+import {resolveActorLabel} from '../../src/backend/modules/invoice/settlement/settlementEmail';
 import {createHourlyJob} from '../../src/backend/modules/lib/jobs';
 import {canonicalUuid, uuidKey, sameUuid, indexByUuid, groupByUuid, resolveUuidReferences, resolveCompleteUuidOrder} from '../../src/common/lib/uuid';
 import {
     DEFAULT_PERM, getInitialPerms, getPermMeta, getPresetMask, PERM, toMask, toMaskFromBodyValue,
 } from '../../src/backend/modules/lib/permissions';
-import type {DashboardEntities} from '../../src/types/server/UserTypes';
+import type {DashboardEntities} from '../../src/types/server/OverviewTypes';
 import {createEntityBase, createExpectedEntity} from '../factories/entitiesFactory';
 import {createDateTotalsCase} from '../factories/dateTotalsFactory';
 import {createProfileFixture, createUserFixture} from '../factories/unitEntityFactory';
@@ -518,11 +514,10 @@ describe('backend application behavior suite', () => {
     });
 
     /**
-     * Inspect the existing legacy bit catalogue, form parsers and metadata together with narrow mail/diagnostic text helpers.
-     * Frozen preset numbers and explicit key/label/string expectations remain independent from the production result.
-     * These checks activate no normalized permission consumer and establish no general mail-header or privacy security guarantee.
+     * Inspect the existing legacy bit catalogue, form parsers and metadata against frozen preset numbers and explicit keys and labels.
+     * These helpers support legacy comparison fixtures and activate no normalized permission consumer.
      */
-    describe('permissions and privacy-safe text', () => {
+    describe('legacy permission values', () => {
 
         /**
          * Ask the actual legacy initializer for Event creation permissions.
@@ -584,24 +579,6 @@ describe('backend application behavior suite', () => {
          */
         it('exposes permission metadata for the access-admin capability', () => {
             expect(getPermMeta()).toContainEqual({key: 'ACCESS_ADMIN', bit: PERM.ACCESS_ADMIN, label: 'Access Admin'});
-        });
-
-        /**
-         * Pass a literal ordinary email address through the actual diagnostic masking helper.
-         * Require the explicitly retained local/domain fragments and masking characters.
-         * The observation covers this supplied spelling and does not establish irreversible anonymization or disclosure authority.
-         */
-        it('masks email addresses before exposing them in logs or summaries', () => {
-            expect(maskEmail('camper@example.com')).toBe('ca***@e***.com');
-        });
-
-        /**
-         * Pass literal text containing a newline and a BCC-shaped suffix through the narrow email-text cleaner.
-         * Require the exact concatenated text after control removal, retaining the ordinary suffix characters.
-         * This demonstrates that supplied control cleanup without invoking a mailer or claiming general header-injection prevention.
-         */
-        it('removes control characters from email text before sending messages', () => {
-            expect(sanitizeForEmail('Hello\nBCC: attacker@example.com')).toBe('HelloBCC: attacker@example.com');
         });
     });
 });

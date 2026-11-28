@@ -6,6 +6,7 @@
  * Direct sessions/grants do not establish HTTP or login behavior.
  */
 
+import {updateRootHeader} from '../../src/backend/modules/database/services/EntityLifecycleService';
 import {
     quickAddSlot, addActivityRole, assignActivityAssignmentRole,
 } from '../../src/backend/modules/activity/participation/slots';
@@ -31,7 +32,7 @@ import {calculateBaselineRequirement} from '../../src/backend/modules/activity/p
 import {afterAll, afterEach, beforeAll, beforeEach, describe, expect, it} from 'vitest';
 import * as activityController from '../../src/backend/controller/activityController';
 
-import {withLockedPermissionWrite} from '../../src/backend/modules/database/services/EntityAdminService';
+import {withLockedPermissionWrite} from '../../src/backend/modules/database/services/permissions/EntityAdminService';
 import {writePermissionDecisions} from '../../src/backend/modules/permissions/management/policies';
 
 import {Profile} from '../../src/backend/modules/database/entities/user/Profile';
@@ -39,9 +40,9 @@ import {Profile} from '../../src/backend/modules/database/entities/user/Profile'
 import {ActivityAssignment} from '../../src/backend/modules/database/entities/activity/ActivityAssignment';
 import {ActivityPlanRequirement} from '../../src/backend/modules/database/entities/activity/ActivityPlanRequirement';
 import {AppDataSource} from '../../src/backend/modules/database/dataSource';
-import * as activityService from '../../src/backend/modules/database/services/ActivityService';
-import * as requirementService from '../../src/backend/modules/database/services/ActivityRequirementService';
-import * as recommendationService from '../../src/backend/modules/database/services/ActivityRecommendationService';
+import * as activityService from '../../src/backend/modules/database/services/activity/ActivityService';
+import * as requirementService from '../../src/backend/modules/database/services/activity/ActivityRequirementService';
+import * as recommendationService from '../../src/backend/modules/database/services/activity/ActivityRecommendationService';
 
 import {createStayRequirementSchedule} from '../factories/activityRequirementFactory';
 import {
@@ -303,11 +304,11 @@ describe('activity plan user stories', () => {
         {
 
             await activityController.updateDescription(planId, {description: 'Updated schedule'});
-            await activityService.updateHeaderImage(planId, 'activity-header.jpg');
+            await updateRootHeader('activity', planId, 'activity-header.jpg');
             expect(await activityService.getActivityPlanById(planId)).toMatchObject({description: 'Updated schedule', headerImg: 'activity-header.jpg'});
 
             // This reference owns no bytes. Clear it before the later actual root delete.
-            await activityService.updateHeaderImage(planId, null);
+            await updateRootHeader('activity', planId, null);
         }
         {
 

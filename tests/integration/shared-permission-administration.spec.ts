@@ -15,14 +15,14 @@ import {readPreparedEntityAccess, readPreparedPermissionPolicy, reviewPreparedEn
 import {captureApiSessionAdmission} from '../../src/backend/modules/api/session';
 import {readPermissionEventOrganizerEntry, readPermissionEventParticipantsView, readPermissionEventSettings} from '../../src/backend/modules/event/reading/reading';
 import {readPermissionActivitySettings} from '../../src/backend/modules/activity/reading/reading';
-import {readPermissionHeaderBaseline, savePermissionHeader} from '../../src/backend/modules/entityHeader';
+import {readPermissionHeaderBaseline, savePermissionHeader} from '../../src/backend/modules/entity/header';
 import {readPermissionListMetadata, readPermissionListSettings} from '../../src/backend/modules/lists/metadata';
 import {readPermissionListActionView, readPermissionListItemEditBaseline, readPermissionListOrderBaseline} from '../../src/backend/modules/lists/reading';
 import {setPermissionListSelfAssignment} from '../../src/backend/modules/lists/management/commands';
 import {createPermissionListItem, deletePermissionListAssignment, deletePermissionListItem,
     patchPermissionListItem, reorderPermissionListItems} from '../../src/backend/modules/lists/management/itemCommands';
 import {writePermissionDecisions} from '../../src/backend/modules/permissions/management/policies';
-import * as adminService from '../../src/backend/modules/database/services/EntityAdminService';
+import * as adminService from '../../src/backend/modules/database/services/permissions/EntityAdminService';
 import {AppDataSource} from '../../src/backend/modules/database/dataSource';
 import {PackingList} from '../../src/backend/modules/database/entities/packing/PackingList';
 import {PackingItem} from '../../src/backend/modules/database/entities/packing/PackingItem';

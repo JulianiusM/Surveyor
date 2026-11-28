@@ -10,7 +10,7 @@ import {ordinaryPermissionSession} from '../modules/permissions/reading/reading'
 import {createPreparedActivity, readPreparedCreationContext, readPreparedCreationEntry, readPreparedDuplicate} from '../controller/entity/creation';
 import * as controller from '../controller/activityController';
 
-import * as service from '../modules/database/services/ActivityService';
+import * as service from '../modules/database/services/activity/ActivityService';
 import type {ActivityPlan} from '../modules/database/entities/activity/ActivityPlan';
 import {createGuestFlow, guestFlowResponse} from '../middleware/guestFlowFactory';
 import {readPermissionActivitySlotActionView} from '../modules/activity/reading/reading';

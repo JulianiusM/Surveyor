@@ -17,7 +17,7 @@ import {requestLocale} from '../../../modules/lib/transport/http';
 import {
     executePreparedJson, prepareValidatedJson, sendPreparedJson, sendValidatedJson, validateOperationRequest,
 } from '../../../modules/api/transport';
-import {readOverview} from '../../../controller/userController';
+import {readOverview} from '../../../controller/overview';
 import {readPreparedPermissionOwnContributionPage} from '../../../controller/entity/access';
 import {setPermissionOverviewVisibility} from '../../../modules/overview/visibility';
 import {ApiProblem} from '../../../modules/api/errors';

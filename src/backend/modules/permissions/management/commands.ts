@@ -14,8 +14,8 @@ import {canonicalUuid, isUuidIdentity, uuidKey} from '../../../../common/lib/uui
 import {generateUniqueId} from '../../lib/identity/generation';
 import {ApiProblem} from '../../api/errors';
 import {ProfileReferenceScopeError} from '../../database/errors';
-import * as admin from '../../database/services/EntityAdminService';
-import * as storage from '../../database/services/PermissionStorageService';
+import * as admin from '../../database/services/permissions/EntityAdminService';
+import * as storage from '../../database/services/permissions/PermissionStorageService';
 import {assertProfileReferenceScope} from '../../database/services/UserService';
 import {assertPermissionPairs} from '../evaluation/resolution';
 import {assertPermissionGroupName} from './policies';

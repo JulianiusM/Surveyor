@@ -8,7 +8,7 @@ import {Router, type Request, type Response} from 'express';
 import {asyncHandler} from '../modules/lib/transport/asyncHandler';
 import {requestLocale} from '../modules/lib/transport/http';
 import {createTranslator} from '../../common/localization/translator';
-import {renderFrontend} from '../modules/frontendRenderer';
+import {renderFrontend} from '../modules/frontend/renderer';
 import {fetchHelpDoc, fetchHelpIndex, fetchHelpSearch, resolveHelpAssetSource} from '../controller/helpController';
 import {ExpectedError} from '../modules/lib/errors';
 import {resolveFrontendHelpQuery} from '../../common/lib/helpNavigation';

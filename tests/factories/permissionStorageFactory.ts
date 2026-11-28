@@ -10,7 +10,7 @@
 import type {PermissionResourceType, PermissionStoredDecision} from '../../src/types/server/PermissionTypes';
 
 import {compilePermissionPolicy} from '../../src/backend/modules/permissions/evaluation/compilation';
-import {permissionPreparedColumns} from '../../src/backend/modules/database/services/PermissionStorageService';
+import {permissionPreparedColumns} from '../../src/backend/modules/database/services/permissions/PermissionStorageService';
 
 /**
  * Prepare canonical/compiled inline policy columns for an explicitly supplied resource type and optional stored cells.

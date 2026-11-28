@@ -16,8 +16,8 @@ import type {PermissionPair, PermissionResourceReference} from '../../src/types/
 import type {ApiSessionAdmissionEvidence} from '../../src/types/server/ApiServerTypes';
 import type {TestIdentifierRow} from '../../src/types/tests/TestTypes';
 import type {Profile} from '../../src/backend/modules/database/entities/user/Profile';
-import * as activityService from '../../src/backend/modules/database/services/ActivityService';
-import * as adminService from '../../src/backend/modules/database/services/EntityAdminService';
+import * as activityService from '../../src/backend/modules/database/services/activity/ActivityService';
+import * as adminService from '../../src/backend/modules/database/services/permissions/EntityAdminService';
 import {writePermissionDecisions} from '../../src/backend/modules/permissions/management/policies';
 
 import * as surveyService from '../../src/backend/modules/database/services/SurveyService';

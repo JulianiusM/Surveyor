@@ -12,17 +12,17 @@ import type {TestVoidCallback, TestValueConsumer} from '../../src/types/tests/Te
 import type {TestPackingCoexistenceOnQuery, TestPackingCoexistenceMode} from '../../src/types/tests/TestDomainTypes';
 import type {EntityManager, Logger} from 'typeorm';
 import {captureApiSessionAdmission} from '../../src/backend/modules/api/session';
-import {getLockedListAssignment} from '../../src/backend/modules/database/services/ListService';
+import {getLockedListAssignment} from '../../src/backend/modules/database/services/lists/ListService';
 import {patchPermissionListItem} from '../../src/backend/modules/lists/management/itemCommands';
 import {readPermissionListItemEditBaseline} from '../../src/backend/modules/lists/reading';
 import {afterAll, afterEach, beforeAll, beforeEach, describe, expect, it} from 'vitest';
 import {randomUUID} from 'node:crypto';
-import * as packingController from '../../src/backend/controller/packingController';
+import * as packingController from '../../src/backend/controller/lists/packing';
 
 import {AppDataSource} from '../../src/backend/modules/database/dataSource';
 import {PackingAssignment} from '../../src/backend/modules/database/entities/packing/PackingAssignment';
 import {PackingList} from '../../src/backend/modules/database/entities/packing/PackingList';
-import * as packingService from '../../src/backend/modules/database/services/PackingService';
+import * as packingService from '../../src/backend/modules/database/services/lists/PackingService';
 import * as lifecycleService from '../../src/backend/modules/database/services/EntityLifecycleService';
 import {Profile} from '../../src/backend/modules/database/entities/user/Profile';
 import {createPackingListWithItem, persistIntegrationPermissionSession, persistIntegrationProfile} from '../keywords/coreDomainKeywords';

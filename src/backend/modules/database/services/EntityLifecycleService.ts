@@ -88,6 +88,16 @@ export async function getPreparedRootHeader(manager: EntityManager, ref: Archive
     return root.headerImg ?? null;
 }
 
+/**
+ * Persist the supplied header path on its root using the caller’s transaction or the ordinary default manager.
+ * Preserve the selected repository update and UUID normalization. The caller owns authorization, file cleanup
+ * and the distinction between a null reference and an omitted value.
+ */
+export async function updateRootHeader(type: EntityType, id: string, headerImg?: string | null,
+    manager: EntityManager = AppDataSource.manager): Promise<void> {
+    await getRootRepository(manager, type).update(canonicalUuid(id), {headerImg});
+}
+
 /** Load only ordinary root metadata after logical admission has supplied its actual physical key. */
 export async function getPreparedRootMetadata(manager: EntityManager, ref: ArchiveReference): Promise<Pick<BaseEntity, 'id' | 'title' | 'description'>> {
     const root = await getRootRepository(manager, ref.type).findOne({where: {id: Equal(ref.id)}, select: {id: true, title: true, description: true}});

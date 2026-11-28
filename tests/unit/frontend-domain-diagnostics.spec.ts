@@ -12,7 +12,7 @@ import type {TestValueFactory} from '../../src/types/tests/TestTypes';
 import type {ActivityPlan} from '../../src/backend/modules/database/entities/activity/ActivityPlan';
 import {quickAddSlot, addActivityRole} from '../../src/backend/modules/activity/participation/slots';
 import {describe, expect, it} from 'vitest';
-import {classifyArchiveCommandError} from '../../src/backend/modules/entityArchival';
+import {classifyArchiveCommandError} from '../../src/backend/modules/archive/lifecycle';
 import {APIError} from '../../src/backend/modules/lib/errors';
 import {ApiProblem} from '../../src/backend/modules/api/errors';
 import {classifyApiError, validatedProblemBody} from '../../src/backend/modules/api/problem';

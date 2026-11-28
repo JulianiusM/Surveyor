@@ -16,7 +16,7 @@ import {PermissionLinkPair} from '../../src/backend/modules/database/entities/pe
 import {PermissionLink} from '../../src/backend/modules/database/entities/permissions/PermissionLink';
 import {PermissionPersonalPolicy} from '../../src/backend/modules/database/entities/permissions/PermissionPersonalPolicy';
 import {getRootRepository} from '../../src/backend/modules/database/services/EntityLifecycleService';
-import {withLockedPermissionWrite} from '../../src/backend/modules/database/services/EntityAdminService';
+import {withLockedPermissionWrite} from '../../src/backend/modules/database/services/permissions/EntityAdminService';
 import {createProfile} from '../../src/backend/modules/database/services/UserService';
 import {captureApiSessionAdmission} from '../../src/backend/modules/api/session';
 import {rotateFrontendSessionContext} from '../../src/backend/modules/lib/identity/frontendSession';

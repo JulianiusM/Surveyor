@@ -21,7 +21,7 @@ import {Profile} from '../../src/backend/modules/database/entities/user/Profile'
 import {Session} from '../../src/backend/modules/database/entities/session/Session';
 import {createTranslator} from '../../src/common/localization/translator';
 import settings from '../../src/backend/modules/settings';
-import {initializeFrontendRenderer} from '../../src/backend/modules/frontendRenderer';
+import {initializeFrontendRenderer} from '../../src/backend/modules/frontend/renderer';
 import {decodeBootstrap} from '../../src/frontend/app/hydration/serializeBootstrap';
 import {
     createActivityPlanWithSlot, createDriversListWithItem, createIntegrationEvent, createPackingListWithItem,

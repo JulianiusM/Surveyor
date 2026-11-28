@@ -270,7 +270,7 @@ export type ListItemPatchContext<Type extends ListType> = ListDirectItemContexts
 
 /**
  * Run a supplied operation with the existing manager and current selected root, which may be absent.
- * The DBAL owns its actual root lock/transaction; the feature decides missing-root diagnostics, command admission and delegated reads/writes.
+ * The DBAL owns the caller's specified snapshot or root lock; the feature decides missing-root diagnostics and delegated operations.
  * Resolve Result or reject through that same scope without creating another transaction or treating a source row as authority.
  */
 export type ListRootAction<Type extends ListType, Result> = (manager: EntityManager, root: ListRootRows[Type] | null) => Promise<Result>;

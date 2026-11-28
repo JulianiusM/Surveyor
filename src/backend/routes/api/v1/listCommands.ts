@@ -4,10 +4,10 @@ import type {ListType, PermissionListMetadataBaseline, PreparedListMutationExecu
 import type {EntityCreationResultContract, EntityDescriptionBaselineContract, MutationResultContract} from '../../../../types/shared/ApiSchemas';
 
 import {Router} from 'express';
-import {deleteEntity as deleteDrivers} from '../../../controller/driversController';
-import {deleteEntity as deletePacking} from '../../../controller/packingController';
+import {deleteEntity as deleteDrivers} from '../../../controller/lists/drivers';
+import {deleteEntity as deletePacking} from '../../../controller/lists/packing';
 import {deletePreparedList} from '../../../controller/lists/commands';
-import {normalizeListMetadataPatch} from '../../../modules/entityProperties';
+import {normalizeListMetadataPatch} from '../../../modules/entity/properties';
 import {attachAssignRoutes} from '../../../middleware/assignFlowFactory';
 import {createEntityArchiveApiRouter, prepareArchivalAcknowledgement} from '../../../middleware/adminApiFactory';
 import {createEntityHeaderUpdateRouter} from '../../../middleware/entityHeaderUpdateHandler';
@@ -15,8 +15,8 @@ import {createGuestFlowGuestRouter, createPermissionCreationApiRouter, createPre
 import {ApiProblem} from '../../../modules/api/errors';
 import {captureApiSessionAdmission, requireApiContext} from '../../../modules/api/session';
 import {executePreparedJson, prepareValidatedJson, sendPreparedJson, sendValidatedJson, validateOperationRequest} from '../../../modules/api/transport';
-import {archivePermissionEntity, restorePermissionEntity} from '../../../modules/entityArchival';
-import {readPermissionHeaderBaseline, savePermissionHeader} from '../../../modules/entityHeader';
+import {archivePermissionEntity, restorePermissionEntity} from '../../../modules/archive/lifecycle';
+import {readPermissionHeaderBaseline, savePermissionHeader} from '../../../modules/entity/header';
 import {asyncHandler} from '../../../modules/lib/transport/asyncHandler';
 import {entityApiCollection} from '../../../modules/lib/presentation/entityCards';
 import {setPermissionListSelfAssignment} from '../../../modules/lists/management/commands';

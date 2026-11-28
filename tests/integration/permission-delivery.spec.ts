@@ -34,8 +34,9 @@ import {captureApiSessionAdmission} from '../../src/backend/modules/api/session'
 import {apiCompatibility} from '../../src/backend/modules/api/deployment';
 import {readFrontendSessionMetadata, rotateFrontendSessionContext} from '../../src/backend/modules/lib/identity/frontendSession';
 import {readPreparedPermissionOwnContributions} from '../../src/backend/controller/entity/access';
-import {readPreparedPermissionOwnInvoiceProof} from '../../src/backend/controller/eventPoolController';
-import {createGuest, createSessionStore} from '../../src/backend/modules/database/services/UserService';
+import {readPreparedPermissionOwnInvoiceProof} from '../../src/backend/controller/event/finance';
+import {createGuest} from '../../src/backend/modules/database/services/UserService';
+import {createSessionStore} from '../../src/backend/modules/database/services/identity/sessionStore';
 import type {DriversListViewContract, EventCreatedRegistrationLinkContract, EventParticipantsContract, EventRegistrationDateBaselineContract, EventThingsToDoContract, FinanceViewContract, IdentityResultContract,
     EventRegistrationReviewCommandContract, NormalizedPermissionAccessEditorContract, NormalizedPermissionChangeReviewContract,
     NormalizedPermissionOwnContributionsContract, NormalizedPermissionParticipantContributionsContract, NormalizedPermissionPolicyBaselineContract, OverviewRegionContract,
@@ -56,8 +57,8 @@ import {PermissionAcceptance} from '../../src/backend/modules/database/entities/
 import {PermissionLink} from '../../src/backend/modules/database/entities/permissions/PermissionLink';
 import {PermissionPersonalPolicy} from '../../src/backend/modules/database/entities/permissions/PermissionPersonalPolicy';
 import {getPreparedRootHeader, getRootRepository} from '../../src/backend/modules/database/services/EntityLifecycleService';
-import {withLockedPermissionWrite} from '../../src/backend/modules/database/services/EntityAdminService';
-import {readPermissionHeaderBaseline, savePermissionHeader} from '../../src/backend/modules/entityHeader';
+import {withLockedPermissionWrite} from '../../src/backend/modules/database/services/permissions/EntityAdminService';
+import {readPermissionHeaderBaseline, savePermissionHeader} from '../../src/backend/modules/entity/header';
 import {persistSession} from '../../src/backend/modules/lib/identity/session';
 import {asyncHandler} from '../../src/backend/modules/lib/transport/asyncHandler';
 import {writePermissionDecisions} from '../../src/backend/modules/permissions/management/policies';

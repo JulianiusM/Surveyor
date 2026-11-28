@@ -6,7 +6,7 @@ import {Router, type Request} from 'express';
 import type {PermissionLinkManagementView, PermissionResourceReference} from '../../../../types/server/PermissionTypes';
 import type {PermissionLinkGuestRegistrationInputContract} from '../../../../types/shared/ApiSchemas';
 import * as links from '../../../controller/entity/permissionLinks';
-import {registerGuestWithSession} from '../../../controller/userController';
+import {registerGuestWithSession} from '../../../controller/identity/authentication';
 import {getIdentityAdmission} from '../../../middleware/identityAdmission';
 import {captureApiSessionAdmission, prepareGuestIdentityReplies, requireApiContext} from '../../../modules/api/session';
 import {executePreparedJson, prepareValidatedJson, sendPreparedJson, sendValidatedJson, validateOperationRequest} from '../../../modules/api/transport';

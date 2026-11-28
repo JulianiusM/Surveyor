@@ -39,20 +39,20 @@ import type {
 import type {EntityManager, ObjectLiteral, SelectQueryBuilder} from 'typeorm';
 
 import {PermissionReadAdmissionError} from '../../database/errors';
-import {reservePermissionReadBatch} from '../../database/services/permissionReads/reading';
-import {withPermissionReadSnapshot} from '../../database/services/permissionReads/reading';
+import {reservePermissionReadBatch} from '../../database/services/permissions/reads/reading';
+import {withPermissionReadSnapshot} from '../../database/services/permissions/reads/reading';
 import {evaluatePermissionFacts, evaluatePermissionFactsBatch} from './evaluation';
 import {assertPermissionPairs, assertPermissionRecipient, capturePermissionRecipient, samePermissionPair} from './resolution';
 import {isIncompletePermissionSource, loadCompiledPermissionSources} from '../reading/sources';
 
 import settings from '../../settings';
-import {normalizePermissionResource} from '../../database/services/PermissionStorageService';
-import {readCompiledPermissionSources} from '../../database/services/PermissionSourceService';
+import {normalizePermissionResource} from '../../database/services/permissions/PermissionStorageService';
+import {readCompiledPermissionSources} from '../../database/services/permissions/PermissionSourceService';
 import {sameUuid} from '../../../../common/lib/uuid';
 import {createHourlyJob} from '../../lib/jobs';
 import {createPermissionPolicyCache, readPermissionCache} from '../reading/cache';
 import {authorizePermissionQuery, authorizePermissionQueryVariants} from '../reading/query';
-import {createPermissionQuery} from '../../database/services/PermissionQueryService';
+import {createPermissionQuery} from '../../database/services/permissions/PermissionQueryService';
 import {
     PERMISSION_MAX_COMPILED_BYTES, PERMISSION_RUNTIME_CATALOGUE_KEY, prepareCompiledPermissionMask,
     preparePermissionSelection, preparedSelectionAllows,

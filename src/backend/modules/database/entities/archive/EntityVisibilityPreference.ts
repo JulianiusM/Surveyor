@@ -13,7 +13,7 @@
  */
 
 import {UUID_COLUMN_OPTIONS} from '../../utils/uuidColumns';
-import type {StoredPersonalVisibility} from '../../../../../types/server/UserTypes';
+import type {StoredPersonalVisibility} from '../../../../../types/server/OverviewTypes';
 import {Column, Entity, Index, Unique} from 'typeorm';
 import type {EntityType} from '../../../../../types/shared/UtilityTypes';
 import {NumericProfileBase} from '../abstract/profiles';

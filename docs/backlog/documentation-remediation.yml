@@ -11,14 +11,14 @@ implementation_defects:
     owner: Overview persistence maintainers
     title: Repeated Overview visibility requests can fail on MySQL
     implementation_evidence:
-      - src/backend/modules/database/services/UserService.ts
-      - src/backend/modules/entityArchival.ts
+      - src/backend/modules/database/services/overview/OverviewService.ts
+      - src/backend/modules/overview/visibility.ts
       - tests/integration/packing-management-api.spec.ts
     evidence:
       - The existing mixed Overview scenario fails on MySQL during repeated private placement writes,
         with TypeORM reporting that its input entity has no ID during generated-value hydration.
       - The same complete file passes that scenario on MariaDB. The visibility writer, mapped entity
-        and scenario are unchanged by the current permission implementation.
+        and scenario were unchanged by the permission rework. The later owner extraction preserves the write.
       - Source tracing identifies the native upsert hydration branch as the probable cause;
         the MySQL result packet was not captured, so a zero generated ID remains an inference.
     closes_when:
@@ -37,7 +37,7 @@ findings:
     owner: Database migration maintainers
     title: Investigate migration-only setup and lossless upgrades, including historical Guest states
     implementation_evidence:
-      - docs/permission-rework/AUTHORIZATION.md
+      - docs/features/permissions/history/HISTORY.md
       - docs/UPGRADING.md
       - migrationDataSource.ts
       - src/backend/migrations/1794787200000-CanonicalUuidPermissionStorage.ts
@@ -67,8 +67,7 @@ findings:
       - src/backend/modules/permissions/catalogue/defaults.ts
       - src/backend/modules/event/management/metadata.ts
       - src/backend/modules/event/participation/registration.ts
-      - docs/permission-rework/AUTHORIZATION.md
-      - docs/permission-rework/CONVERSION_BASELINE.md
+      - docs/features/permissions/history/HISTORY.md
     evidence:
       - Event v054 selects 21 declarations, the Registration starter and the finite linked-tool
         inheritance selection. Prepared creation, Duplicate and recovery adopt the Registration starter.
@@ -92,7 +91,7 @@ findings:
     title: Define Finance-owned permission authority and resolve legacy organizer conversion
     implementation_evidence:
       - src/backend/modules/invoice/authority.ts
-      - src/backend/controller/eventPoolController.ts
+      - src/backend/controller/event/finance.ts
       - src/backend/modules/event/participation/registration.ts
       - src/backend/migrations/1795564800000-ConvertPermissions.ts
     evidence:
@@ -115,8 +114,8 @@ findings:
     owner: permission source and query maintainers
     title: Permission latency objective remains unmet despite improved admission
     implementation_evidence:
-      - src/backend/modules/database/services/EntityAdminService.ts
-      - docs/permission-rework/history/HISTORY.md
+      - src/backend/modules/database/services/permissions/EntityAdminService.ts
+      - docs/features/permissions/history/HISTORY.md
     evidence:
       - Both supported-engine cold baselines complete 800 of 1000 requests and return 200 controlled
         unavailable results; successful p99 is 7.856 seconds on MariaDB and 8.409 seconds on MySQL.
@@ -142,7 +141,7 @@ findings:
     title: MariaDB canonical UUID preflight scales poorly on clean predecessor graphs
     implementation_evidence:
       - src/backend/migrations/1794787200000-CanonicalUuidPermissionStorage.ts
-      - docs/permission-rework/history/HISTORY.md
+      - docs/features/permissions/history/HISTORY.md
     evidence:
       - Actual stopped-writer preparation on six-table disposable graphs took 444, 1788 and 39167 ms
         on MariaDB for 100, 1000 and 5000 rows per table; MySQL took 583, 775 and 885 ms.

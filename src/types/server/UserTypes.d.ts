@@ -1,16 +1,13 @@
 
 /**
- * Owns private identity-workflow, Overview-query and entity-card preparation contracts for server callers.
- * Wire card/region fields reuse canonical API definitions; actual retained-own relationship graphs,
- * raw ORM/query rows and retained document cards remain
- * separate from delivered projections. Identity callbacks carry staged Session or locked Profile evidence on the
- * existing transaction, while response/mail preparation and current-actor decisions stay with their feature owners.
- * These declarations add neither authority, a second Session store nor a public account/ORM representation.
+ * Owns private account, Guest and Profile workflow contracts and shared server card preparation facts.
+ * Identity callbacks carry staged Session or locked Profile evidence on the existing transaction. The feature
+ * owners prepare responses and mail, and decide current actor authority. Shared card facts reuse canonical
+ * API shapes where they cross the wire. These types supply no authority or public account representation.
  */
 
-import type {EntityCardContract, EntityAdministratorProfileOptionContract, NormalizedPermissionContributionRecordContract,
-    NormalizedPermissionOwnContributionQueryContract, OverviewRegionContract, ProfileMigrationTokenContract} from '../shared/ApiSchemas';
-import type {UtilityIdentityRow, EntityType} from '../shared/UtilityTypes';
+import type {EntityCardContract, EntityAdministratorProfileOptionContract, ProfileMigrationTokenContract} from '../shared/ApiSchemas';
+import type {EntityType} from '../shared/UtilityTypes';
 
 /*
  * Copyright 2026 Julian Malovanij
@@ -28,120 +25,19 @@ import type {UtilityIdentityRow, EntityType} from '../shared/UtilityTypes';
  * limitations under the License.
  */
 
-import type {SelectQueryBuilder, ObjectLiteral, QueryRunner, EntityManager} from 'typeorm';
+import type {QueryRunner, EntityManager} from 'typeorm';
 
 import type {RegistrationEmailDelivery} from './IdentityTypes';
-import type {ContributionPagePosition} from './FinanceContributionTypes';
 import type {PreparedIdentityEmail} from './EmailTypes';
-import type {PersonalVisibility, ArchivePresentation, ArchiveSnapshotEntry} from './ArchiveTypes';
+import type {PersonalVisibility, ArchivePresentation} from './ArchiveTypes';
 import type {Request} from 'express';
 
-import type {Survey} from '../../backend/modules/database/entities/surveys/Survey';
-import type {PackingList} from '../../backend/modules/database/entities/packing/PackingList';
-import type {ActivityPlan} from '../../backend/modules/database/entities/activity/ActivityPlan';
-import type {DriversList} from '../../backend/modules/database/entities/drivers/DriversList';
-import type {Event} from '../../backend/modules/database/entities/event/Event';
 import type {Guest} from '../../backend/modules/database/entities/user/Guest';
 import type {Session} from '../../backend/modules/database/entities/session/Session';
 import type {Profile} from '../../backend/modules/database/entities/user/Profile';
-import type {PackingAssignment} from '../../backend/modules/database/entities/packing/PackingAssignment';
-import type {DriversItem} from '../../backend/modules/database/entities/drivers/DriversItem';
-import type {ActivityAssignment} from '../../backend/modules/database/entities/activity/ActivityAssignment';
-import type {EventRegistration} from '../../backend/modules/database/entities/event/EventRegistration';
 
 /** Minimal account-only prefix result; no address, credential or loaded account object crosses this DBAL projection. */
 export type PermissionProfileCandidateSource = Pick<EntityAdministratorProfileOptionContract, 'profileId' | 'name' | 'username'>;
-
-/** Private actual relationship graphs for the nonfinancial retained-own component; no permission or disclosure inferred. */
-export interface ProfileContributionSources {
-    readonly packing: readonly PackingAssignment[];
-    readonly drivers: readonly DriversItem[];
-    readonly activity: readonly ActivityAssignment[];
-    readonly registrations: readonly EventRegistration[];
-}
-
-/** A seek position for one family of actual nonfinancial relationships on the current Profile. */
-export type ProfileContributionPosition = {readonly root?: string} & (
-    {readonly kind: 'packing' | 'drivers-passenger' | 'activity' | 'registrations'; readonly after?: number}
-    | {readonly kind: 'drivers-offer'; readonly after?: string});
-
-/** Exact title filter and optionally grouped source order for this own-record page. */
-export interface ProfileContributionPageFilter {
-    readonly q?: string;
-    readonly groupBy?: 'entity';
-    readonly archived?: NormalizedPermissionOwnContributionQueryContract['archived'];
-    readonly archiveEventRead?: SelectQueryBuilder<ObjectLiteral>;
-    readonly time?: 'timed' | 'untimed';
-    readonly eventPlacement?: ProfileContributionEventPlacement;
-}
-
-/** Reuse the ordinary main participation relation when selecting an Event section or standalone records. */
-export interface ProfileContributionEventPlacement {
-    readonly source: OverviewSource;
-    readonly eventId: string | null;
-}
-
-/** Resume one admitted Event by its displayed start day and exact identity. */
-export interface ProfileContributionEventAnchor {
-    readonly id: string;
-    readonly startDate: string;
-}
-
-/** An independently admitted Event for at least one filtered source family. */
-export interface ProfileContributionEventCandidate extends ProfileContributionEventAnchor {
-    readonly title: string;
-    readonly kind: ProfileContributionPosition['kind'] | 'finance';
-}
-
-/** One leg of a root-first seek can start at or strictly beyond the other leg's containing root. */
-export interface ProfileContributionRootBound {
-    readonly rootId: string;
-    readonly inclusive: boolean;
-}
-
-/** Exact key within one Drivers list, independent of whether this Profile offered or joined a ride. */
-export type ProfileGroupedDriversPosition = {readonly rootId: string} & (
-    {readonly kind: 'drivers-offer'; readonly id: string}
-    | {readonly kind: 'drivers-passenger'; readonly id: number}
-);
-
-/** Exact admitted source selection on the same snapshot before graph hydration. */
-export type ProfileContributionSelection =
-    | {readonly kind: ProfileContributionPosition['kind']; readonly ids: readonly (number | string)[]}
-    | {readonly kind: 'participant'; readonly registrationId: number};
-
-/** Raw relation keys from source-only seeks and Event child selection before feature admission. */
-export interface ProfileContributionSourceKey {
-    readonly id: string | number;
-    readonly rootId?: string;
-}
-
-/** Private seek position for the two source families that carry actual schedule dates. */
-export interface ProfileScheduledContributionPosition {
-    readonly kind: 'registrations' | 'activity';
-    readonly day: string;
-    readonly timeOrder: number;
-    readonly id: number;
-}
-
-/** Continue inside the dated Schedule or its following bounded undated entity cards. */
-export type ProfileScheduledCommitmentPagePosition =
-    | {readonly phase: 'dated'; readonly after: ProfileScheduledContributionPosition}
-    | {readonly phase: 'undated'; readonly position: ContributionPagePosition};
-
-/** Dated source window before the Schedule presenter appends any eligible undated groups. */
-export interface ProfileScheduledContributionWindow {
-    readonly records: NormalizedPermissionContributionRecordContract[];
-    readonly next?: ProfileScheduledContributionPosition;
-}
-
-/** Bounded source evidence with null day reserved for a defective containing relationship. */
-export interface ProfileScheduledContributionRow extends ProfileContributionSourceKey {
-    readonly day: string | null;
-    readonly timeOrder: string | number;
-}
-
-export type ProfileContributionResourceKey = {readonly id: string};
 
 /** Card appearance cannot infer private parent archival or lifecycle authority. */
 export type EntityCardAppearance = Partial<Pick<EntityCardContract, 'archived' | 'inheritedArchived' | 'automation'>>;
@@ -154,70 +50,6 @@ export interface EntityCardActions {
 /** The existing live card producer supplies complete archive and command context. */
 export type EntityCardWithActions = EntityCardContract
     & Required<Pick<EntityCardContract, 'archived' | 'inheritedArchived' | 'capabilities'>>;
-
-/** Actual wire card selection belongs to the source/admission owner. */
-export type OverviewWirePresentation = Pick<OverviewRegionContract, 'parent' | 'items'>;
-
-/** Preserve the actual supplied card context without intersecting two array method signatures. */
-export type OverviewRegionWithCards<Cards extends OverviewWirePresentation> =
-    Omit<OverviewRegionContract, 'parent' | 'items'> & Cards;
-
-/**
- * Flat Overview CTE definitions and captured parameters assembled by the database query owner.
- * Each named expression is either an ORM query or its generated fragment; consumers attach the same expressions
- * to their result builder because TypeORM does not support a builder containing nested CTEs. This is private query syntax, not a wire payload.
- */
-export interface OverviewSource {
-    expressions: {
-        alias: string;
-        query: SelectQueryBuilder<ObjectLiteral> | string;
-    }[];
-    parameters: ObjectLiteral;
-}
-
-/** Persisted overrides exclude the absence/default state returned by overview reads. */
-export type StoredPersonalVisibility = 'HIDDEN' | 'SHOWN';
-
-/**
- * Minimal selected root identity, optional parent and persisted personal override used during bounded Overview loading.
- * A null visibility means no stored override; it is not an instruction to hide the root or proof of read authority.
- * The owning query/mapper combines these facts with the page's lifecycle snapshot before choosing card placement.
- */
-export interface OverviewRootRow {
-    id: string;
-    type: EntityType;
-    eventId: string | null;
-    visibility: StoredPersonalVisibility | null;
-}
-
-/** Saved display fields loaded for selected Overview roots before private card construction and permitted output projection. */
-export interface OverviewDisplayRow {
-    id: string;
-    title: string;
-    description: string | null;
-    headerImg: string | null;
-    ownerId: string;
-}
-
-/** Per-kind Overview counts from the current query source; SQL driver numeric strings remain unnormalized here. */
-export interface OverviewTypeCount {
-    type: EntityType;
-    overviewHidden: number | string;
-    total: number | string;
-}
-
-/** Eligible linked-root counts grouped by Event for this collection/search, preserving the driver's string-or-number totals. */
-export interface OverviewChildCount {
-    eventId: string;
-    total: number | string;
-    matching: number | string;
-}
-
-/** Representative/search page totals read on the same Overview source, before the owning reader converts driver counts. */
-export type OverviewPageCounts = {
-    matchingTotal: number | string;
-    cardTotal: number | string;
-};
 
 /**
  * Process-local evidence for the exact Profile-reference scope held on one transaction runner.
@@ -285,15 +117,6 @@ export type OidcClaims = {
     groups?: string[];
 };
 
-/** Retained ORM-root collection shape for a dashboard; current bounded Overview reads use their separate query projections. */
-export type DashboardEntities = {
-    surveys: Survey[];
-    packingLists: PackingList[];
-    activityPlans: ActivityPlan[];
-    driversLists: DriversList[];
-    events: Event[];
-}
-
 /**
  * Private common root facts used by direct controllers, guest admission and card construction.
  * Keep owner and optional parent/image/content scalars without importing a full ORM entity into these consumers;
@@ -347,50 +170,6 @@ export type Entity = EntityBase & {
     /** Optional parent context is supplied only after checking the event's ACCESS_VIEW permission. */
     eventContext?: {title: string; url: string};
 }
-
-/** Canonical Overview collection vocabulary shared by query normalization, versioned delivery and document navigation. */
-export type OverviewCollection = OverviewRegionContract['collection'];
-
-/** Canonical Overview region vocabulary, kept identical across server query and browser region contracts. */
-export type OverviewRegion = OverviewRegionContract['region'];
-
-/** Validated navigation input. Page size and the acting profile are always server-owned. */
-export interface OverviewQuery {
-    collection: OverviewCollection;
-    region: OverviewRegion;
-    q: string;
-    type: EntityType | 'all';
-    page: number;
-    childPage: number;
-    eventId?: string;
-}
-
-/**
- * Bounded database read projection. Lifecycle and placement share the page's read snapshot;
- * parent context still requires controller authorization before any title/link is rendered.
- * Maps contain only returned roots and their necessary parent events, never the full overview.
- */
-export interface OverviewReadResult {
-    query: OverviewQuery;
-    items: Entity[];
-    event?: Entity;
-    collectionTotal: number;
-    hiddenTotal: number;
-    regionTotal: number;
-    matchingTotal: number;
-    cardTotal: number;
-    childTotal: number;
-    types: EntityType[];
-    pageSize: number;
-    archiveSnapshot: Map<string, ArchiveSnapshotEntry>;
-    visibility: Map<string, PersonalVisibility>;
-    contextEvents: Entity[];
-    accessEntries?: OverviewRegionContract['accessEntries'];
-    accessPagination?: OverviewRegionContract['accessPagination'];
-}
-
-/** Selected manager-only Overview identity and title, before prepared wire projection. */
-export type OverviewAccessEntryRow = Pick<OverviewDisplayRow, 'id' | 'title'> & {type: EntityType};
 
 /** Private Guest ORM record with its prepared recovery/entry link for existing mail rendering, never a public identity payload. */
 export type GuestLinkData = Guest & { link: string }

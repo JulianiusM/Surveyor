@@ -10,7 +10,7 @@
 import {readdir} from 'node:fs/promises';
 import path from 'node:path';
 import {pathToFileURL} from 'node:url';
-import {initializeFrontendRenderer} from '../../src/backend/modules/frontendRenderer';
+import {initializeFrontendRenderer} from '../../src/backend/modules/frontend/renderer';
 
 /**
  * Initialize the production SSR entry, then preload exactly one built lazy route module for each supplied chunk-name

@@ -34,14 +34,14 @@ import type {PermissionPreparedAssociationAction, PermissionPreparedAssociationE
 import {rewriteISOToZone, validateCalendarDate} from '../lib/calendar';
 import {sameUuid, uuidKey} from '../../../common/lib/uuid';
 import {APIError} from '../lib/errors';
-import {basicEntityPropertyRules} from '../entityProperties';
+import {basicEntityPropertyRules} from '../entity/properties';
 import type {EventPropertyPreparation} from '../../../types/server/EventTypes';
-import * as eventService from '../database/services/EventService';
+import * as eventService from '../database/services/event/EventService';
 import * as lifecycleService from '../database/services/EntityLifecycleService';
-import {clearPermissionAcceptedPairs} from '../database/services/PermissionStorageService';
-import {invalidateGeneratedRecommendations} from '../database/services/ActivityRecommendationService';
+import {clearPermissionAcceptedPairs} from '../database/services/permissions/PermissionStorageService';
+import {invalidateGeneratedRecommendations} from '../database/services/activity/ActivityRecommendationService';
 import {invalidateEventContext} from '../activity/allocation/autoAssignment';
-import {requireLockedArchiveRoot} from '../entityArchival';
+import {requireLockedArchiveRoot} from '../archive/lifecycle';
 
 import {comparisonToken, requireFieldComparison} from '../api/transport';
 import {
@@ -52,9 +52,9 @@ import {assertPermissionPairs, isMandatoryPermissionPair} from '../permissions/e
 import {readStoredPermissionPairs} from '../permissions/catalogue/catalogue';
 import {permissionPairKey} from '../../../common/lib/permissionIdentifiers';
 import {isUuidIdentity} from '../../../common/lib/uuid';
-import {readPermissionConnection} from '../database/services/EntityAdminService';
+import {readPermissionConnection} from '../database/services/permissions/EntityAdminService';
 import {readCurrentPermissionAcceptedPairs, readPermissionAcceptedPairsOnManager,
-    replacePermissionAcceptedPairs} from '../database/services/PermissionStorageService';
+    replacePermissionAcceptedPairs} from '../database/services/permissions/PermissionStorageService';
 import {getPreparedPermissionsOnManager} from '../permissions/evaluation/evaluator';
 import {preparedPermissionsAllow} from '../permissions/evaluation/compilation';
 import {withPermissionActorRead} from '../permissions/reading/reading';

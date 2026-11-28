@@ -34,10 +34,10 @@ import type {
 import {APIError} from '../../lib/errors';
 import {isUuidIdentity, sameUuid, uuidKey} from '../../../../common/lib/uuid';
 import {getProfilesByIds, getProfileReferences} from '../../database/services/UserService';
-import {readPermissionAccessOnManager} from '../../database/services/EntityAdminService';
+import {readPermissionAccessOnManager} from '../../database/services/permissions/EntityAdminService';
 import {resolveRootIdentityIds} from '../../database/services/EntityLifecycleService';
-import {normalizePermissionResource} from '../../database/services/PermissionStorageService';
-import {withPermissionReadSnapshot} from '../../database/services/permissionReads/reading';
+import {normalizePermissionResource} from '../../database/services/permissions/PermissionStorageService';
+import {withPermissionReadSnapshot} from '../../database/services/permissions/reads/reading';
 import {PERMISSION_MAX_COMPILED_BYTES} from '../evaluation/compilation';
 import {readStoredPermissionPairs} from '../catalogue/catalogue';
 import {capturePermissionRecipient} from '../evaluation/resolution';

@@ -7,7 +7,7 @@ status: current
 last-verified: 2026-11-24
 verification-baseline: docs-baseline-2026-09-06-d14
 verification-scope: mounted permission entry, Settings, Overview, Survey and temporary Finance ownership compared with release source
-source-anchors: package.json; src/backend/app.ts; src/backend/server.ts; src/backend/modules/frontendAssets.ts; src/backend/modules/frontendRenderer.ts; src/backend/modules/lists/metadata.ts; src/backend/modules/identity/; src/backend/middleware/identityAdmission.ts; src/backend/modules/lib/identity/session.ts; src/backend/modules/invoice/operations/state.ts; src/frontend/; src/backend/routes/; src/backend/controller/; src/backend/modules/database/; src/backend/modules/api/; contracts/api/v1/; src/common/locales/; scripts/generate-api.mjs; scripts/generate-locales.mjs; scripts/watch-frontend-inputs.mjs; vite.config.mts; vitest.config.mts; playwright.config.ts; playwright.frontend.config.ts; playwright.integration.config.ts; docs/decisions/DEC-006-FRONTEND-FRAMEWORK.md
+source-anchors: package.json; src/backend/app.ts; src/backend/server.ts; src/backend/modules/frontend/assets.ts; src/backend/modules/frontend/renderer.ts; src/backend/modules/lists/metadata.ts; src/backend/modules/identity/; src/backend/middleware/identityAdmission.ts; src/backend/modules/lib/identity/session.ts; src/backend/modules/invoice/operations/state.ts; src/frontend/; src/backend/routes/; src/backend/controller/; src/backend/modules/database/; src/backend/modules/api/; contracts/api/v1/; src/common/locales/; scripts/generate-api.mjs; scripts/generate-locales.mjs; scripts/watch-frontend-inputs.mjs; vite.config.mts; vitest.config.mts; playwright.config.ts; playwright.frontend.config.ts; playwright.integration.config.ts; docs/decisions/DEC-006-FRONTEND-FRAMEWORK.md
 next-review: architecture-or-help-delivery-change
 -->
 
@@ -22,6 +22,9 @@ The [architecture diagram reference](features/architecture/README.md) provides t
 sequence, state, deployment and build views. Its [Mermaid diagrams](features/architecture/DIAGRAMS.md) are the
 editable source for the visual reference. Implementation work is tracked separately in the
 [remediation backlog](backlog/documentation-remediation.yml).
+
+The [frontend](features/frontend/concept/README.md), [permission](features/permissions/concept/README.md) and
+[Overview](features/overview/concept/README.md) concepts preserve each design and its amendments.
 
 ## System context
 
@@ -238,16 +241,16 @@ baselines and writes key typed root/Profile UUID components through the shared u
 and opaque comparison evidence retain their exact semantics.
 
 `modules/api/transport.ts` owns comparison evidence. The normalized permission catalogue declares capability,
-responsibility and operation bindings. `modules/entityArchival.ts` owns lifecycle presentation, commands and
+responsibility and operation bindings. `modules/archive/lifecycle.ts` owns lifecycle presentation, commands and
 automatic archival. Legacy permission modules remain available to retained predecessor comparisons.
-Pure participant projections live in `modules/lib/util.ts`, while card and header projections share
+Pure participant projections live in `modules/lib/presentation/eventParticipants.ts`, while card and header projections share
 `modules/lib/presentation/entityCards.ts`. Event and Overview supply their own admission and ownership decisions.
 Event PDF composition belongs to `modules/event/reading/exports.ts`; controllers supply admitted data and
 `modules/lib/files/pdf.ts` supplies shared primitives.
 
-`controller/lists/reading.ts` also supplies Packing/Drivers item-editor baselines, header-only comparison evidence
-and separately admitted header paths. Public method-only editors acquire no new profile requirement. Feature row/field
-policy and snapshot callbacks remain explicit, and header writers receive no protected bytes or path. Shared counters
+`modules/lists/reading.ts` supplies Packing and Drivers item-editor baselines. `modules/entity/header.ts` owns
+header-only comparison, and `middleware/entityHeaderDownloadHandler.ts` coordinates admitted file delivery. The list
+editors keep their existing method admission and feature-specific row policies. Shared counters
 consume each feature's eligible rows; Packing's Everyone exclusion and Drivers' passenger meaning remain feature policy.
 The Event linkage owner resolves navigation from an already loaded parent and the caller's optional snapshot manager.
 
@@ -257,7 +260,7 @@ direct changes keep root-only locking and captured association checks; versioned
 and current authority. Drivers' optional response preparation stays inside its transaction; Packing retains its existing
 delivery timing. Their existing DBAL services still own persistence, and shared contexts live in `ListMetadataTypes.d.ts`.
 
-`modules/lib/identity/uuid.ts` owns backend UUID identity keys, comparison, indexing, grouping and reference
+`src/common/lib/uuid.ts` owns backend UUID identity keys, comparison, indexing, grouping and reference
 resolution. Controllers, permission and lifecycle owners, and Activity calculation/job boundaries consume that single
 implementation. Lookup keys identify equivalent UUID spellings; resolved rows retain their stored IDs for writes
 and presentation. Numeric identifiers and opaque security evidence keep their existing semantics. Feature owners
@@ -369,7 +372,7 @@ Surveyor separates an authentication record from the profile acting in the appli
 
 A local `User` can own several `Profile` records. Local registration creates an inactive account, sends an activation token by email, and requires activation before login. Password reset also uses email tokens.
 
-OIDC protocol exchange lives in `src/backend/modules/oidc.ts`; the user controller completes local identity:
+OIDC protocol exchange lives in `src/backend/modules/identity/authentication/oidcProtocol.ts`. The identity authentication controller completes local identity.
 
 1. Discover the provider with `openid-client`.
 2. Generate PKCE material and state for each authorization request; use a nonce when provider metadata requires the compatibility path.
@@ -416,7 +419,8 @@ A guest has a private link token and one associated profile. Optional email enab
 The session stores either a full user or guest authentication object plus the active `profile`. Ownership, participation, assignments, display names, permissions, and dashboard membership are evaluated against that profile. Maintainer changes must not substitute account IDs where a profile ID is required.
 
 Sessions are stored in MariaDB through the `Session` entity. They expire after one day in both cookie and store configuration and are revalidated against current account/profile state on each request.
-The shared store factory preserves soft deletion and reports successful destruction only after every requested deletion
+`modules/database/services/identity/sessionStore.ts` binds the Session store to the caller's manager. It preserves
+soft deletion and reports successful destruction only after every requested deletion
 fulfills. A failure reaches the completion callback once; ordinary logout retains its existing behavior.
 
 ## Authorization architecture
@@ -438,7 +442,7 @@ The [permission reference](PERMISSIONS_REFERENCE.md) describes resolution, stora
 
 Surveys primarily coordinate recurring monthly patterns represented by weekday plus first/second/third/fourth/last occurrence. Profiles submit Yes/Maybe/No answers. Every admitted participant may add a combination. Survey participation is link-based and survey-specific; there is no general permission matrix or event linkage.
 
-The existing Survey controller owns request admission and response projection. `modules/survey.ts` owns combination
+The existing Survey controller owns request admission and response projection. `modules/survey/commands.ts` owns combination
 rules and ballot replacement through `SurveyService`; replacement retains its existing delete-then-save persistence
 boundary rather than introducing a stronger transaction or automatic replay.
 
@@ -446,7 +450,7 @@ boundary rather than introducing a stronger transaction or automatic replay.
 
 Events own date boundaries, capacity, registration/deadline policy, dietary data, participants, linked activity/packing/drivers resources, and invoice pools. Invoice pools coordinate accepted costs, participant factors, takeovers, signed adjustments, shares, and recorded settlements. Read-only previews share the calculation logic with transactional recalculation. Closed-pool edits mark the saved calculation stale while payment recording remains available; recalculation carries previous payments/refunds as credits against new balances. Revision checks protect previews against concurrent input or settlement changes. Calculation snapshots support rollback of pool-local inputs without rewriting payment records or external event/invoice data. Configurable calculation notifications and later settlement emails use saved payment states. Proof files live on the filesystem while records and review history live in MariaDB. See [Development Guide](DEVELOPMENT.md#invoice-pool-calculation-and-saved-changes) for the arithmetic and rollback contract.
 
-`eventPoolController.ts` orchestrates the invoice business modules in `src/backend/modules/invoice/`, including calculation,
+`controller/event/finance.ts` orchestrates the invoice business modules in `src/backend/modules/invoice/`, including calculation,
 locked pool/invoice/coverage operations, request normalization, notifications, presentation, exports, and proof retention.
 The existing `EventInvoiceService.ts` remains pure DBAL. Shared type-only contracts live in
 `src/types/server/InvoicePoolTypes.d.ts`; no forwarding or barrel exports bridge old and new paths.
@@ -651,7 +655,7 @@ without those options retain their established message layout.
 ### Request-local rendering and initialization
 
 `src/frontend/app/createApp.ts` constructs the same Vue tree for server rendering and browser hydration.
-`src/backend/modules/frontendRenderer.ts` is the existing Express renderer owner; it supplies authorized bootstrap data
+`src/backend/modules/frontend/renderer.ts` is the existing Express renderer owner; it supplies authorized bootstrap data
 and coherent built manifest assets without making HTTP calls to its own application. Each request owns its app,
 router, QueryClient, locale instance and bootstrap. Private state never lives in a module singleton or persisted cache.
 
@@ -979,12 +983,14 @@ grid represents an eligible linked plan or list through its event card only when
 the same collection and region. Otherwise the child remains an ordinary card. A personal visibility preference
 applies to its exact resource. A connected child qualifies independently for ordinary participation or Access management.
 
-`UserService.getPermissionOverviewPages` composes membership and normalized management queries through native TypeORM CTE builders
+`OverviewService.getPermissionOverviewPages` composes membership and normalized management queries through native TypeORM CTE builders
 and ORM-generated UNION branches with distinct parameter namespaces. It
 applies lifecycle and personal placement, matches filters, maps children to eligible parent cards, and pages the
-combined set before returning card data. Counts distinguish underlying entities from displayed cards. A
-`REPEATABLE READ` snapshot covers page selection, totals, placement, and lifecycle inputs; the controller reuses that
-snapshot for archival presentation and batches permission checks for actions and optional fallback parent context.
+combined set before returning private rows, counts and lifecycle inputs. Counts distinguish underlying entities from
+displayed cards. Permission delivery owns the `REPEATABLE READ` actor snapshot and uses it for page selection,
+archival presentation, and batched action and parent-context checks. The controller passes normalized navigation
+and selects the requested result. Retained contribution DBAL shares the Event placement query and supplies
+saved relationship facts to Overview, permission inspection and review.
 A fallback Event title and link require that Event’s own normalized Read.
 
 Existing Overview adapters share controller normalization and these service reads. The versioned projection supplies
@@ -1017,7 +1023,7 @@ The frontend feedback owner supplies notice lifetime; existing backend/domain/ca
 Logo/favicon image assets and third-party Bootstrap/icons retain their real consumers independently of application
 presentation code. Express-hosted Vite middleware supplies development HMR; production uses coherent built artifacts.
 
-The backend-owned `frontendBoundary.ts` applies one explicit public-file inventory to development HTTP delivery and
+`modules/frontend/boundary.ts` applies one explicit public-file inventory to development HTTP delivery and
 the client module graph. Private backend files, SSR entry code, declarations, raw catalogs and repository files are
 not development assets, including through raw-file queries or filesystem aliases. Resolved filesystem ownership
 also rejects symlinks to private files. Dependencies are served only as the actual optimized browser graph, the
@@ -1038,11 +1044,14 @@ The implementation keeps these responsibilities separate:
 |---|---|
 | `modules/archive/policy.ts` | Pure UTC cutoff, effective-state, and personal-placement rules. |
 | `database/services/EntityLifecycleService.ts` | Root and parent reads, coherent raw snapshots, lifecycle writes, conditional automatic updates, and transaction locks. |
-| Existing `database/services/UserService.ts` and feature services | Visibility preference persistence, membership queries, and bounded overview queries; feature services own the shared SQL membership predicates. |
-| Feature controllers, `controller/lists/reading.ts` and versioned adapters | Lifecycle command entry points, authorized list settings presentation and generated API transport through the lifecycle business owner. |
-| Existing `controller/userController.ts` | Personal visibility input admission/completion, overview navigation normalization and bounded presentation. |
-| `modules/entityArchival.ts` | Locked personal-visibility membership/write decisions, lifecycle validation/authorization, effective-state and scheduling projection, presentation capabilities, independent startup/hourly scheduling and local overlap prevention. |
+| `database/services/overview/OverviewService.ts` and feature services | Visibility preference persistence, membership queries, and bounded Overview queries. Feature services own the shared SQL membership predicates. |
+| Feature controllers, `modules/lists/reading.ts` and versioned adapters | Lifecycle command entry points, authorized list settings presentation and generated API transport through the lifecycle business owner. |
+| `controller/overview.ts`, `routes/api/v1/overview.ts`, and `modules/overview/visibility.ts` | Overview page request normalization, versioned Session admission and HTTP delivery, and the locked personal-visibility decision. |
+| `modules/archive/lifecycle.ts` | Archive and restore admission, effective-state and scheduling projection, presentation capabilities, and process-local startup and periodic archival. |
 | App-owned lifecycle/card controls and feature query owners | Server-calculated state, bounded navigation, explicit commands and authorized refresh after success. |
+
+The [Overview ownership amendment](decisions/DEC-007-APPLICATION-ARCHITECTURE-REMEDIATION.md#overview-ownership-amendment-2026-11-28)
+records these boundaries and retains the original personal-visibility ownership decision in its historical scope.
 
 Overview membership is discovered before archival placement. Direct and parent state are resolved once per distinct reference in a `REPEATABLE READ` snapshot and reused across participation/administration cards. Personal `hidden` and `shown` overrides belong to the active profile; no preference means default placement. They never enter shared entity serialization or the event's **Things to do** filtering. Creation and settings event pickers include authorized historical and archived events by default, with explicit date, archive, period, and registration-deadline filters.
 

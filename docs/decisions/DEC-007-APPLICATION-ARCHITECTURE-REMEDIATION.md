@@ -251,3 +251,28 @@ The 28 October completed-frontend-cutover decision requires current-source revie
 comparison. It does not assert every later subsystem has completed migration or prohibit genuinely relevant
 historical migration evidence. The profile's source/decision chronology is consolidated at the current repair's
 existing history owner with recoverable original source provenance; none of these choices is execution evidence.
+
+## Overview ownership amendment (2026-11-28)
+
+The maintainer approved R1, R2 and R3 from the preceding repository-cleanup review. These identifiers refer
+to that review's three independent ownership decisions.
+
+| Approval | Current owner and scope |
+|---|---|
+| R1 | `OverviewService` owns bounded Overview discovery, membership and private visibility persistence, including the existing contribution Event placement query. Feature membership queries and shared lifecycle DBAL remain dependencies. Preserve the existing statements, managers, snapshot and write order. |
+| R2 | `controller/overview.ts` owns normalization and view selection for `GET /api/v1/overview`. The versioned route retains request validation, Session admission and HTTP delivery. |
+| R3 | For the mounted `PUT` preference command, the versioned Overview route owns Session admission and response preparation and delivery. `modules/overview/visibility.ts` owns the locked membership and preference decision, and the Overview service persists the preference. Preserve the target lock, private scope, and response preparation before commit. |
+
+R3 supersedes the October 29 convention owner assignment for the mounted preference command prospectively.
+The original assignment remains recorded above. The November 24–25 cutover mounted the current split before
+this explicit ownership approval. The amendment records the approved boundaries for future work and preserves
+the original implementation and review history.
+
+## Session store ownership amendment (2026-11-28)
+
+The maintainer approved S1 from the Overview follow-up review. The repository-backed factory and its renewal
+and destruction callbacks belong to `src/backend/modules/database/services/identity/sessionStore.ts`.
+Express bootstrap, API Session admission and identity completion import the factory directly and supply their
+existing managers. The amendment preserves the store configuration, expiry-only renewal, awaited soft deletion
+and callback behavior recorded above. `UserService` retains Session transactions and Session-first Profile lock
+coordination. This approval changes the factory's placement.

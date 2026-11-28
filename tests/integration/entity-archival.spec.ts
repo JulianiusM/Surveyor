@@ -7,7 +7,7 @@
  */
 import {generateUniqueId} from '../../src/backend/modules/lib/identity/generation';
 import type {OverviewVisibilityResultContract} from '../../src/types/shared/ApiSchemas';
-import type {OverviewCollection, OverviewQuery} from '../../src/types/server/UserTypes';
+import type {OverviewCollection, OverviewQuery} from '../../src/types/server/OverviewTypes';
 import type {EntityArchivalCountPrimaryLockWaitersInfo} from '../../src/types/tests/TestDomainTypes';
 import type {Request} from 'express';
 import type {ArchiveReference, PersonalVisibility} from '../../src/types/server/ArchiveTypes';
@@ -19,10 +19,10 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import {afterAll, beforeAll, beforeEach, describe, expect, it, afterEach} from 'vitest';
-import * as eventController from '../../src/backend/controller/eventController';
-import {readOverview} from '../../src/backend/controller/userController';
+import * as eventController from '../../src/backend/controller/event/event';
+import {readOverview} from '../../src/backend/controller/overview';
 import {readPermissionEventSettings} from '../../src/backend/modules/event/reading/reading';
-import * as entityArchival from '../../src/backend/modules/entityArchival';
+import * as entityArchival from '../../src/backend/modules/archive/lifecycle';
 import {readPermissionActivitySettings} from '../../src/backend/modules/activity/reading/reading';
 import * as surveyApi from '../../src/backend/controller/surveyController';
 import {readPermissionListSettings} from '../../src/backend/modules/lists/metadata';
@@ -44,14 +44,16 @@ import {EventInvoiceShare} from '../../src/backend/modules/database/entities/eve
 import {PermissionAudiencePolicy} from '../../src/backend/modules/database/entities/permissions/PermissionAudiencePolicy';
 import {PermissionPersonalPolicy} from '../../src/backend/modules/database/entities/permissions/PermissionPersonalPolicy';
 import {Profile} from '../../src/backend/modules/database/entities/user/Profile';
-import * as activityService from '../../src/backend/modules/database/services/ActivityService';
-import * as driverService from '../../src/backend/modules/database/services/DriverService';
-import * as adminService from '../../src/backend/modules/database/services/EntityAdminService';
-import {getRootRepository} from '../../src/backend/modules/database/services/EntityLifecycleService';
-import * as eventService from '../../src/backend/modules/database/services/EventService';
-import * as packingService from '../../src/backend/modules/database/services/PackingService';
+import * as activityService from '../../src/backend/modules/database/services/activity/ActivityService';
+import * as driverService from '../../src/backend/modules/database/services/lists/DriverService';
+import {getListSnapshotRoot} from '../../src/backend/modules/database/services/lists/ListService';
+import * as adminService from '../../src/backend/modules/database/services/permissions/EntityAdminService';
+import {getRootRepository, updateRootHeader} from '../../src/backend/modules/database/services/EntityLifecycleService';
+import * as eventService from '../../src/backend/modules/database/services/event/EventService';
+import * as packingService from '../../src/backend/modules/database/services/lists/PackingService';
 import * as surveyService from '../../src/backend/modules/database/services/SurveyService';
 import * as userService from '../../src/backend/modules/database/services/UserService';
+import {getVisibilityPreferences} from '../../src/backend/modules/database/services/overview/OverviewService';
 import {rotateFrontendSessionContext} from '../../src/backend/modules/lib/identity/frontendSession';
 import {persistSession} from '../../src/backend/modules/lib/identity/session';
 import {setPermissionOverviewVisibility} from '../../src/backend/modules/overview/visibility';
@@ -134,8 +136,8 @@ async function createLifecycleRoot(type: EntityType): Promise<ArchiveReference> 
 
 const standaloneDeletion = {
     activity: {load: activityService.getActivityPlanById, remove: activityService.deleteActivityPlan},
-    packing: {load: packingService.getPackingListById, remove: packingService.deletePackingList},
-    drivers: {load: driverService.getDriversListById, remove: driverService.deleteDriversList},
+    packing: {load: (id: string) => getListSnapshotRoot('packing', id), remove: packingService.deletePackingList},
+    drivers: {load: (id: string) => getListSnapshotRoot('drivers', id), remove: driverService.deleteDriversList},
     survey: {load: surveyService.getSurveyById, remove: surveyService.deleteSurvey},
 };
 
@@ -532,7 +534,7 @@ describe('authoritative archival and personal overview visibility', () => {
         expect(await card(owner, event)).toMatchObject({visibility: 'shown', overviewHidden: false, archived: true});
 
         await saveOverviewVisibilityForProfile(alias, 'default', owner);
-        expect(await userService.getVisibilityPreferences(owner.id, [event])).toEqual(new Map());
+        expect(await getVisibilityPreferences(owner.id, [event])).toEqual(new Map());
         expect(await card(owner, event)).toMatchObject({visibility: 'default', overviewHidden: true});
     }));
 
@@ -552,7 +554,7 @@ describe('authoritative archival and personal overview visibility', () => {
         } finally {
             await policies.update(saved.id, {policyData: saved.policyData});
         }
-        expect(await userService.getVisibilityPreferences(participant.id, [event])).toEqual(new Map([[archiveKey(event), 'shown']]));
+        expect(await getVisibilityPreferences(participant.id, [event])).toEqual(new Map([[archiveKey(event), 'shown']]));
         expect(await card(participant, event, 'participant')).toMatchObject({visibility: 'shown', overviewHidden: false});
     }));
 
@@ -591,7 +593,7 @@ describe('authoritative archival and personal overview visibility', () => {
         await persistSession(request.session);
         await expect(setPermissionOverviewVisibility(event, {visibility: 'hidden'}, stale))
             .rejects.toMatchObject({status: 409, code: 'SESSION_CONTEXT_CHANGED'});
-        expect(await userService.getVisibilityPreferences(owner.id, [event])).toEqual(new Map([[archiveKey(event), 'shown']]));
+        expect(await getVisibilityPreferences(owner.id, [event])).toEqual(new Map([[archiveKey(event), 'shown']]));
         expect(await card(owner, event)).toMatchObject({visibility: 'shown', overviewHidden: false});
     }));
 
@@ -620,7 +622,7 @@ describe('authoritative archival and personal overview visibility', () => {
         }
         await saveOverviewVisibilityForProfile(event, 'default', owner, prepareResponse);
         if (!prepared) throw new Error('Visibility completion was not prepared');
-        expect(await userService.getVisibilityPreferences(owner.id, [event])).toEqual(new Map());
+        expect(await getVisibilityPreferences(owner.id, [event])).toEqual(new Map());
 
         // A later shared restoration or request actor cannot change the already
         // prepared completion, trigger another projection or reopen the command.
@@ -650,7 +652,7 @@ describe('authoritative archival and personal overview visibility', () => {
         expect(await card(transferred, event, 'participant')).toMatchObject({overviewHidden: true, visibility: 'hidden'});
         await userService.removeProfileFromOwner(transferred.id);
         await expect(card(transferred, event, 'participant')).rejects.toMatchObject({status: 403});
-        expect(await userService.getVisibilityPreferences(transferred.id, [event])).toEqual(new Map([[archiveKey(event), 'hidden']]));
+        expect(await getVisibilityPreferences(transferred.id, [event])).toEqual(new Map([[archiveKey(event), 'hidden']]));
     }));
 
     /**
@@ -705,7 +707,7 @@ describe('authoritative archival and personal overview visibility', () => {
         const headerPath = path.join(temporaryDirectory, 'event-header.png');
         await fs.writeFile(proofPath, '%PDF-1.4 archival proof');
         await fs.writeFile(headerPath, 'archival header fixture');
-        await eventService.updateHeaderImage(event.id, headerPath);
+        await updateRootHeader('event', event.id, headerPath);
         const pool = await AppDataSource.getRepository(EventInvoicePool).save({id: generateUniqueId(),
             event: {id: event.id}, name: 'Closed shared costs', status: 'CLOSED', totalAmount: 25, invoiceAmount: 25,
         });
@@ -829,11 +831,11 @@ describe('authoritative archival and personal overview visibility', () => {
         await setPermissionOverviewVisibility(child, {visibility: 'shown'}, admission);
         await entityArchival.archivePermissionEntity(event, admission);
         expect(await eventService.getEventById(event.id)).not.toBeNull();
-        expect(await packingService.getPackingListById(child.id)).not.toBeNull();
+        expect(await getListSnapshotRoot('packing', child.id)).not.toBeNull();
         await eventService.deleteEvent(event.id);
         expect(await eventService.getEventById(event.id)).toBeNull();
         expect(await card(admission, event)).toBeUndefined();
-        expect(await packingService.getPackingListById(child.id)).toBeNull();
+        expect(await getListSnapshotRoot('packing', child.id)).toBeNull();
         expect(await card(admission, child)).toBeUndefined();
 
         // Stored preferences are not an entity inventory. They cannot restore a deleted
@@ -881,7 +883,7 @@ describe('authoritative archival and personal overview visibility', () => {
             expect(await load(ref.id)).not.toBeNull();
             await restoreAsOwner(ref);
             expect(await load(ref.id)).not.toBeNull();
-            expect(await userService.getVisibilityPreferences(owner.id, [ref])).toEqual(new Map([[archiveKey(ref), 'hidden']]));
+            expect(await getVisibilityPreferences(owner.id, [ref])).toEqual(new Map([[archiveKey(ref), 'hidden']]));
 
             await remove(ref.id);
             expect(await load(ref.id)).toBeNull();
@@ -928,8 +930,8 @@ describe('authoritative archival and personal overview visibility', () => {
                 finally { waiting.stop(); }
             }
         }
-        expect(await userService.getVisibilityPreferences(owner.id, [event, child])).toEqual(new Map());
-        expect(await driverService.getDriversListById(child.id)).toBeNull();
+        expect(await getVisibilityPreferences(owner.id, [event, child])).toEqual(new Map());
+        expect(await getListSnapshotRoot('drivers', child.id)).toBeNull();
         expect(await card(owner, child)).toBeUndefined();
     }));
 });

@@ -9,7 +9,7 @@
  */
 
 import {describe, expect, it} from 'vitest';
-import {coerceLimit, SQL_ALLOW_LIST} from '../../src/backend/modules/lib/util';
+import {coerceLimit, SQL_ALLOW_LIST} from '../../src/backend/modules/permissions/management/candidateQuery';
 import {createQueryLimitCase} from '../factories/queryLimitFactory';
 
 /**

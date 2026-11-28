@@ -6,7 +6,8 @@
  */
 import type {EntityManager} from 'typeorm';
 import type {ProfileMigrationReview} from '../../../../types/server/IdentityTypes';
-import type {ProfileReferenceFact, ProfileContributionSources} from '../../../../types/server/UserTypes';
+import type {ProfileReferenceFact} from '../../../../types/server/UserTypes';
+import type {ProfileContributionSources} from '../../../../types/server/ContributionTypes';
 import type {
     CompiledPermissionFrame, PermissionAuthorityContext, PermissionCompiledInputStorage,
     PermissionCompiledPolicySource, PermissionCompiledSourceStorage, PermissionPair, PermissionPairResult,
@@ -21,8 +22,9 @@ import {sameUuid, uuidKey} from '../../../../common/lib/uuid';
 import {permissionPairKey} from '../../../../common/lib/permissionIdentifiers';
 import {APIError} from '../../lib/errors';
 import {forEachLockedEventChild} from '../../database/services/EntityLifecycleService';
-import {getPermissionReviewSubjects, getProfileReferences, getProfileContributionSources, readProfileTransferReviewScope} from '../../database/services/UserService';
-import {readPermissionGroupPolicyForWrite} from '../../database/services/PermissionStorageService';
+import {getPermissionReviewSubjects, getProfileReferences, readProfileTransferReviewScope} from '../../database/services/UserService';
+import {getProfileContributionSources} from '../../database/services/overview/contributions';
+import {readPermissionGroupPolicyForWrite} from '../../database/services/permissions/PermissionStorageService';
 import {PERMISSION_MAX_COMPILED_BYTES} from '../evaluation/compilation';
 import {getPermissionPairs} from '../catalogue/catalogue';
 import {permissionAudienceQualification, samePermissionPolicyTarget} from '../evaluation/resolution';

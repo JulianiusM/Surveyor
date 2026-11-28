@@ -4,9 +4,9 @@ documentation-metadata
 audience: maintainers; developers; AI coding agents
 owner: project maintainers
 status: current
-last-verified: 2026-11-09
+last-verified: 2026-11-28
 verification-baseline: docs-baseline-2026-09-06-d14
-verification-scope: 9 November policy amendment reviewed as rules only; repository implementation and whole-file acceptance remain incomplete
+verification-scope: applying durable concepts in pre-edit and independent design review
 source-anchors: AGENTS.md; docs/policies/DOCUMENTATION_POLICY.md; docs/policies/development-check.json; scripts/check-development-policy.mjs; scripts/tests/development-policy-check.test.mjs; docs/DEVELOPMENT.md; docs/ARCHITECTURE.md; docs/TESTING_GUIDE.md; docs/DATABASE.md; src/; tests/; package.json
 next-review: explicit-maintainer-policy-amendment
 -->
@@ -22,12 +22,18 @@ Read the current request, both policies and the relevant canonical guide before 
 behavior and tests, check the working tree and preserve unrelated user changes. Identify affected persistence,
 authorization, files, UI, tests and documentation boundaries, then make the smallest coherent authorized change.
 
+For feature or subsystem design and redesign, use the existing [durable concept](DOCUMENTATION_POLICY.md#durable-concepts)
+to reconstruct requirements and authority before changing implementation. Establish a concept where one is missing
+and update it for the approved design, including amendments, replacements or retirement. Independently review
+whether a maintainer can reconstruct the design and its changes from the current checkout. Check the concept's
+owner, accessible provenance, current scope and effect on existing decisions.
+
 Apply the documentation policy's [optional task-profile context procedure](DOCUMENTATION_POLICY.md#document-roles-and-optional-task-profiles)
 before dependent edits and when scope or governing instructions change. Use its shared bootstrap, explicit selection
 and continuation/delegation evidence; missing profiles are normal. An applicable profile supplements these rules
 within its declared scope. Global policies must apply without assuming a particular feature, work phase or
-supporting artifact exists. Put narrower requirements, task history and exceptions only in their corresponding
-profile; apply them only when that profile's declared scope matches. Profile selection supplies no approval.
+supporting artifact exists. Keep temporary task rules and exceptions in their matching profile. Maintain durable
+design, formal decisions and consolidated history at their classified owners. Profile selection supplies no approval.
 
 Treat explicit maintainer decisions and approved designs as constraints. Code is evidence of current behavior, not
 permission to rewrite the policy to match an implementation defect. Resolve conflicting instructions directly with

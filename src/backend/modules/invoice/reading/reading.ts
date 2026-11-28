@@ -12,13 +12,13 @@ import type {Event} from '../../database/entities/event/Event';
 import type {EventInvoicePool} from '../../database/entities/event/EventInvoicePool';
 import {
     getInvoiceWithRegistration, getPoolInformationReferences, getShareWithRegistration,
-} from '../../database/services/EventInvoiceService';
-import {getEventById, getRegistrationFor} from '../../database/services/EventService';
+} from '../../database/services/event/EventInvoiceService';
+import {getEventById, getRegistrationFor} from '../../database/services/event/EventService';
 import {resolveRootIdentityIds} from '../../database/services/EntityLifecycleService';
 import {loadPermissionEventInformationSource} from '../../event/reading/reading';
 import {APIError} from '../../lib/errors';
 import {isUuidIdentity, sameUuid} from '../../../../common/lib/uuid';
-import {projectEventParticipants} from '../../lib/util';
+import {projectEventParticipants} from '../../lib/presentation/eventParticipants';
 import {withPermissionActorRead, withPermissionOperationActorRead} from '../../permissions/reading/reading';
 import {getInvoiceProofPath} from '../proofs/proofs';
 import {readFinanceViewForAudience} from './financeReading';

@@ -47,36 +47,38 @@ import {
 } from '../../src/backend/modules/database/entities/permissions/PermissionPersonalPolicy';
 import {Profile} from '../../src/backend/modules/database/entities/user/Profile';
 import {Guest} from '../../src/backend/modules/database/entities/user/Guest';
-import * as admin from '../../src/backend/modules/database/services/EntityAdminService';
-import * as activityService from '../../src/backend/modules/database/services/ActivityService';
-import * as driverService from '../../src/backend/modules/database/services/DriverService';
-import * as eventService from '../../src/backend/modules/database/services/EventService';
-import * as invoiceService from '../../src/backend/modules/database/services/EventInvoiceService';
-import * as packingService from '../../src/backend/modules/database/services/PackingService';
+import * as admin from '../../src/backend/modules/database/services/permissions/EntityAdminService';
+import * as activityService from '../../src/backend/modules/database/services/activity/ActivityService';
+import * as driverService from '../../src/backend/modules/database/services/lists/DriverService';
+import {getListSnapshotRoot} from '../../src/backend/modules/database/services/lists/ListService';
+import * as eventService from '../../src/backend/modules/database/services/event/EventService';
+import * as invoiceService from '../../src/backend/modules/database/services/event/EventInvoiceService';
+import * as packingService from '../../src/backend/modules/database/services/lists/PackingService';
 import * as surveyService from '../../src/backend/modules/database/services/SurveyService';
-import {getRootRepository} from '../../src/backend/modules/database/services/EntityLifecycleService';
+import {getRootRepository, updateRootHeader} from '../../src/backend/modules/database/services/EntityLifecycleService';
 import * as activityController from '../../src/backend/controller/activityController';
-import * as eventController from '../../src/backend/controller/eventController';
+import * as eventController from '../../src/backend/controller/event/event';
 import {captureApiSessionAdmission} from '../../src/backend/modules/api/session';
 import {persistSession} from '../../src/backend/modules/lib/identity/session';
 import {readPermissionEventThingsToDo} from '../../src/backend/modules/event/reading/reading';
 import {readPermissionListMetadata} from '../../src/backend/modules/lists/metadata';
 import {readPermissionActivityMetadata, savePermissionActivityMetadata} from '../../src/backend/modules/activity/management/metadata';
 import {readPermissionActivitySettings} from '../../src/backend/modules/activity/reading/reading';
-import * as driversController from '../../src/backend/controller/driversController';
+import * as driversController from '../../src/backend/controller/lists/drivers';
 import {deletePreparedList} from '../../src/backend/controller/lists/commands';
-import * as packingController from '../../src/backend/controller/packingController';
+import * as packingController from '../../src/backend/controller/lists/packing';
 import * as surveyController from '../../src/backend/controller/surveyController';
-import * as storageService from '../../src/backend/modules/database/services/PermissionStorageService';
+import * as storageService from '../../src/backend/modules/database/services/permissions/PermissionStorageService';
 import * as policies from '../../src/backend/modules/permissions/management/policies';
 import {inlinePolicyData} from '../factories/permissionStorageFactory';
 import {
     cleanupOrphanPermissionState, deleteRootWithPermissionState,
 } from '../../src/backend/modules/permissions/management/cleanup';
 import * as userService from '../../src/backend/modules/database/services/UserService';
+import {isPermissionOverviewMember} from '../../src/backend/modules/database/services/overview/OverviewService';
 import {
     deleteEvent, getEventParticipationQuery, getEventRegistrationSourceQuery, getRegisteredEventsFor,
-} from '../../src/backend/modules/database/services/EventService';
+} from '../../src/backend/modules/database/services/event/EventService';
 import {
     checkPermissions, closePermissionPolicyCache, evaluatePermissionBatch, evaluatePermissions,
     getPreparedPermissions, withPermissionQuery,
@@ -90,7 +92,7 @@ import {
     applyActivityRecommendationOperations, buildPlanRecommendationContext,
 } from '../../src/backend/modules/activity/allocation/autoAssignment';
 import {assignActivityAssignmentRole, quickAddSlot} from '../../src/backend/modules/activity/participation/slots';
-import {projectEventParticipants} from '../../src/backend/modules/lib/util';
+import {projectEventParticipants} from '../../src/backend/modules/lib/presentation/eventParticipants';
 import * as fileCommons from '../../src/backend/modules/lib/files/fileCommons';
 import {persistIntegrationPermissionSession, persistIntegrationProfile, registerEventAttendance} from '../keywords/coreDomainKeywords';
 import {
@@ -582,7 +584,7 @@ async function assertEmptyHistoricalProfileSource(kind: (typeof emptyProfileSour
     expect(await getEventParticipationQuery('').andWhere('event.id = :id', {id: event.id}).getCount()).toBe(0);
     expect(await getEventRegistrationSourceQuery('', runner.manager).getExists()).toBe(false);
     expect(await getRegisteredEventsFor('')).toEqual([]);
-    await expect(userService.isPermissionOverviewMember(runner.manager, '', {type: 'event', id: event.id})).rejects.toThrow(TypeError);
+    await expect(isPermissionOverviewMember(runner.manager, '', {type: 'event', id: event.id})).rejects.toThrow(TypeError);
 }
 
 /**
@@ -786,8 +788,8 @@ describe('canonical permission persistence with historical text identities', () 
                         startDate: '2027-06-01', endDate: '2027-06-03'};
                     const root = await roots.save(rootValues);
                     const read = () => type === 'activity' ? activityService.getActivityPlanById(root.id, runner.manager)
-                        : type === 'packing' ? packingService.getPackingSnapshotRoot(runner.manager, root.id)
-                            : driverService.getDriversSnapshotRoot(runner.manager, root.id);
+                        : type === 'packing' ? getListSnapshotRoot('packing', root.id, runner.manager)
+                            : getListSnapshotRoot('drivers', root.id, runner.manager);
                     for (const stored of [eventId, null]) {
                         await roots.update(root.id, {event: stored === null ? null : {id: stored}} as ObjectLiteral);
                         const before = await snapshotMigrationDatabase(runner);
@@ -1274,13 +1276,13 @@ describe('canonical permission persistence with historical text identities', () 
                         }
                     }
 
-                    const loaded = await packingService.getPackingListById(list.id);
+                    const loaded = await getListSnapshotRoot('packing', list.id);
                     expect(loaded?.id).toBe(list.id);
                     const actor = {profile: owner, auth: {user: owner.user!}};
                     const {editToken} = await readPermissionAssociation(reference, actor);
                     const changed = await changePermissionAssociation(reference, {eventId: second.id, expectedEventId: first.id, editToken}, actor);
                     expect(changed).toEqual({changed: true, eventId: second.id});
-                    expect((await packingService.getPackingListById(list.id))?.eventId).toBe(second.id);
+                    expect((await getListSnapshotRoot('packing', list.id))?.eventId).toBe(second.id);
                     expect(await admin.readPermissionAccess([reference], PERMISSION_WORD_COUNT * 4))
                         .toMatchObject([{resource: reference, acceptedPairs: []}]);
                 }), 30_000);
@@ -1558,7 +1560,7 @@ describe('canonical permission persistence with historical text identities', () 
                         const deletion = eventController.removePreparedEvent(id, admission);
                         try {
                             await requireQueryAttempt(held.reached, deletion);
-                            await eventService.updateHeaderImage(id, currentPath);
+                            await updateRootHeader('event', id, currentPath);
                             held.release();
                             await deletion;
                             expect(removeImage.mock.calls).toEqual([[currentPath]]);
@@ -1734,13 +1736,13 @@ describe('canonical permission persistence with historical text identities', () 
                     }
                 }
 
-                const loaded = await packingService.getPackingListById(list.id);
+                const loaded = await getListSnapshotRoot('packing', list.id);
                 expect(loaded?.id).toBe(list.id);
                 const actor = {profile: owner, auth: {user: owner.user!}};
                 const {editToken} = await readPermissionAssociation(reference, actor);
                 const changed = await changePermissionAssociation(reference, {eventId: second.id, expectedEventId: first.id, editToken}, actor);
                 expect(changed).toEqual({changed: true, eventId: second.id});
-                expect((await packingService.getPackingListById(list.id))?.eventId).toBe(second.id);
+                expect((await getListSnapshotRoot('packing', list.id))?.eventId).toBe(second.id);
                 expect(await admin.readPermissionAccess([reference], PERMISSION_WORD_COUNT * 4))
                     .toMatchObject([{resource: reference, acceptedPairs: []}]);
             }), 30_000);
@@ -1809,7 +1811,7 @@ describe('canonical permission persistence with historical text identities', () 
                     for (const actorInput of [actorId, actorId.toUpperCase()]) {
                         const query = model.query(actorInput, manager);
                         expect(await query.andWhere(`${query.alias}.id = :selectedRoot`, {selectedRoot: fixture.reference.id}).getCount()).toBe(expected ? 1 : 0);
-                        expect(await userService.isPermissionOverviewMember(manager, actorInput, fixture.reference)).toBe(expected);
+                        expect(await isPermissionOverviewMember(manager, actorInput, fixture.reference)).toBe(expected);
                     }
                 }
                 await assertMembership(false);
@@ -1851,7 +1853,7 @@ describe('canonical permission persistence with historical text identities', () 
                 // The existing absent-actor sentinel grants no participation. It
                 // does not require manufacturing an invalid stored Profile UUID.
                 expect(await model.query('').getCount()).toBe(0);
-                await expect(userService.isPermissionOverviewMember(AppDataSource.manager, '', fixture.reference)).rejects.toThrow(TypeError);
+                await expect(isPermissionOverviewMember(AppDataSource.manager, '', fixture.reference)).rejects.toThrow(TypeError);
             }), 30_000);
     });
 

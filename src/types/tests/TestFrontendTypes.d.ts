@@ -225,7 +225,7 @@ export type FrontendStartupManifestFileName = {
  * Initialization awaits renderer readiness; preparation takes its real Express response, URL and bootstrap and returns HTML without sending it.
  * The type-only module query keeps parameters, asynchronous results and failure contracts aligned without loading renderer code in a browser fixture.
  */
-export type StartupDocumentRenderer = Pick<typeof import('../../backend/modules/frontendRenderer'),
+export type StartupDocumentRenderer = Pick<typeof import('../../backend/modules/frontend/renderer'),
     'initializeFrontendRenderer' | 'prepareFrontend'>;
 
 /**

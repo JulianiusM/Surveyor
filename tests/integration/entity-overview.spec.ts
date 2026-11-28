@@ -7,17 +7,17 @@
 import type {Request} from 'express';
 import {randomUUID} from 'node:crypto';
 import {afterAll, afterEach, beforeAll, describe, expect, it} from 'vitest';
-import {readOverview as readOverviewRegion} from '../../src/backend/controller/userController';
+import {readOverview as readOverviewRegion} from '../../src/backend/controller/overview';
 import {captureApiSessionAdmission} from '../../src/backend/modules/api/session';
 import {validateOperationRequest} from '../../src/backend/modules/api/transport';
 import * as activityController from '../../src/backend/controller/activityController';
 import {readPermissionActivityExport} from '../../src/backend/modules/activity/reading/reading';
-import * as driversController from '../../src/backend/controller/driversController';
+import * as driversController from '../../src/backend/controller/lists/drivers';
 import {searchPreparedPermissionProfiles} from '../../src/backend/controller/entity/access';
 import {readPermissionEventParticipantExport} from '../../src/backend/modules/event/reading/reading';
 import {readPermissionListActionView} from '../../src/backend/modules/lists/reading';
-import * as eventPoolController from '../../src/backend/controller/eventPoolController';
-import * as packingController from '../../src/backend/controller/packingController';
+import * as eventPoolController from '../../src/backend/controller/event/finance';
+import * as packingController from '../../src/backend/controller/lists/packing';
 import * as surveyController from '../../src/backend/controller/surveyController';
 import {archiveKey, isEffectivelyArchived, isHiddenInOverview} from '../../src/backend/modules/archive/policy';
 import {AppDataSource} from '../../src/backend/modules/database/dataSource';
@@ -25,19 +25,21 @@ import {Event} from '../../src/backend/modules/database/entities/event/Event';
 import {PackingList} from '../../src/backend/modules/database/entities/packing/PackingList';
 import {Survey} from '../../src/backend/modules/database/entities/surveys/Survey';
 import {Profile} from '../../src/backend/modules/database/entities/user/Profile';
-import * as activityService from '../../src/backend/modules/database/services/ActivityService';
-import * as adminService from '../../src/backend/modules/database/services/EntityAdminService';
+import * as activityService from '../../src/backend/modules/database/services/activity/ActivityService';
+import * as adminService from '../../src/backend/modules/database/services/permissions/EntityAdminService';
 import {readPermissionOverview, readPermissionOverviewViews} from '../../src/backend/modules/permissions/delivery/discovery';
 import {ensurePermissionPolicy} from '../../src/backend/modules/permissions/management/policies';
-import * as driverService from '../../src/backend/modules/database/services/DriverService';
-import * as eventService from '../../src/backend/modules/database/services/EventService';
-import * as invoiceService from '../../src/backend/modules/database/services/EventInvoiceService';
-import * as packingService from '../../src/backend/modules/database/services/PackingService';
+import * as driverService from '../../src/backend/modules/database/services/lists/DriverService';
+import {getListSnapshotRoot} from '../../src/backend/modules/database/services/lists/ListService';
+import * as eventService from '../../src/backend/modules/database/services/event/EventService';
+import * as invoiceService from '../../src/backend/modules/database/services/event/EventInvoiceService';
+import * as packingService from '../../src/backend/modules/database/services/lists/PackingService';
 import * as surveyService from '../../src/backend/modules/database/services/SurveyService';
 import * as userService from '../../src/backend/modules/database/services/UserService';
+import {isPermissionOverviewMember, setVisibility} from '../../src/backend/modules/database/services/overview/OverviewService';
 import {PermissionPersonalPolicy} from '../../src/backend/modules/database/entities/permissions/PermissionPersonalPolicy';
 import type {PersonalVisibility} from '../../src/types/server/ArchiveTypes';
-import type {OverviewQuery} from '../../src/types/server/UserTypes';
+import type {OverviewQuery} from '../../src/types/server/OverviewTypes';
 import {
     createActivitySlotEntity, createDriversItemEntity, createPackingItemEntity, createProfileEntity,
 } from '../factories/integrationEntityFactory';
@@ -269,10 +271,10 @@ describe('bounded event-card overview', () => {
         expect(new Set(overview.items.map(item => item.id))).toEqual(new Set([offered, taken, both]));
         expect(overview.collectionTotal).toBe(3);
         for (const id of [offered, taken, both]) {
-            expect(await userService.isPermissionOverviewMember(AppDataSource.manager, participant.id, {type: 'drivers', id})).toBe(true);
+            expect(await isPermissionOverviewMember(AppDataSource.manager, participant.id, {type: 'drivers', id})).toBe(true);
             await expect(saveOverviewVisibilityForProfile({type: 'drivers', id}, 'hidden', participant)).resolves.toBeTruthy();
         }
-        expect(await userService.isPermissionOverviewMember(AppDataSource.manager, participant.id, {type: 'drivers', id: unrelated})).toBe(false);
+        expect(await isPermissionOverviewMember(AppDataSource.manager, participant.id, {type: 'drivers', id: unrelated})).toBe(false);
         await expect(saveOverviewVisibilityForProfile({type: 'drivers', id: unrelated}, 'hidden', participant))
             .rejects.toMatchObject({status: 403});
     }));
@@ -370,7 +372,7 @@ describe('bounded event-card overview', () => {
      */
     it('releases children into ordinary cards when their parent is hidden', withIntegrationDatabaseFixture(async () => {
         const {childOwner, eventId, child} = await prepareGroupedChild();
-        await userService.setVisibility(childOwner.id, {type: 'event', id: eventId}, 'hidden');
+        await setVisibility(childOwner.id, {type: 'event', id: eventId}, 'hidden');
         const [hiddenParent, hiddenRegion] = await readOverviewPages(childOwner, {eventId}, {region: 'hidden'});
         expect(hiddenParent.event).toBeUndefined();
         expect(hiddenParent.query.eventId).toBeUndefined();
@@ -415,7 +417,7 @@ describe('bounded event-card overview', () => {
         // Each physical combination has its own fixture. Lifecycle commands are exercised separately.
         await AppDataSource.getRepository(PackingList).update(child, {archivedAt: direct ? timestamp : null});
         await AppDataSource.getRepository(Event).update(eventId, {archivedAt: inherited ? timestamp : null});
-        await userService.setVisibility(owner.id, {type: 'packing', id: child}, visibility);
+        await setVisibility(owner.id, {type: 'packing', id: child}, visibility);
         const expectedHidden = isHiddenInOverview(isEffectivelyArchived(direct ? timestamp : null, inherited ? timestamp : null), visibility);
         const results = await readPermissionOverviewViews({session, queries: [
             overviewQuery({q: title, type: 'packing', eventId}),
@@ -554,7 +556,7 @@ describe('remaining high-value controller workflows', () => {
         const [surveyId, combinations] = await createSurveyWithCombinations(owner.id);
         await registerEventAttendance(eventId, participant, {arrivalDate: '2027-06-01', departureDate: '2027-06-03'});
         await assignActivitySlot((await activityService.getActivitySlotsFlat(planId))[0].id, participant.id);
-        const driversList = await driverService.getDriversListById(driversId);
+        const driversList = await getListSnapshotRoot('drivers', driversId);
         await driversController.quickAddItem(driversList!, {title: 'Participant journey'}, {profile: participant} as never);
         const participantJourney = (await driverService.getDriversItems(driversId)).find((item) => item.title === 'Participant journey')!;
         await assignDriversItem(participantJourney.id, participant.id);
@@ -624,7 +626,7 @@ describe('remaining high-value controller workflows', () => {
      */
     it('returns packing counters and the current participant assignment', withIntegrationDatabaseFixture(async () => {
         const [listId, item] = await createPackingListWithItem(owner.id);
-        const list = await packingService.getPackingListById(listId);
+        const list = await getListSnapshotRoot('packing', listId);
         await assignPackingItem(item.id, participant.id);
         await assignPackingItem(item.id, participant.id);
         expect(await packingService.getPackingAssignments(listId, participant.id)).toEqual([item.id]);

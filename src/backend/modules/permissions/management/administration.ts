@@ -39,8 +39,8 @@ import {APIError} from '../../lib/errors';
 import {requireSessionProfileId} from '../../lib/identity/session';
 import {captureFrontendSessionIdentity, readFrontendSessionMetadata} from '../../lib/identity/frontendSession';
 import {isUuidIdentity, sameUuid, uuidKey} from '../../../../common/lib/uuid';
-import * as admin from '../../database/services/EntityAdminService';
-import * as storage from '../../database/services/PermissionStorageService';
+import * as admin from '../../database/services/permissions/EntityAdminService';
+import * as storage from '../../database/services/permissions/PermissionStorageService';
 import {lockIdentityOwner} from '../../database/services/UserService';
 import {
     getPermissionManagementResponsibility, getPermissionPairs, readStoredPermissionPairs, PERMISSION_CATALOGUE,

@@ -17,8 +17,8 @@ import {AppDataSource} from '../../src/backend/modules/database/dataSource';
 import {Profile} from '../../src/backend/modules/database/entities/user/Profile';
 import {Guest} from '../../src/backend/modules/database/entities/user/Guest';
 import {getRootRepository} from '../../src/backend/modules/database/services/EntityLifecycleService';
-import {withLockedPermissionWrite} from '../../src/backend/modules/database/services/EntityAdminService';
-import {replacePermissionGroupMembers} from '../../src/backend/modules/database/services/PermissionStorageService';
+import {withLockedPermissionWrite} from '../../src/backend/modules/database/services/permissions/EntityAdminService';
+import {replacePermissionGroupMembers} from '../../src/backend/modules/database/services/permissions/PermissionStorageService';
 import {
     inspectPermissionAccess, inspectPermissionGroupMembers, inspectPermissionRecipient,
 } from '../../src/backend/modules/permissions/delivery/inspection';

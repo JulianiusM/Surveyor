@@ -9,31 +9,33 @@
  */
 
 import type {TestPackingPublicActionsKind, PackingPublicActionsNormalizedDescription} from '../../src/types/tests/TestDomainTypes';
+import {updateRootHeader} from '../../src/backend/modules/database/services/EntityLifecycleService';
 import type {Profile} from '../../src/backend/modules/database/entities/user/Profile';
 import type {ApiSessionAdmissionEvidence} from '../../src/types/server/ApiServerTypes';
 import type {EntityDescriptionBaselineContract, NormalizedPermissionAccessSaveContract} from '../../src/types/shared/ApiSchemas';
 import type {PermissionCell, PermissionResourceReference} from '../../src/types/server/PermissionTypes';
-import {insertListAssignment} from '../../src/backend/modules/database/services/ListService';
-import { normalizeListMetadataPatch } from '../../src/backend/modules/entityProperties';
+import {insertListAssignment} from '../../src/backend/modules/database/services/lists/ListService';
+import { normalizeListMetadataPatch } from '../../src/backend/modules/entity/properties';
 import {afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi} from 'vitest';
 import fs from 'node:fs';
 import {randomUUID} from 'node:crypto';
-import {deleteEntity as deletePacking, requirePackingCreation} from '../../src/backend/controller/packingController';
+import {deleteEntity as deletePacking, requirePackingCreation} from '../../src/backend/controller/lists/packing';
 import {deletePreparedList} from '../../src/backend/controller/lists/commands';
 import {
     readPreparedPermissionPolicy, reviewPreparedEntityAccessMaintenance, reviewPreparedPermissionAssociation,
     savePreparedEntityAccessMaintenance, searchPreparedPermissionProfiles,
 } from '../../src/backend/controller/entity/access';
 
-import * as adminService from '../../src/backend/modules/database/services/EntityAdminService';
-import * as packingService from '../../src/backend/modules/database/services/PackingService';
+import * as adminService from '../../src/backend/modules/database/services/permissions/EntityAdminService';
+import * as packingService from '../../src/backend/modules/database/services/lists/PackingService';
+import {getListSnapshotRoot} from '../../src/backend/modules/database/services/lists/ListService';
 import * as userService from '../../src/backend/modules/database/services/UserService';
 import {AppDataSource} from '../../src/backend/modules/database/dataSource';
 import {PackingAssignment} from '../../src/backend/modules/database/entities/packing/PackingAssignment';
 import {contractValidator} from '../../src/backend/modules/api/contracts';
 import {captureApiSessionAdmission} from '../../src/backend/modules/api/session';
-import {archivePermissionEntity} from '../../src/backend/modules/entityArchival';
-import {readPermissionHeaderBaseline, savePermissionHeader} from '../../src/backend/modules/entityHeader';
+import {archivePermissionEntity} from '../../src/backend/modules/archive/lifecycle';
+import {readPermissionHeaderBaseline, savePermissionHeader} from '../../src/backend/modules/entity/header';
 import {readPermissionListDescription, readPermissionListMetadata, readPermissionListSettings,
     savePermissionListDescription, savePermissionListMetadata} from '../../src/backend/modules/lists/metadata';
 import {readPermissionListActionView, readPermissionListItemEditBaseline, readPermissionListOrderBaseline} from '../../src/backend/modules/lists/reading';
@@ -204,7 +206,7 @@ describe('native-granted public Packing actions through versioned operations', (
         const stateless = await publicAdmission('stateless');
         const session = ordinaryPermissionSession(admission.identity, admission);
         const path = 'artifacts/p3/packing-private-header.png';
-        await packingService.updateHeaderImage(id, path);
+        await updateRootHeader('packing', id, path);
         await expect(readPermissionListActionView('packing', id, admission)).rejects.toMatchObject({status: 403});
         await expect(readPermissionListActionView('packing', id, stateless)).rejects.toMatchObject({status: 403});
         await expect(readPermissionHeaderPath({resource, session})).rejects.toMatchObject({status: 403});
@@ -234,10 +236,10 @@ describe('native-granted public Packing actions through versioned operations', (
         await expect(readPermissionListMetadata('packing', id, admission)).rejects.toMatchObject({status: 403});
         await expect(savePermissionListMetadata('packing', id, {title: 'Denied properties'}, undefined, admission))
             .rejects.toMatchObject({status: 403});
-        expect(await packingService.getPackingListById(id)).toMatchObject({title: 'Private Packing title', archivedAt: null, headerImg: path});
+        expect(await getListSnapshotRoot('packing', id)).toMatchObject({title: 'Private Packing title', archivedAt: null, headerImg: path});
         expect(await packingService.getPackingSnapshotItems(AppDataSource.manager, id)).toHaveLength(1);
         expect(await AppDataSource.getRepository(PackingAssignment).countBy({item: {id: items[0].id}})).toBe(0);
-        await packingService.updateHeaderImage(id, null);
+        await updateRootHeader('packing', id, null);
     }));
 
     /**
@@ -543,7 +545,7 @@ describe('native-granted public Packing actions through versioned operations', (
             writePermissionDecisions(manager, resource, everyone, [read, headerEdit]));
         const oldPath = 'uploads/private-public-action-header.png';
         const newPath = 'uploads/reviewed-public-action-header.png';
-        await packingService.updateHeaderImage(id, oldPath);
+        await updateRootHeader('packing', id, oldPath);
         const baseline = await readPermissionHeaderBaseline('packing', id, admission);
         expect(baseline).toEqual({editToken: expect.any(String)});
         expect(tokenFields(baseline.editToken)).toEqual(['header']);
@@ -557,11 +559,11 @@ describe('native-granted public Packing actions through versioned operations', (
             await expect(savePermissionHeader('packing', id, undefined, baseline.editToken, other)).rejects.toMatchObject({status: 412});
             expect(unlink).not.toHaveBeenCalled();
             await savePermissionHeader('packing', id, {path: newPath, mimetype: 'image/png'} as Express.Multer.File, baseline.editToken, admission);
-            expect(await packingService.getPackingListById(id)).toMatchObject({headerImg: newPath});
+            expect(await getListSnapshotRoot('packing', id)).toMatchObject({headerImg: newPath});
             expect(unlink).toHaveBeenCalledWith(oldPath);
             const latest = await readPermissionHeaderBaseline('packing', id, admission);
             await savePermissionHeader('packing', id, undefined, latest.editToken, admission);
-            expect(await packingService.getPackingListById(id)).toMatchObject({headerImg: null});
+            expect(await getListSnapshotRoot('packing', id)).toMatchObject({headerImg: null});
             expect(unlink).toHaveBeenCalledWith(newPath);
             const empty = await readPermissionHeaderBaseline('packing', id, admission);
             await expect(savePermissionHeader('packing', id, undefined, empty.editToken, admission)).resolves.toEqual({changed: false});
@@ -607,7 +609,7 @@ describe('native-granted public Packing actions through versioned operations', (
                 checkDescriptionReceipt)).rejects.toMatchObject({status: 412});
             const normalized = normalizeListMetadataPatch({description: ''}) as PackingPublicActionsNormalizedDescription;
             await savePermissionListDescription('packing', id, normalized, updated.editToken, actor, checkDescriptionReceipt);
-            expect(await packingService.getPackingListById(id)).toMatchObject({title: 'Private Packing title', description: null, eventId, archivedAt: null});
+            expect(await getListSnapshotRoot('packing', id)).toMatchObject({title: 'Private Packing title', description: null, eventId, archivedAt: null});
             await adminService.withLockedPermissionWrite(resource, [], manager =>
                 writePermissionDecisions(manager, resource, everyone, [
                     {capability: 'resource.description.edit', responsibility: 'use', value: 'inherit'},

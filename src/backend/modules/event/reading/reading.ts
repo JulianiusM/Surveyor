@@ -31,18 +31,18 @@ import type {EntityDetailView, GuestFlowResourceEntry} from '../../../../types/s
 import {
     getEventById, getEventParticipantRows, getEventRegistrationCount, getPermissionAttachmentCardRows,
     getRegistrationFor,
-} from '../../database/services/EventService';
-import {hasEventPools} from '../../database/services/EventInvoiceService';
+} from '../../database/services/event/EventService';
+import {hasEventPools} from '../../database/services/event/EventInvoiceService';
 import {permissionEventFinanceOrganizerAllowed} from '../../invoice/authority';
 import {getArchiveSnapshot, resolveRootIdentityIds} from '../../database/services/EntityLifecycleService';
-import {getArchiveStates, projectArchiveActions} from '../../entityArchival';
+import {getArchiveStates, projectArchiveActions} from '../../archive/lifecycle';
 import {archiveKey} from '../../archive/policy';
 import {getProfilesByIds} from '../../database/services/UserService';
 import {APIError} from '../../lib/errors';
 import {ApiProblem} from '../../api/errors';
-import {rootHeaderToken} from '../../entityHeader';
+import {rootHeaderToken} from '../../entity/header';
 import {isUuidIdentity, sameUuid} from '../../../../common/lib/uuid';
-import {projectEventParticipants} from '../../lib/util';
+import {projectEventParticipants} from '../../lib/presentation/eventParticipants';
 import {getPreparedPermissionBatchOnManager, getPreparedPermissionsOnManager, withPermissionQueryOnManager} from '../../permissions/evaluation/evaluator';
 import {preparedPermissionsAllow} from '../../permissions/evaluation/compilation';
 import {projectPermissionDescription, projectPermissionParticipants} from '../../permissions/delivery/information';

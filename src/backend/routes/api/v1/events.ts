@@ -12,7 +12,7 @@ import type {EventChildType, PermissionEventMetadataBaseline} from '../../../../
 import type {EntityDetailView} from '../../../../types/server/GuestFlowTypes';
 import {Router} from 'express';
 
-import * as eventApi from '../../../controller/eventController';
+import * as eventApi from '../../../controller/event/event';
 import {createGuestFlowGuestRouter, createPermissionCreationApiRouter, createPreparedOrdinaryApiRouter} from '../../../middleware/guestFlowFactory';
 import {eventFlow} from '../../eventFlow';
 import {captureApiSessionAdmission, requireApiContext} from '../../../modules/api/session';
@@ -31,8 +31,8 @@ import {readPermissionEventMetadata, saveCurrentPermissionEventMetadata} from '.
 import {canonicalUuid} from '../../../../common/lib/uuid';
 import {createEntityArchiveApiRouter, prepareArchivalAcknowledgement} from '../../../middleware/adminApiFactory';
 import {createEntityHeaderUpdateRouter} from '../../../middleware/entityHeaderUpdateHandler';
-import {readPermissionHeaderBaseline, savePermissionHeader} from '../../../modules/entityHeader';
-import {archivePermissionEntity, restorePermissionEntity, setPermissionAutomaticArchival} from '../../../modules/entityArchival';
+import {readPermissionHeaderBaseline, savePermissionHeader} from '../../../modules/entity/header';
+import {archivePermissionEntity, restorePermissionEntity, setPermissionAutomaticArchival} from '../../../modules/archive/lifecycle';
 import {createPreparedEventFinanceRouter} from './finance';
 
 const eventHeaderBaselinePath = '/:eventId/header/edit-baseline';

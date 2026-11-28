@@ -8,7 +8,7 @@ status: current
 last-verified: 2026-11-25
 verification-baseline: docs-baseline-2026-09-05-d00
 verification-scope: native migration command and paired file and database rollback constraints
-source-anchors: src/backend/modules/invoice/operations/invoiceOperations.ts; src/backend/modules/invoice/operations/requests.ts; src/backend/modules/database/entities/event/EventInvoice.ts; src/backend/modules/entityArchival.ts; src/backend/modules/database/services/EntityLifecycleService.ts; src/backend/modules/invoice/settlement/settlementEmail.ts; .github/workflows/release.yml; package.json; scripts/runMigration.ts; migrationDataSource.ts; src/backend/server.ts; src/backend/modules/settings.ts; src/backend/modules/invoice/proofs/retention.ts; docs/DATABASE.md; docs/OPERATIONS.md
+source-anchors: src/backend/modules/invoice/operations/invoiceOperations.ts; src/backend/modules/invoice/operations/requests.ts; src/backend/modules/database/entities/event/EventInvoice.ts; src/backend/modules/archive/lifecycle.ts; src/backend/modules/database/services/EntityLifecycleService.ts; src/backend/modules/invoice/settlement/settlementEmail.ts; .github/workflows/release.yml; package.json; scripts/runMigration.ts; migrationDataSource.ts; src/backend/server.ts; src/backend/modules/settings.ts; src/backend/modules/invoice/proofs/retention.ts; docs/DATABASE.md; docs/OPERATIONS.md
 next-review: release-or-rollback-compatibility-change
 -->
 
@@ -19,9 +19,10 @@ Surveyor does not run database migrations at startup and does not define a zero-
 Perform upgrades in a maintenance window with one application process stopped while the database and persistent files
 are captured and the schema is changed.
 
-Apply the matching release's TypeORM migrations through `npm run typeorm:migrate`. The
-[permission plan](permission-rework/IMPLEMENTATION_PLAN.md#p10--lossless-conversion-and-coherent-activation)
-records the conversion scope and the startup migration deferral.
+Apply the matching release's TypeORM migrations through `npm run typeorm:migrate`. Follow the
+[baseline requirements](DATABASE.md#upgrade-an-existing-database) for the supported direct upgrade.
+The [permission rework history](features/permissions/history/HISTORY.md#decisions-retained-from-the-rework)
+records the conversion decisions and startup migration deferral.
 
 ## Release units
 

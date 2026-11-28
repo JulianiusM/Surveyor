@@ -13,10 +13,10 @@ import path from 'node:path';
 import os from 'node:os';
 import fs from 'node:fs/promises';
 import {brotliCompressSync, brotliDecompressSync, gzipSync} from 'node:zlib';
-import {frontendDevelopmentServer, initializeFrontendDevelopment} from '../../src/backend/modules/frontendDevelopment';
-import {createFrontendAssets} from '../../src/backend/modules/frontendAssets';
-import {frontendBoundary} from '../../src/backend/modules/frontendBoundary';
-import {createPublicAssets} from '../../src/backend/modules/publicAssets';
+import {frontendDevelopmentServer, initializeFrontendDevelopment} from '../../src/backend/modules/frontend/development';
+import {createFrontendAssets} from '../../src/backend/modules/frontend/assets';
+import {frontendBoundary} from '../../src/backend/modules/frontend/boundary';
+import {createPublicAssets} from '../../src/backend/modules/frontend/publicAssets';
 import settings from '../../src/backend/modules/settings';
 
 /** Restore per-case environment choices after their owned Vite/listener cleanup has run. */

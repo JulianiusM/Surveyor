@@ -11,13 +11,13 @@ import type {Profile} from '../../src/backend/modules/database/entities/user/Pro
 import * as invoiceOperations from '../../src/backend/modules/invoice/operations/invoiceOperations';
 import {afterAll, beforeAll, beforeEach, describe, expect, it, vi, afterEach} from 'vitest';
 afterEach(drainIntegrationDatabaseFixtures);
-import * as eventPoolController from '../../src/backend/controller/eventPoolController';
-import * as invoiceService from '../../src/backend/modules/database/services/EventInvoiceService';
-import * as eventService from '../../src/backend/modules/database/services/EventService';
+import * as eventPoolController from '../../src/backend/controller/event/finance';
+import * as invoiceService from '../../src/backend/modules/database/services/event/EventInvoiceService';
+import * as eventService from '../../src/backend/modules/database/services/event/EventService';
 import * as userService from '../../src/backend/modules/database/services/UserService';
 import {captureApiSessionAdmission} from '../../src/backend/modules/api/session';
 import mailer from '../../src/backend/modules/email';
-import {projectEventParticipants} from '../../src/backend/modules/lib/util';
+import {projectEventParticipants} from '../../src/backend/modules/lib/presentation/eventParticipants';
 import {
     createIntegrationEvent, persistIntegrationPermissionSession, persistIntegrationProfile, registerEventAttendance,
 } from '../keywords/coreDomainKeywords';

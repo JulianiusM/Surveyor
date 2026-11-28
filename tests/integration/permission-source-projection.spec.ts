@@ -30,9 +30,9 @@ import {PermissionAcceptance} from '../../src/backend/modules/database/entities/
 import {getRootRepository} from '../../src/backend/modules/database/services/EntityLifecycleService';
 import {
     readCurrentPermissionAccess, readPermissionAccess, withLockedPermissionWrite,
-} from '../../src/backend/modules/database/services/EntityAdminService';
-import {readCompiledPermissionSources} from '../../src/backend/modules/database/services/PermissionSourceService';
-import {withPermissionReadSnapshot} from '../../src/backend/modules/database/services/permissionReads/reading';
+} from '../../src/backend/modules/database/services/permissions/EntityAdminService';
+import {readCompiledPermissionSources} from '../../src/backend/modules/database/services/permissions/PermissionSourceService';
+import {withPermissionReadSnapshot} from '../../src/backend/modules/database/services/permissions/reads/reading';
 import {
     evaluatePermissionBatch, evaluatePermissions, withPermissionQuery,
 } from '../../src/backend/modules/permissions/evaluation/evaluator';

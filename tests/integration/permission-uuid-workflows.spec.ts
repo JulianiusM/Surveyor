@@ -43,14 +43,14 @@ import {DriversItem} from '../../src/backend/modules/database/entities/drivers/D
 import {DriversAssignment} from '../../src/backend/modules/database/entities/drivers/DriversAssignment';
 import {Survey} from '../../src/backend/modules/database/entities/surveys/Survey';
 import {Event} from '../../src/backend/modules/database/entities/event/Event';
-import * as admin from '../../src/backend/modules/database/services/EntityAdminService';
+import * as admin from '../../src/backend/modules/database/services/permissions/EntityAdminService';
 import {PERMISSION_MAX_COMPILED_BYTES} from '../../src/backend/modules/permissions/evaluation/compilation';
 import {ensurePermissionPolicy, writePermissionDecisions} from '../../src/backend/modules/permissions/management/policies';
-import * as activityService from '../../src/backend/modules/database/services/ActivityService';
-import * as driverService from '../../src/backend/modules/database/services/DriverService';
-import * as eventService from '../../src/backend/modules/database/services/EventService';
-import * as packingService from '../../src/backend/modules/database/services/PackingService';
-import {getLockedListAssignment} from '../../src/backend/modules/database/services/ListService';
+import * as activityService from '../../src/backend/modules/database/services/activity/ActivityService';
+import * as driverService from '../../src/backend/modules/database/services/lists/DriverService';
+import * as eventService from '../../src/backend/modules/database/services/event/EventService';
+import * as packingService from '../../src/backend/modules/database/services/lists/PackingService';
+import {getLockedListAssignment} from '../../src/backend/modules/database/services/lists/ListService';
 import * as surveyService from '../../src/backend/modules/database/services/SurveyService';
 import {getRootRepository} from '../../src/backend/modules/database/services/EntityLifecycleService';
 import * as activityController from '../../src/backend/controller/activityController';
@@ -73,9 +73,9 @@ import {
     addActivityRole, assignActivityAssignmentRole, unassignActivityAssignmentRole,
 } from '../../src/backend/modules/activity/participation/slots';
 import {getRecommendations, updateRecommendations} from '../../src/backend/modules/activity/recommendations/recommendations';
-import * as recommendationService from '../../src/backend/modules/database/services/ActivityRecommendationService';
+import * as recommendationService from '../../src/backend/modules/database/services/activity/ActivityRecommendationService';
 import * as userService from '../../src/backend/modules/database/services/UserService';
-import * as requirementService from '../../src/backend/modules/database/services/ActivityRequirementService';
+import * as requirementService from '../../src/backend/modules/database/services/activity/ActivityRequirementService';
 import {persistIntegrationPermissionSession, persistIntegrationProfile, registerEventAttendance} from '../keywords/coreDomainKeywords';
 import {
     closeIntegrationDatabase, drainIntegrationDatabaseFixtures, initializeIntegrationDatabase,

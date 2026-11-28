@@ -16,9 +16,9 @@
 
 /**
  * Owns shared server civil-date validation, wall-field projection and inclusive attendance arithmetic.
- * Joi calendar admission reuses the common civil parser; historical local-named formatters explicitly
- * use UTC fields. Zone rewriting retains wall fields through its bounded offset solver, while attendance
- * totals clamp selected registration ranges using civil stepping. Callers own business period admission,
+ * Joi calendar admission reuses the common civil parser. Zone rewriting retains wall fields through
+ * its bounded offset solver, and attendance totals clamp registration ranges using civil stepping.
+ * Callers own business period admission,
  * source selection and whether fields represent an instant; these helpers perform no SQL or date writes.
  */
 
@@ -75,35 +75,6 @@ export function validateCalendarDate(value: string, helpers: CustomHelpers): str
     const date = parseCivilDate(value);
     if (!date || date.getUTCFullYear() < 1000) return helpers.error('any.invalid');
     return value;
-}
-
-/**
- * Project dateObj's UTC calendar fields as the existing YYYY-MM-DD text representation.
- * Despite the historical local name, getters explicitly use UTC and do not apply server/IANA timezone
- * conversion. The supplied Date is not validated or changed; callers own instant/calendar interpretation
- * and must not treat this formatter as admission of an arbitrary stored civil date.
- */
-export function toLocalISODate(dateObj: Date) {
-    const y = dateObj.getUTCFullYear();
-    const m = String(dateObj.getUTCMonth() + 1).padStart(2, '0');
-    const d = String(dateObj.getUTCDate()).padStart(2, '0');
-    return `${y}-${m}-${d}`;
-}
-
-/**
- * Project dateObj's UTC fields into the existing second-precision offset-free datetime string.
- * Pad month/day/hour/minute/second and omit milliseconds and an offset suffix. The historical local name
- * does not imply server timezone conversion or instant parsing; callers supply an admitted Date and
- * own the later interpretation of this wall-field representation.
- */
-export function toLocalISOTime(dateObj: Date) {
-    const y = dateObj.getUTCFullYear();
-    const m = String(dateObj.getUTCMonth() + 1).padStart(2, '0');
-    const d = String(dateObj.getUTCDate()).padStart(2, '0');
-    const h = String(dateObj.getUTCHours()).padStart(2, '0');
-    const min = String(dateObj.getUTCMinutes()).padStart(2, '0');
-    const sec = String(dateObj.getUTCSeconds()).padStart(2, '0');
-    return `${y}-${m}-${d}T${h}:${min}:${sec}`;
 }
 
 /**

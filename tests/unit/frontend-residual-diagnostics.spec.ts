@@ -15,7 +15,7 @@ import type {SessionLike} from '../../src/types/server/PermissionTypes';
 import {decodeEventCursor, prepareEventProperties} from '../../src/backend/modules/event/linkage';
 import {readPermissionEventPickerOptions} from '../../src/backend/modules/event/reading/discovery';
 import {describe, expect, it} from 'vitest';
-import {createProfile, deactivateProfile} from '../../src/backend/controller/userController';
+import {createProfile, deactivateProfile} from '../../src/backend/controller/identity/profiles';
 import {
     isDeactivationOwnershipRejection,
     requireAccountDeletion,

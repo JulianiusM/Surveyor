@@ -17,13 +17,13 @@ import {ApiProblem} from '../../api/errors';
 import {requireApiProfileId} from '../../api/session';
 import {contractValidator} from '../../api/contracts';
 import {comparisonToken, requireComparisonToken, requireFieldComparison} from '../../api/transport';
-import {getListResourceAssignment, getLockedListAssignment} from '../../database/services/ListService';
-import {normalizePermissionResource} from '../../database/services/PermissionStorageService';
+import {getListResourceAssignment, getLockedListAssignment} from '../../database/services/lists/ListService';
+import {normalizePermissionResource} from '../../database/services/permissions/PermissionStorageService';
 import type {ApiSessionAdmissionEvidence} from '../../../../types/server/ApiServerTypes';
 import {requireListAssignmentHandle} from '../membership';
 import {permissionOperationAllowed, permissionReadAllows} from '../../permissions/reading/reading';
-import * as packing from '../../database/services/PackingService';
-import * as drivers from '../../database/services/DriverService';
+import * as packing from '../../database/services/lists/PackingService';
+import * as drivers from '../../database/services/lists/DriverService';
 import {
     capturePermissionAdministrationSession, permissionAuthorityReadContext, withPermissionOperationAuthority,
 } from '../../permissions/management/administration';

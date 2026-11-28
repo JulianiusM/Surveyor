@@ -50,7 +50,8 @@ import type {PERMISSION_IDENTIFIER_LIMITS} from '../../common/lib/permissionIden
 import type {PERMISSION_CAPABILITIES} from '../../backend/modules/permissions/catalogue/catalogue';
 import type {PERMISSION_RESPONSIBILITY_DEFINITIONS, PERMISSION_LOCAL_VALUES, PERMISSION_AUDIENCES} from '../../backend/modules/permissions/catalogue/values';
 import type {Settings} from './SettingsTypes';
-import type {OverviewQuery, OverviewReadResult, ProfileReferenceFact} from './UserTypes';
+import type {ProfileReferenceFact} from './UserTypes';
+import type {OverviewQuery} from './OverviewTypes';
 
 import type {EventInvoice} from '../../backend/modules/database/entities/event/EventInvoice';
 import type {DIETARY, EventOrdinaryFacts} from './EventTypes';
@@ -990,15 +991,6 @@ export interface PermissionDiscoveryRequest {
     readonly session: SessionLike | ApiSessionAdmissionEvidence;
     readonly queries: readonly OverviewQuery[];
     readonly accessPage?: number;
-}
-
-/** Raw lifecycle/parent sources stay inside the snapshot; omitted protected fields are not false empty values. */
-export type PermissionOverviewResult = Omit<OverviewReadResult, 'archiveSnapshot' | 'visibility' | 'contextEvents'>;
-
-/** Late display hydration retains an explicit fact only inside DBAL, never in a browser payload. */
-export interface PermissionOverviewDescriptionRow {
-    id: string;
-    descriptionAllowed: number | string;
 }
 
 /** Feature-owned protected projections; denied information is omitted instead of fabricated as empty source facts. */

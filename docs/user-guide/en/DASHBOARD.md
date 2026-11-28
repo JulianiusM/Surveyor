@@ -7,7 +7,7 @@ status: current
 last-verified: 2026-11-27
 verification-baseline: docs-baseline-2026-09-06-d14
 verification-scope: source review of managed-card Access, deletion and the saved commitments views
-source-anchors: src/backend/controller/entity/; src/backend/modules/archive/policy.ts; src/backend/modules/database/services/EntityLifecycleService.ts; src/backend/modules/database/services/UserService.ts; src/backend/controller/userController.ts; tests/integration/entity-overview.spec.ts; tests/unit/application-utilities.spec.ts; src/backend/controller/helpController.ts; tests/unit/help-documentation.spec.ts; src/frontend/; src/common/locales/
+source-anchors: src/backend/controller/entity/; src/backend/modules/archive/policy.ts; src/backend/modules/database/services/EntityLifecycleService.ts; src/backend/modules/database/services/overview/OverviewService.ts; src/backend/controller/overview.ts; tests/integration/entity-overview.spec.ts; tests/unit/application-utilities.spec.ts; src/backend/controller/helpController.ts; tests/unit/help-documentation.spec.ts; src/frontend/; src/common/locales/
 heading-anchors: 1:your-overview; 2:open-your-overview; 2:check-the-active-profile; 2:understand-the-two-collections; 2:find-an-item; 3:search; 3:filter-by-type; 2:read-and-open-a-card; 2:open-an-event-s-linked-entities; 2:find-archived-and-hidden-items; 2:hide-or-show-an-item-only-for-yourself; 2:archive-or-restore-for-everyone; 2:use-owner-actions; 2:create-a-new-item; 2:navigation-at-a-glance; 2:troubleshooting; 3:an-expected-item-is-missing; 3:an-overview-page-could-not-load; 3:duplicate-or-delete-is-missing; 3:both-collections-are-empty; 2:related-guides
 next-review: overview-or-navigation-visible-UI-change
 -->

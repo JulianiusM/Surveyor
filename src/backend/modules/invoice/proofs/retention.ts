@@ -23,7 +23,7 @@ import {invoiceText} from '../wording';
 import {format, subMonths} from 'date-fns';
 import type {EntityManager} from 'typeorm';
 import type {EventInvoicePool} from '../../database/entities/event/EventInvoicePool';
-import * as invoiceService from '../../database/services/EventInvoiceService';
+import * as invoiceService from '../../database/services/event/EventInvoiceService';
 import settings from '../../settings';
 import {requireLockedPool, savePoolChange} from '../operations/state';
 import {cleanupInvoiceProofs, deleteInvoiceProof, rememberInvoiceProofs} from './proofs';

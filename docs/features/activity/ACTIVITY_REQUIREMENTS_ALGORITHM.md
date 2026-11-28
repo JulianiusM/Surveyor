@@ -7,7 +7,7 @@ status: current
 last-verified: 2026-11-24
 verification-baseline: docs-baseline-2026-09-05-d00
 verification-scope: current requirement and recommendation admission and warning disclosure; original algorithms, queue and persistence retained
-source-anchors: src/types/server/ActivityTypes.d.ts; src/backend/modules/database/services/ActivityService.ts; tests/unit/activity-linked-recommendations.spec.ts; tests/integration/activity-plan-interlinking.spec.ts; tests/e2e/frontend-activity-advanced.spec.ts; src/common/activity/requirements.ts; src/backend/modules/activity/participation/availability.ts; src/backend/modules/activity/allocation/fairAssignment.ts; src/backend/modules/activity/allocation/autoAssignment.ts; src/backend/modules/activity/recommendations/recommendations.ts; src/backend/modules/activity/recommendations/recommendationJobs.ts; src/backend/modules/database/services/ActivityRequirementService.ts; src/backend/modules/database/services/ActivityRecommendationService.ts; src/backend/controller/activityController.ts; tests/unit/activity-requirements.spec.ts; tests/unit/activity-auto-assignment.spec.ts; tests/unit/activity-recommendation-jobs.spec.ts; tests/integration/activity-workflows.spec.ts; src/frontend/features/activity/; src/backend/routes/api/v1/activity.ts
+source-anchors: src/types/server/ActivityTypes.d.ts; src/backend/modules/database/services/activity/ActivityService.ts; tests/unit/activity-linked-recommendations.spec.ts; tests/integration/activity-plan-interlinking.spec.ts; tests/e2e/frontend-activity-advanced.spec.ts; src/common/activity/requirements.ts; src/backend/modules/activity/participation/availability.ts; src/backend/modules/activity/allocation/fairAssignment.ts; src/backend/modules/activity/allocation/autoAssignment.ts; src/backend/modules/activity/recommendations/recommendations.ts; src/backend/modules/activity/recommendations/recommendationJobs.ts; src/backend/modules/database/services/activity/ActivityRequirementService.ts; src/backend/modules/database/services/activity/ActivityRecommendationService.ts; src/backend/controller/activityController.ts; tests/unit/activity-requirements.spec.ts; tests/unit/activity-auto-assignment.spec.ts; tests/unit/activity-recommendation-jobs.spec.ts; tests/integration/activity-workflows.spec.ts; src/frontend/features/activity/; src/backend/routes/api/v1/activity.ts
 next-review: implementation-change,D14
 -->
 
@@ -417,8 +417,8 @@ A change to this subsystem should review all of the following together:
 - Warning admission/private projection and recommendation review/application: `src/backend/modules/activity/recommendations/recommendations.ts`
 - Job coordination: `src/backend/modules/activity/recommendations/recommendationJobs.ts`
 - Generation/job integration: `src/backend/modules/activity/allocation/autoAssignment.ts`
-- Requirement DBAL: `src/backend/modules/database/services/ActivityRequirementService.ts`
-- Recommendation DBAL: `src/backend/modules/database/services/ActivityRecommendationService.ts`
+- Requirement DBAL: `src/backend/modules/database/services/activity/ActivityRequirementService.ts`
+- Recommendation DBAL: `src/backend/modules/database/services/activity/ActivityRecommendationService.ts`
 - Controller orchestration: `src/backend/controller/activityController.ts`
 - Browser requirement workflow: `src/frontend/features/activity/requirements/ActivityRequirements.vue`
 - Browser recommendation workflow: `src/frontend/features/activity/recommendations/ActivityRecommendations.vue`

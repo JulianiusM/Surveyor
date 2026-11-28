@@ -9,7 +9,7 @@
 
 import type {PermissionResourceReference} from '../../src/types/server/PermissionTypes';
 import {describe, expect, it} from 'vitest';
-import {normalizePermissionResource} from '../../src/backend/modules/database/services/PermissionStorageService';
+import {normalizePermissionResource} from '../../src/backend/modules/database/services/permissions/PermissionStorageService';
 
 /**
  * Inspect the production storage normalizer before any resource predicate or database access is constructed.

@@ -27,9 +27,9 @@ import {
 import {PermissionPersonalPolicy} from '../../src/backend/modules/database/entities/permissions/PermissionPersonalPolicy';
 import {
     readPermissionAccess, withLockedPermissionWrite,
-} from '../../src/backend/modules/database/services/EntityAdminService';
+} from '../../src/backend/modules/database/services/permissions/EntityAdminService';
 import {getRootRepository} from '../../src/backend/modules/database/services/EntityLifecycleService';
-import {withPermissionReadSnapshot} from '../../src/backend/modules/database/services/permissionReads/reading';
+import {withPermissionReadSnapshot} from '../../src/backend/modules/database/services/permissions/reads/reading';
 import {
     checkPermissions, closePermissionPolicyCache, createPermissionCheck, evaluatePermissionBatch,
     evaluatePermissions, getPermissionPolicyCacheStats, getPreparedPermissions, getPreparedPermissionsOnManager,

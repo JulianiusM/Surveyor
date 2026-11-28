@@ -10,13 +10,14 @@
  */
 
 import {generateUniqueId} from '../../src/backend/modules/lib/identity/generation';
+import {updateRootHeader} from '../../src/backend/modules/database/services/EntityLifecycleService';
 import type {SurveyCreateInputContract} from '../../src/types/shared/ApiSchemas';
 import {randomUUID} from 'node:crypto';
 import {afterAll, afterEach, beforeAll, beforeEach, describe, expect, it} from 'vitest';
 import * as surveys from '../../src/backend/controller/surveyController';
 import {surveyFlow} from '../../src/backend/routes/surveyFlow';
 import {contractValidator} from '../../src/backend/modules/api/contracts';
-import {getArchiveStates} from '../../src/backend/modules/entityArchival';
+import {getArchiveStates} from '../../src/backend/modules/archive/lifecycle';
 import {archiveKey} from '../../src/backend/modules/archive/policy';
 import {AppDataSource} from '../../src/backend/modules/database/dataSource';
 import {Survey} from '../../src/backend/modules/database/entities/surveys/Survey';
@@ -26,7 +27,7 @@ import {Guest} from '../../src/backend/modules/database/entities/user/Guest';
 import {Profile} from '../../src/backend/modules/database/entities/user/Profile';
 import * as surveyService from '../../src/backend/modules/database/services/SurveyService';
 import {readOverviewForProfile, saveOverviewVisibilityForProfile} from '../keywords/overviewKeywords';
-import {getVisibilityPreferences} from '../../src/backend/modules/database/services/UserService';
+import {getVisibilityPreferences} from '../../src/backend/modules/database/services/overview/OverviewService';
 import type {SessionLike} from '../../src/types/server/PermissionTypes';
 
 import {persistIntegrationProfile} from '../keywords/coreDomainKeywords';
@@ -290,7 +291,7 @@ describe('versioned Survey production operations', () => {
         const id = await fixture();
         const title = `Overview survey ${id}`;
         await surveys.patchSurveyMetadata(id, {title}, actor(owner));
-        await surveyService.updateHeaderImage(id, 'uploads/overview-survey.png');
+        await updateRootHeader('survey', id, 'uploads/overview-survey.png');
         const choice = (await surveys.readSurvey(id, actor(guest))).data.combinations[0]!;
         await surveys.submitSurveyBallot(id, {answers: {[choice.id]: 'no'}}, actor(guest));
 

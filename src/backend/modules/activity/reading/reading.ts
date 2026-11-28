@@ -15,12 +15,12 @@ import type {PermissionActivityContent, PermissionActivityParticipant, Permissio
 import {
     getActivityPlanById, getActivityPlanTextFields, getActivitySlotsFlat, getActivitySlotAssigneeRows, getAllRoles,
     getParticipantRolesForPlan,
-} from '../../database/services/ActivityService';
+} from '../../database/services/activity/ActivityService';
 import {APIError} from '../../lib/errors';
 import {ApiProblem} from '../../api/errors';
 import {civilDateWindow} from '../../../../common/lib/civilDate';
 import {groupByUuid, isUuidIdentity, sameUuid, uuidKey} from '../../../../common/lib/uuid';
-import {projectEventParticipants} from '../../lib/util';
+import {projectEventParticipants} from '../../lib/presentation/eventParticipants';
 import {loadPermissionEventInformationSource} from '../../event/reading/reading';
 import {readPermissionChildSettingsEvent} from '../../event/reading/discovery';
 import {projectPermissionDescription, projectPermissionParticipants} from '../../permissions/delivery/information';
@@ -36,9 +36,9 @@ import {prepareActivityReadView} from './viewReading';
 import {presentPermissionActivitySchedule} from './exports';
 import {maySetPermissionActivitySelfAssignment, permissionActivityBlockedActions, preparePermissionActivitySlotActions} from '../management/actions';
 import {permissionActivityTextActions} from '../management/text';
-import {rootHeaderToken} from '../../entityHeader';
+import {rootHeaderToken} from '../../entity/header';
 import {getArchiveSnapshot} from '../../database/services/EntityLifecycleService';
-import {getArchiveStates, projectArchiveActions} from '../../entityArchival';
+import {getArchiveStates, projectArchiveActions} from '../../archive/lifecycle';
 import {archiveKey} from '../../archive/policy';
 import {projectEntityHeader} from '../../lib/presentation/entityCards';
 import {withPermissionActivityAction} from '../management/authority';

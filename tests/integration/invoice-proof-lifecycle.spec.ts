@@ -26,8 +26,8 @@ import {EventInvoice} from '../../src/backend/modules/database/entities/event/Ev
 import {Event} from '../../src/backend/modules/database/entities/event/Event';
 import {EventInvoicePool} from '../../src/backend/modules/database/entities/event/EventInvoicePool';
 import {AddInvoiceProofFiles1793059200000} from '../../src/backend/migrations/1793059200000-AddInvoiceProofFiles';
-import * as invoiceService from '../../src/backend/modules/database/services/EventInvoiceService';
-import * as eventService from '../../src/backend/modules/database/services/EventService';
+import * as invoiceService from '../../src/backend/modules/database/services/event/EventInvoiceService';
+import * as eventService from '../../src/backend/modules/database/services/event/EventService';
 import * as invoiceOperations from '../../src/backend/modules/invoice/operations/invoiceOperations';
 import {
     allocateInvoiceProofUpload, cleanupInvoiceProofs, createInvoiceProofManifest, finishInvoiceProofRequest,
@@ -35,7 +35,7 @@ import {
 } from '../../src/backend/modules/invoice/proofs/proofs';
 import {purgeExpiredInvoices} from '../../src/backend/modules/invoice/proofs/retention';
 import {prepareFileUploader} from '../../src/backend/modules/lib/files/fileCommons';
-import * as eventPoolController from '../../src/backend/controller/eventPoolController';
+import * as eventPoolController from '../../src/backend/controller/event/finance';
 import settings from '../../src/backend/modules/settings';
 import {
     closeIntegrationDatabase, drainIntegrationDatabaseFixtures, initializeIntegrationDatabase,

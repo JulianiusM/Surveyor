@@ -7,7 +7,7 @@ status: current
 last-verified: 2026-11-24
 verification-baseline: docs-baseline-2026-09-06-d14
 verification-scope: normalized permission route, Settings, creation, Overview and temporary Finance guidance inspected in release source
-source-anchors: package.json; src/backend/app.ts; src/backend/server.ts; src/backend/modules/frontendAssets.ts; src/backend/modules/frontendRenderer.ts; src/frontend/; src/backend/routes/; src/backend/controller/; src/backend/modules/database/; src/backend/modules/api/; contracts/api/v1/; src/common/locales/; scripts/generate-api.mjs; scripts/generate-locales.mjs; scripts/check-development-policy.mjs; scripts/watch-frontend-inputs.mjs; vite.config.mts; vitest.config.mts; playwright.config.ts; playwright.frontend.config.ts; playwright.integration.config.ts; docs/decisions/DEC-006-FRONTEND-FRAMEWORK.md
+source-anchors: package.json; src/backend/app.ts; src/backend/server.ts; src/backend/modules/frontend/assets.ts; src/backend/modules/frontend/renderer.ts; src/frontend/; src/backend/routes/; src/backend/controller/; src/backend/modules/database/; src/backend/modules/api/; contracts/api/v1/; src/common/locales/; scripts/generate-api.mjs; scripts/generate-locales.mjs; scripts/check-development-policy.mjs; scripts/watch-frontend-inputs.mjs; vite.config.mts; vitest.config.mts; playwright.config.ts; playwright.frontend.config.ts; playwright.integration.config.ts; docs/decisions/DEC-006-FRONTEND-FRAMEWORK.md
 next-review: development-workflow-or-help-tooling-change
 -->
 
@@ -165,12 +165,17 @@ src/backend/routes/api/v1/                 generated-contract feature API adapte
 src/backend/routes/api.ts                  API version selection and early-error dispatch
 src/backend/routes/api/v1.ts               version-specific domain composition
 src/backend/controller/                    request and response orchestration
+src/backend/controller/identity/           account and Guest authentication, Profile workflows and Session completion
+src/backend/controller/event/              Event and Finance request coordination
+src/backend/controller/lists/              Packing and Drivers request coordination
 src/backend/middleware/                    shared request flows and authorization
 src/backend/modules/database/entities/     TypeORM entities
 src/backend/modules/database/services/     database and transaction functions
+                                          activity/, event/, lists/, overview/ and permissions/ service families
 src/backend/modules/database/subscribers/  TypeORM subscribers
 src/backend/migrations/                    TypeORM migrations
-src/backend/modules/lib/                   private cross-feature utilities
+src/backend/modules/frontend/              server-side Vue rendering and asset delivery
+src/backend/modules/lib/                   private cross-feature helpers by responsibility
 src/backend/views/                         standalone Activity/Event print templates
 src/frontend/                              Vue app, components, composables and feature views
 src/common/                                browser-safe shared implementations
@@ -384,7 +389,7 @@ runtime API. Component contracts retain their feature/browser owner rather than 
   writes remain inside that transaction; never weaken atomicity by moving the check before lock acquisition.
 - Preserve the distinction between account IDs, guest IDs, profile IDs, entity IDs, item IDs, and event-registration IDs.
 
-Resolve backend UUID references through `modules/lib/identity/uuid.ts` rather than adding local case conversion or comparing
+Resolve backend UUID references through `src/common/lib/uuid.ts` rather than adding local case conversion or comparing
 raw request IDs with stored foreign keys. Its identity helpers do not validate input, trim values or reinterpret
 non-UUID strings. Use UUID keys on both sides of lookup maps and keep resolved rows for writes and their existing
 presentation values. Preserve explicit null/omitted context semantics, method grants and opaque comparison tokens.
@@ -433,7 +438,7 @@ transport-specific errors.
 Matching callback-based commands share `executePreparedJson` in the existing API transport owner. The caller retains
 its established preparation stage, result-first or invariant protocol, file ownership, response headers and delivery;
 sharing receipt capture does not strengthen an operation's transaction or change when it can reject.
-The domain document routers use `src/backend/modules/frontendRenderer.ts` for Vue HTML and ordinary document
+The domain document routers use `src/backend/modules/frontend/renderer.ts` for Vue HTML and ordinary document
 errors, reusing controller projections. The outer generic error handler supplies a localized private/no-store
 plain-text response if parsing, session admission or rendering fails. Components do not duplicate business behavior.
 
@@ -1390,7 +1395,7 @@ default transaction snapshot includes a creator that committed while cleanup wai
 independently, and deletion still commits before deactivation mail and later Session completion. Transfer retains its
 existing manager and precommit mail preparation; Guest cleanup retains its existing path.
 
-Guest registration, API account signup and activation use the existing user controller's `commitIdentityCompletion`
+Guest registration, API account signup and activation use `commitIdentityCompletion` in the identity completion controller
 through `UserService.withIdentitySessionTransaction`. The controller owns expiry/context checks, staged identity and
 result preparation; pure DBAL owns the manager, row lock and persistence. Prepare required projections and serialized
 replies before final commit through the existing session/transport owners. API envelopes cross generated validators;
@@ -1443,7 +1448,9 @@ public visits gain no cookie or row. Retained Activity print uses `renderNativeD
 consumption and direct Express rendering, avoiding a second express-flash getter or empty-state write. This bounded
 extension is approved in DEC-007; ordinary provider/deactivation identity writes retain their own boundaries.
 
-`UserService.createSessionStore` owns the repository-bound store and its persistence callbacks. The existing
+`database/services/identity/sessionStore.ts` owns the repository-bound store and its persistence callbacks.
+The [Session store ownership amendment](decisions/DEC-007-APPLICATION-ARCHITECTURE-REMEDIATION.md#session-store-ownership-amendment-2026-11-28)
+records the factory placement and the existing Session transaction boundary. The existing
 `lib/identity/session` module retains request-session construction, staging and store-protocol helpers, without direct database access.
 The configured session store acknowledges ordinary renewal exactly once after its expiry-only update settles.
 Renewal preserves the one-day TTL and identity JSON. Response bytes may already be sent when a storage error is
@@ -1934,11 +1941,12 @@ attachment or cleanup. `npm run proof:reconcile -- --help` describes the mainten
 
 ### Entity archival
 
-Feature controllers coordinate lifecycle command adapters, `controller/lists/reading.ts` composes authorized
-list settings presentation, and `userController` coordinates personal-visibility adapters. The existing `entityArchival` feature owns their business rules, including
-personal-visibility membership/write decisions under the supplied lock. `EntityLifecycleService`
-keeps root selection, parent loading, transaction locks, and archive/restore writes together;
-the existing `UserService` owns profile visibility persistence and single-target membership queries. Feature services
+Feature controllers coordinate lifecycle command adapters and `modules/lists/reading.ts` composes authorized
+list settings presentation. `modules/archive/lifecycle.ts` owns archive and restore business rules, while
+`EntityLifecycleService` owns root selection, parent loading, transaction locks, and archive/restore writes.
+The versioned Overview route coordinates the personal-visibility request and response. `modules/overview/visibility.ts`
+checks current membership and prepares the result under the supplied lock. `OverviewService` owns the matching
+membership queries and private preference persistence. Feature services
 retain their own membership predicates. `modules/archive/policy.ts` is the single computation boundary, and
 `getArchivePresentations` supplies authorized controls to shared cards and notices. Keep these rules out of individual
 feature controllers and avoid per-card parent queries.
@@ -1953,9 +1961,9 @@ unknown delivery still requires deliberate inspection rather than automatic repl
 Controls receive feature-owned generated operations. Packing injects
 `archivePackingList` and `restorePackingList` through `PackingApi`; Event injects its root/child lifecycle operations;
 Overview injects
-`setOverviewVisibility` through its API owner. Each uses the shared transport/validated result and existing
-feature-controller or `userController` operation. Neither reusable lifecycle presentation nor a second
-controller/service duplicates grants, root/parent policy or visibility eligibility.
+`setOverviewVisibility` through its API owner. Each uses shared transport and validated results from its
+owning operation. The [Overview ownership amendment](decisions/DEC-007-APPLICATION-ARCHITECTURE-REMEDIATION.md#overview-ownership-amendment-2026-11-28)
+records the current request, business and persistence owners.
 
 `createEntityLifecycle` in `src/frontend/composables/entity/entityLifecycle.ts` shares archive/restore confirmation,
 desired-state dispatch and success wording across Settings, Overview and Event Things to do. It composes each
@@ -1990,10 +1998,15 @@ access. New and duplicated roots receive fresh IDs and default lifecycle state. 
 
 ### Paged profile overview
 
-Keep normalized Overview persistence in `UserService.getPermissionOverviewPages` and request normalization in
-`userController`. The shared permission delivery owner builds the candidate scopes and projection. Reuse native
+`database/services/overview/OverviewService.ts` owns normalized Overview persistence. `controller/overview.ts`
+normalizes the page request, while the versioned Overview route handles Session admission and delivery. The shared
+permission delivery owner builds the candidate scopes and projects private read facts into cards. Reuse native
 participation and Survey ownership, and independently qualify management-only Access. Event registration or
 ownership supplies no blanket membership in linked children.
+
+`database/services/overview/contributions.ts` owns retained commitment reads, including the bounded relationship
+keys and hydration used by the permission delivery and review owners. It shares the existing Event placement
+query while leaving contribution admission and public links with the feature modules.
 
 The service joins personal preferences and uses `EntityLifecycleService` for shared archival query inputs. SQL
 placement must agree with `isEffectivelyArchived` and `isHiddenInOverview`. An event represents a child only when both
@@ -2020,8 +2033,8 @@ reset both page numbers. Membership loss, relinking and deletion recompute a val
 an obsolete container. Real scale checks must distinguish bounded rows/HTML/DOM from query scans and response time;
 inspect actual query plans before proposing indexes, with matching entity declarations and reviewed migrations.
 
-One service-owned read snapshot covers cards, totals, placement, and lifecycle inputs. Pass its raw `ArchiveSnapshotEntry`
-map to `getArchivePresentations`; the shared controller projects effective state without rereading after paging. Batch permission projection for the returned
+One actor read snapshot covers cards, totals, placement, and lifecycle inputs. Pass its raw `ArchiveSnapshotEntry`
+map to the shared archive projection; permission delivery projects effective state without rereading after paging. Batch permission projection for the returned
 cards and their necessary parents. A fallback parent's title and link require its own normalized Read. Never reuse a
 rendered expansion button as authorization for a later read. The selected event and each child are revalidated on
 every request, and stale selections/pages resolve to the remaining valid overview.
@@ -2035,7 +2048,7 @@ can grow with membership even when returned cards/DOM are bounded; measure plans
 
 ### Invoice pool calculation and saved changes
 
-`eventPoolController.ts` provides route implementations by orchestrating request context, DBAL data, and the
+`controller/event/finance.ts` provides route implementations by orchestrating request context, DBAL data, and the
 business modules under `src/backend/modules/invoice/`, following the existing activity feature-folder pattern. It does not
 contain the allocation algorithm, persistence policy, message construction, or proof-retention implementation.
 

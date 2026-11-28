@@ -35,7 +35,7 @@ import type {InvoiceProofFile} from '../../database/entities/event/InvoiceProofF
 
 import {APIError} from '../../lib/errors';
 import {resolveStoredFile} from '../../lib/files/fileCommons';
-import * as invoiceService from '../../database/services/EventInvoiceService';
+import * as invoiceService from '../../database/services/event/EventInvoiceService';
 import {uploadFileMedia} from '../../../../common/lib/fileMedia';
 import {
     invoiceProofReconciliationActions, prepareProofReconciliationManifest, prepareProofRecoveryDays,

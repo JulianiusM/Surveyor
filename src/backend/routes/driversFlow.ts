@@ -8,9 +8,9 @@ import {readPermissionEventPickerOptions} from '../modules/event/reading/discove
 import {ordinaryPermissionSession} from '../modules/permissions/reading/reading';
 import {createPreparedDrivers, readPreparedCreationContext, readPreparedCreationEntry, readPreparedDuplicate} from '../controller/entity/creation';
 
-import * as controller from '../controller/driversController';
+import * as controller from '../controller/lists/drivers';
 
-import * as service from '../modules/database/services/DriverService';
+import {getListSnapshotRoot, withListReadSnapshot} from '../modules/database/services/lists/ListService';
 import type {DriversList} from '../modules/database/entities/drivers/DriversList';
 import {createGuestFlow, guestFlowResponse} from '../middleware/guestFlowFactory';
 import {readPermissionListActionView} from '../modules/lists/reading';
@@ -18,13 +18,13 @@ import {readPermissionListActionView} from '../modules/lists/reading';
 /** Drivers retains its read snapshot and receipt preparation while sharing actual routes. */
 export const driversFlow = createGuestFlow<'drivers', DriversList>({
     entityType: 'drivers', parameter: 'listId', apiPath: '/api/v1/drivers-lists',
-    loadRoot: service.getDriversListById,
+    loadRoot: id => getListSnapshotRoot('drivers', id),
 
     /** Keep Drivers page admission on its existing root/membership/grant snapshot. */
     withRoot(id, operation) {
 
         // The same manager crosses the argument-order adapter; no extra read boundary is introduced.
-        return service.withDriversReadSnapshot(id, (manager, root) => operation(root, manager));
+        return withListReadSnapshot('drivers', id, (manager, root) => operation(root, manager));
     },
 
     detailAddress: 'stored', guestAddress: 'stored',

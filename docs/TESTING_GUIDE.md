@@ -7,7 +7,7 @@ status: current
 last-verified: 2026-11-07
 verification-baseline: docs-baseline-2026-09-06-d14
 verification-scope: source-reviewed feature bundles, explicit CI/full selection, shared fixture lifetimes and build/report orchestration; runtime results remain in the permission implementation record
-source-anchors: package.json; src/backend/app.ts; src/frontend/; src/backend/routes/; src/backend/controller/; src/backend/modules/database/; src/backend/modules/database/__index__.ts; src/backend/modules/api/; contracts/api/v1/; src/common/locales/; scripts/generate-api.mjs; scripts/generate-locales.mjs; scripts/watch-frontend-inputs.mjs; scripts/release-publication.mjs; scripts/tests/release-publication.test.mjs; .github/workflows/ci.yml; .github/workflows/release.yml; vite.config.mts; vitest.config.mts; playwright.config.ts; playwright.frontend.config.ts; playwright.integration.config.ts; playwright.authentication-disabled.config.ts; tests/e2e/frontend-authentication-disabled.spec.ts; tests/support/database.ts; tests/support/frontendContracts.ts; tests/integration/frontend-development-runtime.spec.ts; tests/integration/permission-prepared-evaluation.spec.ts; tests/integration/permission-source-projection.spec.ts; docs/decisions/DEC-006-FRONTEND-FRAMEWORK.md; docs/permission-rework/AUTHORIZATION.md
+source-anchors: package.json; src/backend/app.ts; src/frontend/; src/backend/routes/; src/backend/controller/; src/backend/modules/database/; src/backend/modules/database/__index__.ts; src/backend/modules/api/; contracts/api/v1/; src/common/locales/; scripts/generate-api.mjs; scripts/generate-locales.mjs; scripts/watch-frontend-inputs.mjs; scripts/release-publication.mjs; scripts/tests/release-publication.test.mjs; .github/workflows/ci.yml; .github/workflows/release.yml; vite.config.mts; vitest.config.mts; playwright.config.ts; playwright.frontend.config.ts; playwright.integration.config.ts; playwright.authentication-disabled.config.ts; tests/e2e/frontend-authentication-disabled.spec.ts; tests/support/database.ts; tests/support/frontendContracts.ts; tests/integration/frontend-development-runtime.spec.ts; tests/integration/permission-prepared-evaluation.spec.ts; tests/integration/permission-source-projection.spec.ts; docs/decisions/DEC-006-FRONTEND-FRAMEWORK.md; docs/features/permissions/history/HISTORY.md
 next-review: test-layout-command-or-help-validation-change
 -->
 
@@ -516,7 +516,8 @@ npm run test:all      # one build, complete Vitest/browser/source workflows and 
 ### Approved disabled-login configuration exception
 
 The maintainer approved retaining `tests/e2e/frontend-authentication-disabled.spec.ts` as a specific E2E exception
-on 2026-11-06; the [permission authorization record](permission-rework/AUTHORIZATION.md) owns that scoped decision.
+on 2026-11-06. The [original U1 decision](https://github.com/JulianiusM/Surveyor/blob/3c708552dcc7065bc8719fc3936697b2aa81ad79/docs/permission-rework/AUTHORIZATION.md#L1443-L1450)
+records the scope.
 Its objective is to verify the public application when both local login and OIDC are disabled, including the
 session's published feature flags, direct login/register refusals, rendered provider/recovery/activation refusals and the login
 API's structured disabled response. It provides no authenticated business-grant coverage.

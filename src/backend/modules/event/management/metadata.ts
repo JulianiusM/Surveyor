@@ -13,8 +13,8 @@ import type {PermissionEventMetadataAction, PermissionEventMetadataBaseline, Per
 import {ApiProblem} from '../../api/errors';
 import {requireCurrentApiSession} from '../../api/session';
 import {comparisonToken, requireFieldComparison} from '../../api/transport';
-import {getEventById, withEventTransaction} from '../../database/services/EventService';
-import {normalizePermissionResource} from '../../database/services/PermissionStorageService';
+import {getEventById, withEventTransaction} from '../../database/services/event/EventService';
+import {normalizePermissionResource} from '../../database/services/permissions/PermissionStorageService';
 import {withProfileReferenceLocks} from '../../database/services/UserService';
 import {captureFrontendSessionIdentity} from '../../lib/identity/frontendSession';
 import {deadlineInputValue} from '../../lib/calendar';

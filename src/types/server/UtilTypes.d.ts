@@ -167,6 +167,3 @@ export interface HourlyJobRun {
      */
     close(): void;
 }
-
-/** Best-effort work awaited by ignoreException, which preserves success values but logs failure and resolves undefined. */
-export type IgnoredOperation = () => any;

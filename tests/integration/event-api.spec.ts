@@ -11,21 +11,22 @@
  */
 
 import type {EventMetadataContract, NormalizedEventCreateInputContract} from '../../src/types/shared/ApiSchemas';
+import {updateRootHeader} from '../../src/backend/modules/database/services/EntityLifecycleService';
 import type {PermissionExplicitValue} from '../../src/types/server/PermissionTypes';
 import {afterAll, beforeAll, describe, expect, it, afterEach} from 'vitest';
 afterEach(drainIntegrationDatabaseFixtures);
-import * as eventApi from '../../src/backend/controller/eventController';
+import * as eventApi from '../../src/backend/controller/event/event';
 import {eventFlow} from '../../src/backend/routes/eventFlow';
 import {readPermissionPageEntry} from '../../src/backend/middleware/guestFlowFactory';
-import {archivePermissionEntity, getArchiveStates, setPermissionAutomaticArchival} from '../../src/backend/modules/entityArchival';
+import {archivePermissionEntity, getArchiveStates, setPermissionAutomaticArchival} from '../../src/backend/modules/archive/lifecycle';
 import {archiveKey} from '../../src/backend/modules/archive/policy';
 import {readOverviewForProfile, saveOverviewVisibilityForProfile} from '../keywords/overviewKeywords';
 import {readPreparedPermissionPolicy} from '../../src/backend/controller/entity/access';
 import {createPreparedEvent, readPreparedCreationContext, readPreparedDuplicate} from '../../src/backend/controller/entity/creation';
 
-import * as eventService from '../../src/backend/modules/database/services/EventService';
-import * as adminService from '../../src/backend/modules/database/services/EntityAdminService';
-import * as invoiceService from '../../src/backend/modules/database/services/EventInvoiceService';
+import * as eventService from '../../src/backend/modules/database/services/event/EventService';
+import * as adminService from '../../src/backend/modules/database/services/permissions/EntityAdminService';
+import * as invoiceService from '../../src/backend/modules/database/services/event/EventInvoiceService';
 import {readEventRegistrationFinanceReview} from '../../src/backend/modules/invoice/reading/contributions';
 import {readPermissionEventOrganizerEntry, readPermissionEventOrganizerView, readPermissionEventParticipantExport,
     readPermissionEventParticipantsView, readPermissionEventSettings, readPermissionEventThingsToDo,
@@ -45,9 +46,10 @@ import {
     createPermissionEventDeadlineLink, readPermissionEventDeadlineLinks, readPermissionEventRegistrationDates,
     revokePermissionEventDeadlineLink, savePermissionEventRegistrationDates,
 } from '../../src/backend/modules/event/participation/registration';
-import * as activityService from '../../src/backend/modules/database/services/ActivityService';
-import * as driverService from '../../src/backend/modules/database/services/DriverService';
-import * as packingService from '../../src/backend/modules/database/services/PackingService';
+import * as activityService from '../../src/backend/modules/database/services/activity/ActivityService';
+import * as driverService from '../../src/backend/modules/database/services/lists/DriverService';
+import {getListSnapshotRoot} from '../../src/backend/modules/database/services/lists/ListService';
+import * as packingService from '../../src/backend/modules/database/services/lists/PackingService';
 import type {Profile} from '../../src/backend/modules/database/entities/user/Profile';
 import {EventInvoice} from '../../src/backend/modules/database/entities/event/EventInvoice';
 import {EventInvoicePool} from '../../src/backend/modules/database/entities/event/EventInvoicePool';
@@ -348,8 +350,8 @@ describe('versioned Event projections and native operation adoption', () => {
             await eventApi.deletePreparedEventChild(id, type, childId, admission, 'admin');
         }
         expect(await activityService.getActivityPlanById(activityId)).toBeNull();
-        expect(await packingService.getPackingListById(packingId)).toBeNull();
-        expect(await driverService.getDriversListById(driversId)).toBeNull();
+        expect(await getListSnapshotRoot('packing', packingId)).toBeNull();
+        expect(await getListSnapshotRoot('drivers', driversId)).toBeNull();
         expect(await eventService.getEventById(id)).not.toBeNull();
     }));
 
@@ -431,7 +433,7 @@ describe('versioned Event projections and native operation adoption', () => {
      */
     it('projects only own attendance and counts without roster, invoice, account or storage details', withIntegrationDatabaseFixture(async () => {
         const id = await createIntegrationEvent(owner.id, 'Private Event projections');
-        await eventService.updateHeaderImage(id, 'uploads/private-event-storage.png');
+        await updateRootHeader('event', id, 'uploads/private-event-storage.png');
 
         // Binary delivery resolves the internal path only under actual ordinary Read on this Event.
         const resource = {resourceType: 'event', resourceId: id} as const;

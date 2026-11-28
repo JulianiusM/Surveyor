@@ -10,8 +10,8 @@ import type {ListItemCreationFields, ListItemCreationOptions, ListItemPatchConte
 import type {PackingItem} from '../../database/entities/packing/PackingItem';
 import type {DriversItem} from '../../database/entities/drivers/DriversItem';
 
-import * as packing from '../../database/services/PackingService';
-import * as drivers from '../../database/services/DriverService';
+import * as packing from '../../database/services/lists/PackingService';
+import * as drivers from '../../database/services/lists/DriverService';
 import {APIError} from '../../lib/errors';
 import {generateUniqueId} from '../../lib/identity/generation';
 

@@ -25,7 +25,7 @@
 import {invoiceText, invoiceRejectionCause} from '../wording';
 import type {EntityManager} from 'typeorm';
 import type {EventInvoicePool} from '../../database/entities/event/EventInvoicePool';
-import * as invoiceService from '../../database/services/EventInvoiceService';
+import * as invoiceService from '../../database/services/event/EventInvoiceService';
 import {APIError} from '../../lib/errors';
 import {requireLockedPool, assertLockedParticipant, savePoolChange, withInvoicePoolOperation} from './state';
 import type {InvoiceTakeoverChange, InvoiceTakeoverSaveResult, InvoicePoolAuthority} from '../../../../types/server/InvoicePoolTypes';

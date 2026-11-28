@@ -23,14 +23,8 @@
  */
 
 import type {EntityCardContract} from '../../../../types/shared/ApiSchemas';
-import type {
-    Entity,
-    EntityCardAppearance,
-    EntityCardActions,
-    EntityCardWithActions,
-    DashboardEntities,
-    EntityBase
-} from '../../../../types/server/UserTypes';
+import type {Entity, EntityCardAppearance, EntityCardActions, EntityCardWithActions, EntityBase} from '../../../../types/server/UserTypes';
+import type {DashboardEntities} from '../../../../types/server/OverviewTypes';
 import {isEntityType, ENTITIES} from '../../../../common/lib/entityIdentity';
 import type {EntityType} from '../../../../types/shared/UtilityTypes';
 import crypto from 'node:crypto';

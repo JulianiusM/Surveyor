@@ -23,14 +23,14 @@ import {
 } from '../../src/backend/modules/database/entities/permissions/PermissionPersonalPolicy';
 import {PermissionAcceptance} from '../../src/backend/modules/database/entities/permissions/PermissionAcceptance';
 import {PermissionGroup} from '../../src/backend/modules/database/entities/permissions/PermissionGroup';
-import * as entityAdminService from '../../src/backend/modules/database/services/EntityAdminService';
+import * as entityAdminService from '../../src/backend/modules/database/services/permissions/EntityAdminService';
 import {getRootRepository} from '../../src/backend/modules/database/services/EntityLifecycleService';
 import {
     readPermissionAccess, withLockedPermissionWrite,
-} from '../../src/backend/modules/database/services/EntityAdminService';
+} from '../../src/backend/modules/database/services/permissions/EntityAdminService';
 import {PERMISSION_MAX_COMPILED_BYTES} from '../../src/backend/modules/permissions/evaluation/compilation';
 import {createPermissionGroup, writePermissionDecisions} from '../../src/backend/modules/permissions/management/policies';
-import {replacePermissionGroupMembers} from '../../src/backend/modules/database/services/PermissionStorageService';
+import {replacePermissionGroupMembers} from '../../src/backend/modules/database/services/permissions/PermissionStorageService';
 import {readPermissionGroupEdit, readPermissionPolicyEdit} from '../../src/backend/modules/permissions/delivery/access';
 import {savePermissionAdministration} from '../../src/backend/modules/permissions/management/commands';
 import {

@@ -31,13 +31,13 @@ import type {ActivityAssignment} from '../../database/entities/activity/Activity
 
 import type {SessionLike} from '../../../../types/server/PermissionTypes';
 
-import * as activityService from '../../database/services/ActivityService';
+import * as activityService from '../../database/services/activity/ActivityService';
 import {collectManualAssignmentWarnings, overlapConfirmation, requireOverlapConfirmation} from '../recommendations/recommendations';
 import {invalidateEventContext} from '../allocation/autoAssignment';
 import {requireActivityDuration} from './requirements';
 import {requireRecommendationContext} from './context';
 import {assertActivityRoleCapacity, countActivityRoleLinks} from './roleCapacity';
-import {invalidateGeneratedRecommendations} from '../../database/services/ActivityRecommendationService';
+import {invalidateGeneratedRecommendations} from '../../database/services/activity/ActivityRecommendationService';
 import {APIError} from '../../lib/errors';
 import {fromISOtoLocal} from '../../lib/calendar';
 import {sameUuid} from '../../../../common/lib/uuid';

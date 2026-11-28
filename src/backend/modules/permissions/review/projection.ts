@@ -24,14 +24,14 @@ import type {
     PermissionProjectedLocalChange, PermissionReviewViewer, PermissionRegistrationContributionEffect,
     PermissionDirectedReviewEvidence, PermissionOrganizerRemovalProjection, PermissionReviewProjectionOptions,
 } from '../../../../types/server/PermissionReviewTypes';
-import type {ProfileContributionSources} from '../../../../types/server/UserTypes';
+import type {ProfileContributionSources} from '../../../../types/server/ContributionTypes';
 import {sameUuid, uuidKey} from '../../../../common/lib/uuid';
 import {permissionPairKey} from '../../../../common/lib/permissionIdentifiers';
 import {APIError} from '../../lib/errors';
 import {getPermissionReviewRootHeaders} from '../../database/services/EntityLifecycleService';
 import {getProfilesByIds} from '../../database/services/UserService';
-import {getEventRegistrationForWrite} from '../../database/services/EventService';
-import {readPermissionGroupPolicyOnManager} from '../../database/services/PermissionStorageService';
+import {getEventRegistrationForWrite} from '../../database/services/event/EventService';
+import {readPermissionGroupPolicyOnManager} from '../../database/services/permissions/PermissionStorageService';
 import {getPreparedPermissionBatchOnManager} from '../evaluation/evaluator';
 import {preparedPermissionsAllow} from '../evaluation/compilation';
 import {getPermissionPairs} from '../catalogue/catalogue';

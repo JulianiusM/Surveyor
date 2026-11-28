@@ -10,7 +10,7 @@ import {afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi} fr
 import {AddInvoiceProofFiles1793059200000} from '../../src/backend/migrations/1793059200000-AddInvoiceProofFiles';
 import {AddPermissionLinkConfirmation1794960000000} from '../../src/backend/migrations/1794960000000-AddPermissionLinkConfirmation';
 import {AppDataSource} from '../../src/backend/modules/database/dataSource';
-import {createSessionStore} from '../../src/backend/modules/database/services/UserService';
+import {createSessionStore} from '../../src/backend/modules/database/services/identity/sessionStore';
 import {readStoredSession} from '../../src/backend/modules/lib/identity/session';
 import {migrationIndexMatches} from '../../src/backend/modules/database/utils/migrations/metadata';
 import {

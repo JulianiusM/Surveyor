@@ -13,7 +13,7 @@ import type {MysqlDriver} from 'typeorm/driver/mysql/MysqlDriver';
 import {afterAll, beforeAll, describe, expect, it, afterEach} from 'vitest';
 afterEach(drainIntegrationDatabaseFixtures);
 import {AppDataSource, initDataSource} from '../../src/backend/modules/database/dataSource';
-import {withPermissionReadSnapshot} from '../../src/backend/modules/database/services/permissionReads/reading';
+import {withPermissionReadSnapshot} from '../../src/backend/modules/database/services/permissions/reads/reading';
 import {
     evaluatePermissionBatch, evaluatePermissions, withPermissionQuery,
 } from '../../src/backend/modules/permissions/evaluation/evaluator';

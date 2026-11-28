@@ -20,8 +20,8 @@ import type {
     PermissionStoredDecision
 } from '../../../../types/server/PermissionTypes';
 
-import * as admin from '../../database/services/EntityAdminService';
-import * as storage from '../../database/services/PermissionStorageService';
+import * as admin from '../../database/services/permissions/EntityAdminService';
+import * as storage from '../../database/services/permissions/PermissionStorageService';
 import {PERMISSION_LOCAL_VALUES} from '../catalogue/values';
 import {assertPermissionPairs} from '../evaluation/resolution';
 import {

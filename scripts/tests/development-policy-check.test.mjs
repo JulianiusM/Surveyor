@@ -485,9 +485,9 @@ test('reports every compatible negative source boundary from one actual CLI inve
     write(root, 'src/backend/modules/database/services/ExampleService.ts', [
         "import {APIError as Failure} from '../../lib/errors';",
         "import * as Problems from '../../api/problem';",
-        "export {operation} from '../../../controller/packingController';",
+        "export {operation} from '../../../controller/lists/packing';",
         "const errors = require('../../lib/errors.js');",
-        "type Controller = import('../../../controller/packingController');",
+        "type Controller = import('../../../controller/lists/packing');",
         "const later = import('../../api/problem');",
         "import Failure = require('../../lib/errors');",
         "const templateImport = import(`../../api/problem`);",

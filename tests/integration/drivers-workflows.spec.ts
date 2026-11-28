@@ -8,11 +8,13 @@
  */
 
 import {afterAll, afterEach, beforeAll, beforeEach, describe, expect, it} from 'vitest';
+import {updateRootHeader} from '../../src/backend/modules/database/services/EntityLifecycleService';
 import type {Profile} from '../../src/backend/modules/database/entities/user/Profile';
-import * as driversController from '../../src/backend/controller/driversController';
+import * as driversController from '../../src/backend/controller/lists/drivers';
 import {AppDataSource} from '../../src/backend/modules/database/dataSource';
 import {DriversAssignment} from '../../src/backend/modules/database/entities/drivers/DriversAssignment';
-import * as driverService from '../../src/backend/modules/database/services/DriverService';
+import * as driverService from '../../src/backend/modules/database/services/lists/DriverService';
+import {getListSnapshotRoot} from '../../src/backend/modules/database/services/lists/ListService';
 import {createDriversItemEntity} from '../factories/integrationEntityFactory';
 import {
     assignDriversItem, createDriversListWithItem, createIntegrationEvent, persistIntegrationProfile, prepareIntegrationProfileFixture,
@@ -73,15 +75,15 @@ describe('drivers list user stories', () => {
         // Persist the real parent/child relationship before comparing the root's returned ownership and title.
         const eventId = await createIntegrationEvent(owner.id, 'Drivers event');
         const listId = await driverService.createDriversList(owner.id, 'Camp drivers', 'Shared rides', eventId);
-        expect(await driverService.getDriversListById(listId)).toMatchObject({
+        expect(await getListSnapshotRoot('drivers', listId)).toMatchObject({
             title: 'Camp drivers', ownerId: owner.id, event: {id: eventId, title: 'Drivers event'},
         });
 
         // Metadata and header references retain the native operation surface; no uploaded bytes are manufactured.
         await driverService.updateDriversListTitle(listId, 'Updated drivers');
         await driversController.updateDescription(listId, {description: 'Updated rides'});
-        await driverService.updateHeaderImage(listId, 'drivers.jpg');
-        expect(await driverService.getDriversListById(listId)).toMatchObject({title: 'Updated drivers', description: 'Updated rides', headerImg: 'drivers.jpg'});
+        await updateRootHeader('drivers', listId, 'drivers.jpg');
+        expect(await getListSnapshotRoot('drivers', listId)).toMatchObject({title: 'Updated drivers', description: 'Updated rides', headerImg: 'drivers.jpg'});
 
         // Ordinary owner discovery and explicit delegated management remain separate persisted relationships.
         expect((await driverService.getDriversListByProfileId(owner.id)).map(list => list.id)).toContain(listId);
@@ -91,7 +93,7 @@ describe('drivers list user stories', () => {
         expect(managed.items.map(list => list.id)).toContain(listId);
 
         // Use the actual deletion owner and verify the same root disappears from its original discovery path.
-        const list = await driverService.getDriversListById(listId);
+        const list = await getListSnapshotRoot('drivers', listId);
         await driversController.deleteEntity(list!, {profile: owner, auth: {user: owner.user!}});
         expect((await driverService.getDriversListByProfileId(owner.id)).map(list => list.id)).not.toContain(listId);
     }));
@@ -109,7 +111,7 @@ describe('drivers list user stories', () => {
         expect(await driverService.getLastDriversItemNumber(listId)).toBe(1);
 
         // A second real ride establishes stable identities whose persisted order can then be reversed.
-        const list = await driverService.getDriversListById(listId);
+        const list = await getListSnapshotRoot('drivers', listId);
         await driversController.quickAddItem(list!, createDriversItemEntity({title: 'Second journey', pos: 2}), {profile: owner} as never);
         expect((await driverService.getDriversItems(listId)).map(entry => entry.title)).toEqual(['Airport journey', 'Second journey']);
         const second = (await driverService.getDriversItems(listId)).find(entry => entry.title === 'Second journey')!;

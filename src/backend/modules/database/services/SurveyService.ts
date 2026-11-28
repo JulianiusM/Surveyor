@@ -243,15 +243,6 @@ export async function getResponsesSorted(surveyId: string): Promise<GroupedRespo
 }
 
 /**
- * Persist the selected Survey's supplied image reference through its existing repository update.
- * Null/undefined keep their native update semantics; this operation neither validates bytes nor removes disk files.
- * The image-swap and feature owners retain admission, prior-reference selection and best-effort cleanup.
- */
-export async function updateHeaderImage(surveyId: string, headerImg?: string | null) {
-    await AppDataSource.getRepository(Survey).update(canonicalUuid(surveyId), {headerImg});
-}
-
-/**
  * Own one READ COMMITTED transaction and retain the selected Survey row's write lock when it exists.
  * Invoke action on that same manager with its nullable current row and return the callback result after transaction completion.
  * The feature decides absence/ownership and may reject; DBAL performs no HTTP/UI policy or response preparation itself.

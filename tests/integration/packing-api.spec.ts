@@ -10,6 +10,7 @@
  */
 
 import type {BasicEntityMetadataPatchContract} from '../../src/types/shared/ApiSchemas';
+import {updateRootHeader} from '../../src/backend/modules/database/services/EntityLifecycleService';
 import {afterAll, beforeAll, describe, expect, it, afterEach} from 'vitest';
 afterEach(drainIntegrationDatabaseFixtures);
 import {captureApiSessionAdmission} from '../../src/backend/modules/api/session';
@@ -21,14 +22,15 @@ import {readPermissionListDescription, readPermissionListMetadata, savePermissio
 import {writePermissionDecisions} from '../../src/backend/modules/permissions/management/policies';
 import {
     archiveExpiredEntities, archivePermissionEntity, restorePermissionEntity, setPermissionAutomaticArchival,
-} from '../../src/backend/modules/entityArchival';
+} from '../../src/backend/modules/archive/lifecycle';
 import {AppDataSource} from '../../src/backend/modules/database/dataSource';
 import {PackingAssignment} from '../../src/backend/modules/database/entities/packing/PackingAssignment';
 import {PackingList} from '../../src/backend/modules/database/entities/packing/PackingList';
 import type {Profile} from '../../src/backend/modules/database/entities/user/Profile';
-import * as adminService from '../../src/backend/modules/database/services/EntityAdminService';
-import * as eventService from '../../src/backend/modules/database/services/EventService';
-import * as packingService from '../../src/backend/modules/database/services/PackingService';
+import * as adminService from '../../src/backend/modules/database/services/permissions/EntityAdminService';
+import * as eventService from '../../src/backend/modules/database/services/event/EventService';
+import * as packingService from '../../src/backend/modules/database/services/lists/PackingService';
+import {getListSnapshotRoot} from '../../src/backend/modules/database/services/lists/ListService';
 import * as userService from '../../src/backend/modules/database/services/UserService';
 import {
     changeIntegrationPermissionAssociation, createIntegrationEvent, createPackingListWithItem,
@@ -94,7 +96,7 @@ describe('versioned packing projections and metadata preconditions', () => {
      */
     it('projects safe list fields and only the metadata fields the actor can edit', withIntegrationDatabaseFixture(async () => {
         const [id, item] = await createPackingListWithItem(owner.id);
-        await packingService.updateHeaderImage(id, 'uploads/private-storage-name.jpg');
+        await updateRootHeader('packing', id, 'uploads/private-storage-name.jpg');
         const resource = {resourceType: 'packing', resourceId: id} as const;
         const editorAdmission = captureApiSessionAdmission(await persistIntegrationPermissionSession(editor));
         const participantAdmission = captureApiSessionAdmission(await persistIntegrationPermissionSession(participant));
@@ -142,7 +144,7 @@ describe('versioned packing projections and metadata preconditions', () => {
         await expect(savePermissionListMetadata('packing', id, {title: 'Must not save', description: 'Forged'},
             metadata.editToken, editorAdmission))
             .rejects.toMatchObject({status: 403});
-        expect((await packingService.getPackingListById(id))!.title).toBe('Camp packing list');
+        expect((await getListSnapshotRoot('packing', id))!.title).toBe('Camp packing list');
     }));
 
     /**
@@ -206,7 +208,7 @@ describe('versioned packing projections and metadata preconditions', () => {
         await adminService.withLockedPermissionWrite(parent, [profile.id], manager =>
             writePermissionDecisions(manager, parent, personal, [{...read, value: 'inherit'}]));
         expect(await readPermissionListActionView('packing', id, guestAdmission)).toMatchObject({id, ...hidden});
-        expect(await packingService.getPackingListById(id)).toMatchObject({eventId});
+        expect(await getListSnapshotRoot('packing', id)).toMatchObject({eventId});
     }));
 
     /** Bind each independent metadata case to its own persisted list and owner Session. */
@@ -448,7 +450,7 @@ describe('versioned packing self-assignment commands', () => {
         await expect(setPermissionListSelfAssignment('packing', id, item.id, true, admission)).resolves.toMatchObject({selfAssigned: true});
         await expect(setPermissionListSelfAssignment('packing', id, item.id, false, admission)).resolves.toMatchObject({selfAssigned: false});
         await changeIntegrationPermissionAssociation(resource, eventId, sourceId, ownerAdmission);
-        expect(await packingService.getPackingListById(id)).toMatchObject({eventId});
+        expect(await getListSnapshotRoot('packing', id)).toMatchObject({eventId});
         await expect(setPermissionListSelfAssignment('packing', id, item.id, true, admission)).rejects.toMatchObject({status: 403});
         expect(await packingService.getPackingAssignments(id, participant.id)).toEqual([]);
     }));

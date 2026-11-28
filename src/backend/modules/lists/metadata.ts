@@ -19,23 +19,22 @@ import type {SessionLike, PermissionAuthorityContext, PermissionReadContext} fro
 import {comparisonToken, requireFieldComparison} from '../api/transport';
 import {ApiProblem} from '../api/errors';
 import {assertEntityPropertyContext} from '../event/linkage';
-import {withListRootLock} from '../database/services/ListService';
+import {getListSnapshotRoot, withListRootLock} from '../database/services/lists/ListService';
 import {getArchiveSnapshot} from '../database/services/EntityLifecycleService';
 import {readPermissionChildReadableEvent, readPermissionChildSettingsEvent} from '../event/reading/discovery';
-import {getPackingSnapshotRoot, updatePackingListProperties} from '../database/services/PackingService';
-import {getDriversSnapshotRoot, updateDriversListProperties} from '../database/services/DriverService';
+import {updatePackingListProperties} from '../database/services/lists/PackingService';
+import {updateDriversListProperties} from '../database/services/lists/DriverService';
 import {contractValidator} from '../api/contracts';
 import {permissionAuthorityReadContext, withPermissionOperationAuthority} from '../permissions/management/administration';
 import {permissionDuplicateAvailability, permissionOperationAllowed,
     permissionReadAllows, preparedAccessSettingsHint, readPermissionSourceContext,
     withPermissionOperationActorRead} from '../permissions/reading/reading';
 import {archiveKey} from '../archive/policy';
-import {getArchiveStates, projectArchiveActions} from '../entityArchival';
-import {rootHeaderToken} from '../entityHeader';
-import {normalizeListMetadataPatch} from '../entityProperties';
+import {getArchiveStates, projectArchiveActions} from '../archive/lifecycle';
+import {rootHeaderToken} from '../entity/header';
+import {normalizeListMetadataPatch} from '../entity/properties';
 import {projectEntityHeader} from '../lib/presentation/entityCards';
 
-const readRoot = {packing: getPackingSnapshotRoot, drivers: getDriversSnapshotRoot};
 const writeProperties = {packing: updatePackingListProperties, drivers: updateDriversListProperties};
 
 /** Qualify the ordinary Settings entry and its finite controls from one admitted list snapshot. */
@@ -56,7 +55,7 @@ export function readPermissionListSettings(type: ListType, id: string,
     admission: ApiSessionAdmissionEvidence): Promise<ListSettingsContract> {
     return withPermissionOperationActorRead(admission, async (manager, recipient, session) => {
         const context = await readPermissionSourceContext(manager, {resourceType: type, resourceId: id}, recipient);
-        const root = requireRoot(await readRoot[type](manager, context.resource.resourceId));
+        const root = requireRoot(await getListSnapshotRoot(type, context.resource.resourceId, manager));
         const reference = {type, id: root.id};
         const {available, editableFields, editHeader, manageArchive, duplicate, duplicateRequiresAccount, remove, linkEvent} =
             permissionListSettingsActions(context);
@@ -122,7 +121,7 @@ export function readPermissionListMetadata(type: ListType, id: string,
     return withPermissionOperationAuthority({resourceType: type, resourceId: id}, session, [], async (manager, context) => {
 
         // Reuse the actual family snapshot owner only after fresh current admission, without returning its parent graph.
-        const root = requireRoot(await readRoot[type](manager, context.resource.resourceId));
+        const root = requireRoot(await getListSnapshotRoot(type, context.resource.resourceId, manager));
         return permissionListMetadataBaseline(manager, context, root);
     });
 }
@@ -143,7 +142,7 @@ export function savePermissionListMetadata(type: ListType, id: string, input: Ba
 export function readPermissionListDescription(type: ListType, id: string,
     admission: ApiSessionAdmissionEvidence): Promise<EntityDescriptionBaselineContract> {
     return withPermissionOperationAuthority({resourceType: type, resourceId: id}, admission, [], async (manager, context) => {
-        const root = requireRoot(await readRoot[type](manager, context.resource.resourceId));
+        const root = requireRoot(await getListSnapshotRoot(type, context.resource.resourceId, manager));
 
         // The independent description method never returns or hashes a sibling field or parent value.
         return descriptionBaseline(await permissionListMetadataBaseline(manager, context, root, true));
@@ -174,12 +173,12 @@ function savePermissionListFields(type: ListType, id: string, input: BasicEntity
     return withPermissionOperationAuthority({resourceType: type, resourceId: id}, session, [], async (manager, context) => {
 
         // Whole submitted-field authority and current comparison precede any sparse persistence.
-        const root = requireRoot(await readRoot[type](manager, context.resource.resourceId));
+        const root = requireRoot(await getListSnapshotRoot(type, context.resource.resourceId, manager));
         const baseline = await permissionListMetadataBaseline(manager, context, root, descriptionOnly);
         if (Object.keys(patch).some(field => !Object.hasOwn(baseline.values, field))) throw new ApiProblem('FORBIDDEN');
         requireFieldComparison(editToken, baseline.editToken, Object.keys(patch));
         await writeProperties[type](root.id, patch, manager);
-        const result = await permissionListMetadataBaseline(manager, context, requireRoot(await readRoot[type](manager, root.id)), descriptionOnly);
+        const result = await permissionListMetadataBaseline(manager, context, requireRoot(await getListSnapshotRoot(type, root.id, manager)), descriptionOnly);
         prepare?.(result);
         return result;
     });

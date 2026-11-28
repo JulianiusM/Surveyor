@@ -19,7 +19,7 @@ import {civilDateWindow} from '../../../../common/lib/civilDate';
 import {ApiProblem} from '../../api/errors';
 import {contractValidator} from '../../api/contracts';
 import {comparisonToken, requireFieldComparison} from '../../api/transport';
-import * as activityService from '../../database/services/ActivityService';
+import * as activityService from '../../database/services/activity/ActivityService';
 import {permissionOperationAllowed} from '../../permissions/reading/reading';
 import {normalizeActivitySlotPatch, prepareActivitySlotDraft, validatePlanRoleIds} from '../participation/slots';
 import {permissionActivitySlotEditValues, permissionActivitySlotOwned} from './actions';

@@ -27,7 +27,6 @@ import type {ApiCommandPreparation} from '../shared/ApiTypes';
 import type {EntityManager} from 'typeorm';
 import type {VersionedListItemContext} from './ListTypes';
 import type {DriversItem} from '../../backend/modules/database/entities/drivers/DriversItem';
-import type {DriversList} from '../../backend/modules/database/entities/drivers/DriversList';
 import type {DriversAssignment} from '../../backend/modules/database/entities/drivers/DriversAssignment';
 
 export type DriversItemPosition = {
@@ -63,14 +62,6 @@ export type DriversItemCountRow = {
  * transaction. The snapshot does not itself choose assignment/unassignment permission or publish passenger rows.
  */
 export type DriversAssignmentAction<T> = (manager: EntityManager, item: DriversItem | null, existing: DriversAssignment | null, count: number) => Promise<T>;
-
-/**
- * Assemble one Drivers read result from a repeatable-read manager and its selected root, which may be null.
- * Keep delegated roster/content/permission reads on that manager so T describes the same source snapshot; the
- * controller owns missing-root and information-admission outcomes. Resolve T or propagate a read failure without
- * treating the presence of a list row as page, field or assignment-command permission.
- */
-export type DriversSnapshotReader<T> = (manager: EntityManager, list: DriversList | null) => Promise<T>;
 
 export type EnrichedDriversItem = DriversItem & {
     assignedCount: number;

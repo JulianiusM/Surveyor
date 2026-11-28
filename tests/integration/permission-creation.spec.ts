@@ -29,8 +29,8 @@ import {PermissionAcceptance} from '../../src/backend/modules/database/entities/
 import {PermissionLink} from '../../src/backend/modules/database/entities/permissions/PermissionLink';
 import {PermissionLinkPair} from '../../src/backend/modules/database/entities/permissions/PermissionLinkPair';
 import {getRootRepository} from '../../src/backend/modules/database/services/EntityLifecycleService';
-import {withLockedPermissionWrite} from '../../src/backend/modules/database/services/EntityAdminService';
-import {permissionCanonicalDocument} from '../../src/backend/modules/database/services/PermissionStorageService';
+import {withLockedPermissionWrite} from '../../src/backend/modules/database/services/permissions/EntityAdminService';
+import {permissionCanonicalDocument} from '../../src/backend/modules/database/services/permissions/PermissionStorageService';
 import {writePermissionDecisions} from '../../src/backend/modules/permissions/management/policies';
 import {captureApiSessionAdmission} from '../../src/backend/modules/api/session';
 import {persistSession} from '../../src/backend/modules/lib/identity/session';

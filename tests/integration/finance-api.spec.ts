@@ -18,12 +18,12 @@ import path from 'node:path';
 import http from 'node:http';
 import express from 'express';
 import session from 'express-session';
-import * as invoices from '../../src/backend/controller/eventPoolController';
+import * as invoices from '../../src/backend/controller/event/finance';
 
-import * as eventService from '../../src/backend/modules/database/services/EventService';
-import * as invoiceService from '../../src/backend/modules/database/services/EventInvoiceService';
-import * as adminService from '../../src/backend/modules/database/services/EntityAdminService';
-import {createSessionStore} from '../../src/backend/modules/database/services/UserService';
+import * as eventService from '../../src/backend/modules/database/services/event/EventService';
+import * as invoiceService from '../../src/backend/modules/database/services/event/EventInvoiceService';
+import * as adminService from '../../src/backend/modules/database/services/permissions/EntityAdminService';
+import {createSessionStore} from '../../src/backend/modules/database/services/identity/sessionStore';
 import {writePermissionDecisions} from '../../src/backend/modules/permissions/management/policies';
 import {readPermissionEventFinance, readPermissionEventInvoiceProof} from '../../src/backend/modules/invoice/reading/reading';
 import {contractValidator} from '../../src/backend/modules/api/contracts';

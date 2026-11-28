@@ -7,7 +7,7 @@ status: current
 last-verified: 2026-10-28
 verification-baseline: docs-baseline-2026-09-06-d14
 verification-scope: completed-cutover amendment and current-source review authority recorded; original framework decisions and dated amendments retained as decision history without deployment certification
-source-anchors: package.json; vite.config.mts; src/backend/app.ts; src/backend/modules/frontendDevelopment.ts; src/backend/modules/frontendRenderer.ts; src/frontend/; contracts/api/v1/; scripts/generate-api.mjs; src/backend/modules/api/transport.ts; src/common/localization/translator.ts; src/backend/routes/api/v1.ts; docs/ARCHITECTURE.md; docs/DEVELOPMENT.md; docs/TESTING_GUIDE.md; src/backend/routes/api/v1/
+source-anchors: package.json; vite.config.mts; src/backend/app.ts; src/backend/modules/frontend/development.ts; src/backend/modules/frontend/renderer.ts; src/frontend/; contracts/api/v1/; scripts/generate-api.mjs; src/backend/modules/api/transport.ts; src/common/localization/translator.ts; src/backend/routes/api/v1.ts; docs/ARCHITECTURE.md; docs/DEVELOPMENT.md; docs/TESTING_GUIDE.md; src/backend/routes/api/v1/
 next-review: frontend-technology-or-rendering-boundary-change
 -->
 
@@ -18,6 +18,9 @@ migration state. Review current code and tests without consulting past commits o
 frontend. Earlier phase and comparison requirements below remain historical; they do not establish a second current
 behavior contract. [DEC-007](DEC-007-APPLICATION-ARCHITECTURE-REMEDIATION.md) records this correction and the separately
 approved current application remedies. The selected technology and explicit current feature requirements remain.
+
+The [frontend concept](../features/frontend/concept/README.md) preserves the design and amendments for future design
+work. Recovering those records for preservation does not reinstate former-front-end comparison as a review step.
 
 Use Vue 3/TypeScript, Vite, Vue Router and TanStack Vue Query while Express retains HTTP/session/backend ownership.
 Keep Bootstrap-compatible appearance, native controls and suitable Reka UI primitives behind app-owned components.
@@ -196,7 +199,7 @@ Current authoring and released-version compatibility procedures belong in the De
 **Superseded agent interpretation:** the account below extended removal of unused implementation into definition
 restrictions. The maintainer's 2026-10-15 correction below resolves that overreach; the original account remains as history.
 
-**Historical account correction (2026-10-15):** the original selected API design at `2dfa2573c64178f54684cc4877b5a945f66e24c8`
+**Historical account correction (2026-10-15):** the [original selected API design][original-api-design]
 explicitly included declared repeated query arrays and binary/text outputs. Their implementation appeared in the
 2026-10-08 correction. An earlier agent account incorrectly treated them as outside the original design because
 the inspected current endpoints had no production consumer. Absence of a consumer did not negate that selected
@@ -222,10 +225,10 @@ Existing serialization/metadata mechanics and strict schema validation retain th
 
 ### Approved finance wire correction (2026-10-20)
 
-The original selected API design at `2dfa2573c64178f54684cc4877b5a945f66e24c8` requires decimal-string numeric
-identifiers, fixed-two-decimal money strings and four-place decimal factors. Editorial consolidation in `e80a512`
-incorrectly described the money/factor choices as future work, without a corresponding approval. P7 (`584cd22`)
-and P8 (`3f1fba7`) followed the native numeric payload shapes instead. Investigation found no substantive reason
+The [original selected API design][original-api-design] requires decimal-string numeric
+identifiers, fixed-two-decimal money strings and four-place decimal factors. An editorial consolidation
+incorrectly described the money/factor choices as future work, without a corresponding approval. The P7 Event
+and P8 Finance implementations followed the native numeric payload shapes. Investigation found no substantive reason
 requiring JSON numbers. Existing permissive positive-amount validation explains retaining accepted command input
 precision; it does not authorize a different wire format or establish a financial calculation defect.
 
@@ -310,8 +313,7 @@ Vue remains in `src/frontend/`. Shared declarations retain the Development Polic
 contracts separated from server transaction types. Root package/lockfile and the release archive remain shared;
 the backend's compiled entry is now `dist/backend/server.js` behind the existing `npm run run` command.
 
-**Rejected agent interpretation (2026-10-26):** the following paragraph was introduced by the agent in `cdccf6c`;
-it does not record maintainer approval:
+**Rejected agent interpretation (2026-10-26):** the following paragraph records the agent's proposed split.
 
 > Native transport retirement remains authorized. Its former shared guest-flow responsibilities belong to one
 > controller operation consumed by the five feature controllers, preserving their admission, private projections,
@@ -340,7 +342,7 @@ owners with current safe-return and command lifecycles. The comparison distingui
 transport replacements from removed shared responsibilities; it does not reinstate retired native presentation
 or infer approval for controller business consolidation.
 
-The next maintainer correction rejects the completeness claim in `a985f0e`: application routing still skipped the
+The next maintainer correction rejects the initial claim of complete router separation. Application routing still skipped the
 API root, the version composer implemented Session/Help endpoints, and the identity router composed all entity
 guest routes. The direct instruction restores application → API root → version → domain ownership. Domain guest
 mounts now stay in their entity router, after Activity's feature error adapter where applicable. Shared document and
@@ -349,7 +351,7 @@ document-hook declaration is removed. Early API errors use the same version regi
 locale negotiation and last-resort HTTP delivery no longer depend on a versioned response validator.
 
 The subsequent independent review compares original backend function bodies, actual callers and responsibility
-boundaries with `3590f85`, then checks permitted deviations against pre-cutover `33dcf6f` policies and migration
+boundaries with `3590f85`, then checks permitted deviations against the applicable pre-cutover policies and migration
 records. A phase label, current source, previous inventory review or agent-authored closure is not approval.
 Necessary Vue/JSON projections, generated decoding, coherent read snapshots and controller/DBAL completion hooks
 retain the existing business owners. Recorded exceptions remain narrow: Packing assignment lock order, bounded
@@ -491,3 +493,5 @@ registration aliases and the unversioned proof alias rather than retaining a sec
 proof downloads and actual document entry points keep their existing authorization. Production identifiers, selectors
 and comments describe their present responsibilities. The earlier cutover request did not authorize the rejected
 English or ownership changes; implementation and passing tests did not establish that approval.
+
+[original-api-design]: https://github.com/JulianiusM/Surveyor/blob/688bca5aec17f7fe1cfa5edcfb88459fdb84582a/docs/frontend-migration/API_CONTRACT_DESIGN.md

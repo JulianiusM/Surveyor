@@ -21,10 +21,10 @@ import {captureApiSessionAdmission} from '../../src/backend/modules/api/session'
 import {ActivityPlan} from '../../src/backend/modules/database/entities/activity/ActivityPlan';
 import {Profile} from '../../src/backend/modules/database/entities/user/Profile';
 import {AppDataSource} from '../../src/backend/modules/database/dataSource';
-import * as activityService from '../../src/backend/modules/database/services/ActivityService';
+import * as activityService from '../../src/backend/modules/database/services/activity/ActivityService';
 import * as lifecycleService from '../../src/backend/modules/database/services/EntityLifecycleService';
-import * as recommendationService from '../../src/backend/modules/database/services/ActivityRecommendationService';
-import * as requirementService from '../../src/backend/modules/database/services/ActivityRequirementService';
+import * as recommendationService from '../../src/backend/modules/database/services/activity/ActivityRecommendationService';
+import * as requirementService from '../../src/backend/modules/database/services/activity/ActivityRequirementService';
 import {createStayRequirementSchedule} from '../factories/activityRequirementFactory';
 import {
     assignActivitySlot, changeIntegrationPermissionAssociation, createActivityPlanWithSlot, createEventActivityPlan, createIntegrationEvent,

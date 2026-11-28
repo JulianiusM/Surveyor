@@ -20,7 +20,8 @@ import type {TestFrontendRefreshNavigationRepresentation, TestFrontendRefreshNav
 import type {TestSessionProof} from '../../src/types/tests/TestIdentityTypes';
 
 import type {FrontendEventPickerSource} from '../../src/types/browser/FrontendUiTypes';
-import type {EntityCardWithActions, OverviewCollection, OverviewRegion as OverviewRegionName} from '../../src/types/server/UserTypes';
+import type {EntityCardWithActions} from '../../src/types/server/UserTypes';
+import type {OverviewCollection, OverviewRegion as OverviewRegionName} from '../../src/types/server/OverviewTypes';
 import {apiCompatibility} from '../../.generated/api/v1/policy.mjs';
 import {afterEach, beforeAll, describe, expect, it, vi} from 'vitest';
 import {prepareFrontendInputContracts} from '../support/frontendContracts';

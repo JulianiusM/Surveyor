@@ -45,7 +45,7 @@ import {User} from '../../src/backend/modules/database/entities/user/User';
 import {Guest} from '../../src/backend/modules/database/entities/user/Guest';
 import {PackingList} from '../../src/backend/modules/database/entities/packing/PackingList';
 import * as users from '../../src/backend/modules/database/services/UserService';
-import * as renderer from '../../src/backend/modules/frontendRenderer';
+import * as renderer from '../../src/backend/modules/frontend/renderer';
 import * as permissionReading from '../../src/backend/modules/permissions/reading/reading';
 import {prepareFileUploader} from '../../src/backend/modules/lib/files/fileCommons';
 import {persistSession} from '../../src/backend/modules/lib/identity/session';

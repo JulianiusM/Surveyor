@@ -13,7 +13,8 @@ import type {
 import type {ProfileWorkflowWorkflowKind, FrontendProfileAdministrationView} from '../../../../types/shared/IdentityPresentationTypes';
 import type {IdentityLinkOptions} from '../../../../types/server/IdentityTypes';
 import {Router, type Request, type Response} from 'express';
-import * as userController from '../../../controller/userController';
+import * as profileController from '../../../controller/identity/profiles';
+import * as userController from '../../../controller/identity/authentication';
 import {ApiProblem} from '../../../modules/api/errors';
 import {
     committedSessionView, prepareAccountRegistrationReplies, prepareIdentityReply, requireApiContext,
@@ -34,7 +35,7 @@ const router = Router();
 router.get('/profiles/workflow-entry', asyncHandler(async function getProfileWorkflowEntry(req, res) {
     await admit(req, res, 'getProfileWorkflowEntry');
     sendValidatedJson(req, res, 'getProfileWorkflowEntry', 200,
-        userController.getProfileWorkflowEntry(req.apiActor!, req.query.kind as ProfileWorkflowWorkflowKind, req.query.returnTo));
+        profileController.getProfileWorkflowEntry(req.apiActor!, req.query.kind as ProfileWorkflowWorkflowKind, req.query.returnTo));
 }));
 
 /** Explicit issuance is a non-replayed command; no query refresh calls this owner. */
@@ -45,7 +46,7 @@ router.post('/profiles/migration/token', asyncHandler(async function requestProf
     function prepareToken(result: ProfileMigrationTokenContract) {
         return prepareValidatedJson(req, 'requestProfileMigrationToken', 200, result);
     }
-    const result = await userController.requestProfileMigrationToken(req.apiActor!, prepareToken);
+    const result = await profileController.requestProfileMigrationToken(req.apiActor!, prepareToken);
     sendPreparedJson(req, res, result);
 }));
 
@@ -57,7 +58,7 @@ router.post('/profiles/migration/execute', asyncHandler(async function executeId
     function prepareMigration(result: ProfileWorkflowCompletionContract) {
         return prepareValidatedJson(req, 'executeIdentityProfileMigration', 200, result, result.resultingContext);
     }
-    const result = await userController.executePreparedIdentityProfileMigration(req, req.body.token, req.body.acknowledgement,
+    const result = await profileController.executePreparedIdentityProfileMigration(req, req.body.token, req.body.acknowledgement,
         prepareMigration, requestLocale(req));
     sendPreparedJson(req, res, result);
 }));
@@ -65,21 +66,21 @@ router.post('/profiles/migration/execute', asyncHandler(async function executeId
 /** Return the selected Profile's qualified deactivation consequences without changing control. */
 router.post('/profiles/current/deactivation-review', asyncHandler(async function reviewIdentityProfileDeactivation(req, res) {
     await admit(req, res, 'reviewIdentityProfileDeactivation');
-    const result = await userController.reviewPreparedIdentityProfileDeactivation(req, req.body, requestLocale(req));
+    const result = await profileController.reviewPreparedIdentityProfileDeactivation(req, req.body, requestLocale(req));
     sendValidatedJson(req, res, 'reviewIdentityProfileDeactivation', 200, result);
 }));
 
 /** Confirm current deactivation consequences before using the native detach and Session completion order. */
 router.post('/profiles/current/deactivate', asyncHandler(async function deactivateIdentityProfile(req, res) {
     await admit(req, res, 'deactivateIdentityProfile');
-    const result = await userController.deactivatePreparedIdentityProfile(req, req.body, req.body.acknowledgement, requestLocale(req));
+    const result = await profileController.deactivatePreparedIdentityProfile(req, req.body, req.body.acknowledgement, requestLocale(req));
     sendPreparedJson(req, res, prepareValidatedJson(req, 'deactivateIdentityProfile', 200, result, result.resultingContext));
 }));
 
 /** Return the actual account's qualified consequences before deactivating any of its Profiles. */
 router.post('/account/deletion-review', asyncHandler(async function reviewIdentityAccountDeletion(req, res) {
     await admit(req, res, 'reviewIdentityAccountDeletion');
-    const result = await userController.reviewPreparedIdentityAccountDeletion(req, req.body, requestLocale(req));
+    const result = await profileController.reviewPreparedIdentityAccountDeletion(req, req.body, requestLocale(req));
     sendValidatedJson(req, res, 'reviewIdentityAccountDeletion', 200, result);
 }));
 
@@ -91,7 +92,7 @@ router.delete('/account', asyncHandler(async function deleteIdentityAccount(req,
     function prepareDeletion(result: ProfileWorkflowCompletionContract) {
         return prepareValidatedJson(req, 'deleteIdentityAccount', 200, result, result.resultingContext);
     }
-    const result = await userController.deletePreparedIdentityAccount(req, req.body, req.body.acknowledgement, prepareDeletion, requestLocale(req));
+    const result = await profileController.deletePreparedIdentityAccount(req, req.body, req.body.acknowledgement, prepareDeletion, requestLocale(req));
     sendPreparedJson(req, res, result);
 }));
 
@@ -319,7 +320,7 @@ router.put('/auth/profile', asyncHandler(async function switchIdentityProfile(re
     function prepareProfileReply(staged: Request['session']) {
         return prepareIdentityReply(req, staged, 'switchIdentityProfile');
     }
-    const committed = await userController.changeActiveProfileWithSession(req.body.profileId, req,
+    const committed = await profileController.changeActiveProfileWithSession(req.body.profileId, req,
         {context: req.apiActor!.context, prepareResult: prepareProfileReply});
     req.session = committed.session;
     sendPreparedJson(req, res, committed.result);
@@ -330,7 +331,7 @@ router.get('/profiles/entry', asyncHandler(async function getProfileAdministrati
     await admit(req, res, 'getProfileAdministrationEntry');
     const view = req.query.view as FrontendProfileAdministrationView;
     sendValidatedJson(req, res, 'getProfileAdministrationEntry', 200,
-        userController.getProfileAdministrationEntry(req.apiActor!, view, req.query.returnTo));
+        profileController.getProfileAdministrationEntry(req.apiActor!, view, req.query.returnTo));
 }));
 
 /** Return the exact token-admitted identity and current receiver-qualified review without changing Profile control. */
@@ -339,19 +340,19 @@ router.post('/profiles/migration/preview', asyncHandler(async function previewId
 
     // The token stays in the no-store body. Confirmation separately rechecks the held review before the native writer.
     sendValidatedJson(req, res, 'previewIdentityProfileMigration', 200,
-        await userController.reviewPreparedIdentityProfileMigration(req, req.body.token, requestLocale(req)));
+        await profileController.reviewPreparedIdentityProfileMigration(req, req.body.token, requestLocale(req)));
 }));
 
 /** Read settings through the business owner's current profile ownership check. */
 router.get('/profiles/current', asyncHandler(async function getIdentityProfile(req, res) {
     await admit(req, res, 'getIdentityProfile');
-    sendValidatedJson(req, res, 'getIdentityProfile', 200, await userController.getIdentityProfile(req.apiActor!));
+    sendValidatedJson(req, res, 'getIdentityProfile', 200, await profileController.getIdentityProfile(req.apiActor!));
 }));
 
 /** Only full accounts have a managed roster; guest editing remains a separate current-profile view. */
 router.get('/profiles', asyncHandler(async function getIdentityProfiles(req, res) {
     await admit(req, res, 'getIdentityProfiles');
-    sendValidatedJson(req, res, 'getIdentityProfiles', 200, await userController.getIdentityProfiles(req.apiActor!));
+    sendValidatedJson(req, res, 'getIdentityProfiles', 200, await profileController.getIdentityProfiles(req.apiActor!));
 }));
 
 /** Complete current-profile fields and their Session view before delivering the acknowledgement. */
@@ -366,7 +367,7 @@ router.patch('/profiles/current', asyncHandler(async function updateIdentityProf
     function prepareProfileEdit() {
         return prepareValidatedJson(req, 'updateIdentityProfile', 200, {changed: true});
     }
-    const completed = await userController.updateProfileWithSession(req.body, req,
+    const completed = await profileController.updateProfileWithSession(req.body, req,
         {context: req.apiActor!.context, prepareResult: prepareProfileEdit});
 
     // Adopt only committed staged authority. Delivery performs no new Session
@@ -384,7 +385,7 @@ router.post('/profiles', asyncHandler(async function createIdentityProfile(req, 
     const user = req.apiActor!.auth?.user;
     if (!user) throw new ApiProblem(req.apiActor!.auth?.guest ? 'FORBIDDEN' : 'AUTH_REQUIRED');
     const reply = prepareValidatedJson(req, 'createIdentityProfile', 200, {changed: true});
-    await userController.createProfile(req.body, user.id);
+    await profileController.createProfile(req.body, user.id);
     sendPreparedJson(req, res, reply);
 }));
 

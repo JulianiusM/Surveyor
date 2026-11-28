@@ -29,7 +29,7 @@ import {Guest} from './database/entities/user/Guest';
 import {Profile} from './database/entities/user/Profile';
 import {User} from './database/entities/user/User';
 import settings from './settings';
-import {escapeHtml} from './lib/util';
+import {escapeHtml} from './lib/presentation/html';
 import {errorCategory} from './lib/presentation/errorDiagnostics';
 
 let transporter: Transporter | undefined;
@@ -509,11 +509,6 @@ function passwordResetContent(resetLink: string): StructuredEmailContent {
     };
 }
 
-/** Immediately send the common reset message without issuing/replacing its caller-owned token or acknowledging reset completion. */
-async function sendPasswordResetEmail(userEmail: EmailRecipient, resetLink: string): Promise<void> {
-    await sendEmail(userEmail, PASSWORD_RESET_SUBJECT, passwordResetContent(resetLink));
-}
-
 /**
  * Preserve reset-mail setup rejection before its token commit. Creating the
  * cached Nodemailer sender performs no connection/verification; the opaque
@@ -535,11 +530,6 @@ function personalLinkContent(surveyLink: string): StructuredEmailContent {
         action: {label: 'Open my answers', url: surveyLink},
         notice: 'This link provides access to your information. Keep it private and do not forward it to anyone else.',
     };
-}
-
-/** Immediately send the supplied private editing capability using the same message definition as transactional guest preparation. */
-async function sendLinkEmail(userEmail: EmailRecipient, surveyLink: string): Promise<void> {
-    await sendEmail(userEmail, LINK_EMAIL_SUBJECT, personalLinkContent(surveyLink));
 }
 
 /**
@@ -614,11 +604,6 @@ function migrationContent(profile: Profile, newOwner: User): StructuredEmailCont
     };
 }
 
-/** Immediately send the shared migration notification from caller-supplied Profile/new-owner facts without changing ownership itself. */
-async function sendMigrationEmail(email: EmailRecipient, profile: Profile, newOwner: User): Promise<void> {
-    await sendEmail(email, 'Your profile was migrated', migrationContent(profile, newOwner));
-}
-
 /** Render the migration message before ownership/cleanup commits, leaving only SMTP afterward. */
 export function prepareMigrationEmail(email: EmailRecipient, profile: Profile, newOwner: User): PreparedIdentityEmail {
     return prepareIdentityDelivery(createMailOptions(email, 'Your profile was migrated', migrationContent(profile, newOwner)));
@@ -650,9 +635,6 @@ export function prepareDeletionEmail(email: EmailRecipient, account: User | Gues
 export default {
     sendEmail,
     sendActivationEmail,
-    sendPasswordResetEmail,
-    sendLinkEmail,
     sendGuestRecoveryEmail,
-    sendMigrationEmail,
     sendDeletionEmail,
 };

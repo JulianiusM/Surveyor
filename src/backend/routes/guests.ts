@@ -8,9 +8,9 @@ import {Router, type Request} from 'express';
 import {asyncHandler} from '../modules/lib/transport/asyncHandler';
 import {getIdentityAdmission} from '../middleware/identityAdmission';
 import {captureApiActor} from '../modules/api/session';
-import {renderFrontend} from '../modules/frontendRenderer';
+import {renderFrontend} from '../modules/frontend/renderer';
 import type {IdentityCompletionReceipt} from '../../types/server/IdentityTypes';
-import * as userController from '../controller/userController';
+import * as userController from '../controller/identity/authentication';
 import {ExpectedError} from '../modules/lib/errors';
 import {bootstrap, applyPresentationLocale, flashPageNotice, frontendReturn} from '../middleware/frontendDocuments';
 

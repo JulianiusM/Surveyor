@@ -26,9 +26,9 @@
 
 import {afterAll, afterEach, beforeAll, beforeEach, describe, expect, it} from 'vitest';
 import {randomUUID} from 'node:crypto';
-import {deleteRegistration, removePreparedEvent} from '../../src/backend/controller/eventController';
+import {deleteRegistration, removePreparedEvent} from '../../src/backend/controller/event/event';
 import {deletePreparedList} from '../../src/backend/controller/lists/commands';
-import {deleteEntity as deletePacking} from '../../src/backend/controller/packingController';
+import {deleteEntity as deletePacking} from '../../src/backend/controller/lists/packing';
 import {captureApiSessionAdmission} from '../../src/backend/modules/api/session';
 import {
     canBypassDeadlineWithToken, isEventFull, listDeadlineBypassLinks, updateRegistrationDates,
@@ -37,11 +37,12 @@ import {Profile} from '../../src/backend/modules/database/entities/user/Profile'
 import {AppDataSource} from '../../src/backend/modules/database/dataSource';
 import {PermissionGroup} from '../../src/backend/modules/database/entities/permissions/PermissionGroup';
 import {PermissionPersonalPolicy} from '../../src/backend/modules/database/entities/permissions/PermissionPersonalPolicy';
-import * as activityService from '../../src/backend/modules/database/services/ActivityService';
-import * as driverService from '../../src/backend/modules/database/services/DriverService';
-import {withLockedPermissionWrite} from '../../src/backend/modules/database/services/EntityAdminService';
-import * as eventService from '../../src/backend/modules/database/services/EventService';
-import * as packingService from '../../src/backend/modules/database/services/PackingService';
+import * as activityService from '../../src/backend/modules/database/services/activity/ActivityService';
+import * as driverService from '../../src/backend/modules/database/services/lists/DriverService';
+import {getListSnapshotRoot} from '../../src/backend/modules/database/services/lists/ListService';
+import {withLockedPermissionWrite} from '../../src/backend/modules/database/services/permissions/EntityAdminService';
+import * as eventService from '../../src/backend/modules/database/services/event/EventService';
+import * as packingService from '../../src/backend/modules/database/services/lists/PackingService';
 import {rotateFrontendSessionContext} from '../../src/backend/modules/lib/identity/frontendSession';
 import {persistSession} from '../../src/backend/modules/lib/identity/session';
 import {readPermissionListSettings} from '../../src/backend/modules/lists/metadata';
@@ -162,8 +163,8 @@ describe('event user stories', () => {
         await expect(removePreparedEvent(eventId, organizer)).rejects.toMatchObject({code: 'FORBIDDEN'});
         expect(await eventService.getEventById(eventId)).not.toBeNull();
         expect(await activityService.getActivityPlanById(activityId)).toMatchObject({eventId});
-        expect(await driverService.getDriversListById(driversId)).toMatchObject({eventId});
-        const packing = await packingService.getPackingListById(packingId);
+        expect(await getListSnapshotRoot('drivers', driversId)).toMatchObject({eventId});
+        const packing = await getListSnapshotRoot('packing', packingId);
         expect(packing).toMatchObject({eventId, ownerId: participant.id});
         for (const group of originalGroups) {
             expect(await groups.findOneByOrFail({id: group.id})).toEqual(group);
@@ -176,8 +177,8 @@ describe('event user stories', () => {
         await removePreparedEvent(eventId, organizer);
         expect(await eventService.getEventById(eventId)).toBeNull();
         expect(await activityService.getActivityPlanById(activityId)).toBeNull();
-        expect(await driverService.getDriversListById(driversId)).toBeNull();
-        expect(await packingService.getPackingListById(packingId)).toBeNull();
+        expect(await getListSnapshotRoot('drivers', driversId)).toBeNull();
+        expect(await getListSnapshotRoot('packing', packingId)).toBeNull();
         for (const group of originalGroups) {
             expect(await groups.existsBy({id: group.id})).toBe(false);
         }

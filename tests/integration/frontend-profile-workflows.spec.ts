@@ -114,7 +114,6 @@ async function prepareApplicationListener(rendererReady: Promise<void>): Promise
 
     // Replace only external delivery. Actual routing, account/profile decisions,
     // sessions and persistence remain intact, including deliberately retained partial failures.
-    vi.spyOn(mailer, 'sendMigrationEmail').mockResolvedValue();
     vi.spyOn(mailer, 'sendDeletionEmail').mockResolvedValue();
 
     // Preserve real recipient/template preparation, replacing only the returned
@@ -358,7 +357,7 @@ describe('shared profile workflows through versioned SPA commands and initial do
         expect(stored).toMatchObject(kind === 'account' ? {userId: source.userId, migrationToken: token}
             : {guestId: source.guestId, migrationToken: token});
         expect((await sessionOf(recipient)).activeProfile?.id).toBe(recipient.profileId);
-        expect(mailer.sendMigrationEmail).not.toHaveBeenCalled();
+        expect(emailOwner.prepareMigrationEmail).not.toHaveBeenCalled();
         expect(mailer.sendDeletionEmail).not.toHaveBeenCalled();
     }));
 
@@ -413,7 +412,7 @@ describe('shared profile workflows through versioned SPA commands and initial do
         expect(JSON.parse(foreignReview.text)).toMatchObject({code: 'PRECONDITION_FAILED'});
         expect(await userService.getProfileById(source.profileId)).toMatchObject({userId: source.userId ?? null,
             guestId: source.guestId ?? null, migrationToken: token});
-        expect(mailer.sendMigrationEmail).not.toHaveBeenCalled();
+        expect(emailOwner.prepareMigrationEmail).not.toHaveBeenCalled();
         const response = await confirmMigration(recipient, entry.state, preview);
 
         // The shared transfer commits previous-owner cleanup with its prepared

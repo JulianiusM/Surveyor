@@ -25,7 +25,7 @@ import type {EventInvoicePool} from '../../database/entities/event/EventInvoiceP
 import {financePoolDistributions, financeSubmissionStates} from '../../../../common/generated/domainChoices';
 import type {EventRegistration} from '../../database/entities/event/EventRegistration';
 import type {InvoiceSharesPdfOptions, InvoicePoolSubmissionState, InvoiceOrganizerRequest, InvoiceRejectionKey, InvoiceProofReconciliationManifest, InvoiceEmailOptions, InvoiceSubmissionRevision} from '../../../../types/server/InvoicePoolTypes';
-import {normalizeToArray} from '../../lib/util';
+import {normalizeToArray} from '../../lib/transport/formValues';
 import {APIError} from '../../lib/errors';
 import {invoiceText, getInvoiceValidationMessages, invoiceRejectionCause} from '../wording';
 

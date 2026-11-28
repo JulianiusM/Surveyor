@@ -26,12 +26,12 @@
 import http from 'node:http';
 import {initDataSource} from './modules/database/dataSource';
 import {startInvoiceRetentionJob} from './modules/invoice/proofs/retention';
-import {startEntityArchivalJob} from './modules/entityArchival';
+import {startEntityArchivalJob} from './modules/archive/lifecycle';
 import {startPermissionCleanupJob} from './modules/permissions/management/cleanup';
 import {startPermissionPolicyCacheCleanupJob} from './modules/permissions/evaluation/evaluator';
 import settings from './modules/settings';
-import {initializeFrontendDevelopment} from './modules/frontendDevelopment';
-import {initializeFrontendRenderer} from './modules/frontendRenderer';
+import {initializeFrontendDevelopment} from './modules/frontend/development';
+import {initializeFrontendRenderer} from './modules/frontend/renderer';
 
 /**
  * Initialize application dependencies in their required order before asking the HTTP server to listen.

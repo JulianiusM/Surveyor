@@ -8,6 +8,7 @@
  */
 
 import {afterAll, afterEach, beforeAll, beforeEach, describe, expect, it} from 'vitest';
+import {updateRootHeader} from '../../src/backend/modules/database/services/EntityLifecycleService';
 import type {Profile} from '../../src/backend/modules/database/entities/user/Profile';
 import * as surveyController from '../../src/backend/controller/surveyController';
 import * as surveyService from '../../src/backend/modules/database/services/SurveyService';
@@ -72,9 +73,9 @@ describe('survey user stories', () => {
         expect((await surveyService.getSurveysByProfileId(participant.id)).map(survey => survey.id)).not.toContain(surveyId);
 
         // Header reference replacement/removal stays separate from owned discovery and actual resource deletion.
-        await surveyService.updateHeaderImage(surveyId, 'survey.jpg');
+        await updateRootHeader('survey', surveyId, 'survey.jpg');
         expect(await surveyService.getSurveyById(surveyId)).toMatchObject({headerImg: 'survey.jpg'});
-        await surveyService.updateHeaderImage(surveyId, null);
+        await updateRootHeader('survey', surveyId, null);
         expect(await surveyService.getSurveyById(surveyId)).toMatchObject({headerImg: null});
 
         const survey = await surveyService.getSurveyById(surveyId);

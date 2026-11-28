@@ -28,8 +28,8 @@ import {
     PermissionAudiencePolicy,
 } from '../../src/backend/modules/database/entities/permissions/PermissionAudiencePolicy';
 import {getRootRepository} from '../../src/backend/modules/database/services/EntityLifecycleService';
-import {getPackingSnapshotRoot} from '../../src/backend/modules/database/services/PackingService';
-import {withLockedPermissionWrite} from '../../src/backend/modules/database/services/EntityAdminService';
+import {getListSnapshotRoot} from '../../src/backend/modules/database/services/lists/ListService';
+import {withLockedPermissionWrite} from '../../src/backend/modules/database/services/permissions/EntityAdminService';
 import {writePermissionDecisions} from '../../src/backend/modules/permissions/management/policies';
 import {closePermissionPolicyCache} from '../../src/backend/modules/permissions/evaluation/evaluator';
 import {
@@ -391,7 +391,7 @@ describe('normalized ordinary resource reading foundation', () => {
                 // Native MariaDB UUID storage canonicalizes case; retained MySQL text keeps the uppercase spelling.
                 // Exact equality to independently read storage proves propagation without altering any schema.
                 expect(context.resource.resourceId).toBe(actual!.id);
-                const source = await getPackingSnapshotRoot(manager, context.resource.resourceId);
+                const source = await getListSnapshotRoot('packing', context.resource.resourceId, manager);
                 expect(source?.id).toBe(actual!.id);
                 return source?.title;
             });

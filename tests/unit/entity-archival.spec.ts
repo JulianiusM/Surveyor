@@ -28,7 +28,7 @@ vi.mock('../../src/backend/modules/settings', () => ({default: {value: {
     autoArchiveEnabled: true, autoArchiveAfterDays: 30, maintenanceJobIntervalMs: 3600000,
 }}}));
 import settings from '../../src/backend/modules/settings';
-import {runEntityArchival, startEntityArchivalJob} from '../../src/backend/modules/entityArchival';
+import {runEntityArchival, startEntityArchivalJob} from '../../src/backend/modules/archive/lifecycle';
 
 /** Check pure UTC cutoff arithmetic and input bounds independently of stored-row eligibility. */
 describe('archival calendar policy', () => {

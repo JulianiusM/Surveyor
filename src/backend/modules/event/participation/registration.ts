@@ -22,14 +22,14 @@ import type {EventCreatedRegistrationLinkContract, EventRegistrationDatesContrac
 import type {ApiCommandPreparation} from '../../../../types/shared/ApiTypes';
 import {eventDietaryChoices, eventDietaryGroups} from '../../../../common/generated/domainChoices';
 import {uuidKey} from '../../../../common/lib/uuid';
-import * as eventService from '../../database/services/EventService';
-import {lockEventPools} from '../../database/services/EventInvoiceService';
+import * as eventService from '../../database/services/event/EventService';
+import {lockEventPools} from '../../database/services/event/EventInvoiceService';
 import {ApiProblem} from '../../api/errors';
 import {comparisonToken, requireFieldComparison} from '../../api/transport';
 import {APIError} from '../../lib/errors';
 import {isWithinWindow, validateCalendarDate} from '../../lib/calendar';
 import {captureFrontendSessionIdentity} from '../../lib/identity/frontendSession';
-import {normalizeToArray} from '../../lib/util';
+import {normalizeToArray} from '../../lib/transport/formValues';
 import {capturePermissionOperationActor, permissionAuthorityReadContext, withPermissionOperationAuthority} from '../../permissions/management/administration';
 import {permissionOperationAllowed} from '../../permissions/reading/reading';
 import {assessPermissionEventRegistration, getLockedPermissionReviewScope} from '../../permissions/review/assessment';

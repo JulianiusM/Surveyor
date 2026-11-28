@@ -14,6 +14,7 @@
  * renderer owns escaping/delivery; this pure builder neither loads recipients nor sends mail or recomputes shares.
  */
 
+import type {Request} from 'express';
 import {invoiceLabels, invoiceText} from '../wording';
 import type {EmailSection, StructuredEmailContent} from '../../../../types/server/EmailTypes';
 import type {InvoiceCalculationDisplay, InvoiceSettlementNotice} from '../../../../types/server/InvoicePoolTypes';
@@ -21,6 +22,19 @@ import {
     formatInvoiceMoney, presentInvoiceShare, invoicePayerCalculation, invoiceShareComponents,
     invoiceRecipientComponentLabel,
 } from '../reading/presentation';
+
+/**
+ * Choose the existing readable actor label from supplied Session presentation relationships.
+ * Prefer Profile name, then its User username, then Guest username, otherwise use the established
+ * organizer fallback from the Invoice catalog. Callers admit the captured actor and the shared mail
+ * renderer escapes the label for delivery. This reads only the supplied Session.
+ */
+export function resolveActorLabel(session: Request['session'] | undefined | null): string {
+    if (session?.profile?.name) return session.profile.name;
+    if (session?.profile?.user?.username) return session.profile.user.username;
+    if (session?.profile?.guest?.username) return session.profile.guest.username;
+    return invoiceText('invoiceNotificationActorFallback');
+}
 
 /**
  * Adapt the supplied structured payer calculation into the shared email section shape.

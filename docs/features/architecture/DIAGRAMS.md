@@ -44,7 +44,7 @@ flowchart LR
   SMTP -->|"Email links and notifications"| People
 ```
 
-Source owners: [`src/backend/app.ts`](../../../src/backend/app.ts), [`src/backend/routes/api/v1.ts`](../../../src/backend/routes/api/v1.ts), [`src/backend/modules/email.ts`](../../../src/backend/modules/email.ts), [`src/backend/modules/oidc.ts`](../../../src/backend/modules/oidc.ts), [`src/backend/modules/settings.ts`](../../../src/backend/modules/settings.ts), [`scripts/reconcile-invoice-proofs.ts`](../../../scripts/reconcile-invoice-proofs.ts).
+Source owners: [`src/backend/app.ts`](../../../src/backend/app.ts), [`src/backend/routes/api/v1.ts`](../../../src/backend/routes/api/v1.ts), [`src/backend/modules/email.ts`](../../../src/backend/modules/email.ts), [`src/backend/modules/identity/authentication/oidcProtocol.ts`](../../../src/backend/modules/identity/authentication/oidcProtocol.ts), [`src/backend/modules/settings.ts`](../../../src/backend/modules/settings.ts), [`scripts/reconcile-invoice-proofs.ts`](../../../scripts/reconcile-invoice-proofs.ts).
 
 ### Containers and runtime dependencies
 
@@ -82,7 +82,7 @@ flowchart LR
   Business <-->|"Provider I/O"| IdP
 ```
 
-Source owners: [`src/backend/app.ts`](../../../src/backend/app.ts), [`src/backend/server.ts`](../../../src/backend/server.ts), [`src/backend/modules/frontendRenderer.ts`](../../../src/backend/modules/frontendRenderer.ts), [`src/backend/modules/database/dataSource.ts`](../../../src/backend/modules/database/dataSource.ts), [`src/backend/modules/database/services/UserService.ts`](../../../src/backend/modules/database/services/UserService.ts), [`src/backend/modules/lib/identity/session.ts`](../../../src/backend/modules/lib/identity/session.ts), [`src/backend/modules/activity/recommendations/recommendationJobs.ts`](../../../src/backend/modules/activity/recommendations/recommendationJobs.ts), [`src/backend/modules/invoice/proofs/proofs.ts`](../../../src/backend/modules/invoice/proofs/proofs.ts).
+Source owners: [`src/backend/app.ts`](../../../src/backend/app.ts), [`src/backend/server.ts`](../../../src/backend/server.ts), [`src/backend/modules/frontend/renderer.ts`](../../../src/backend/modules/frontend/renderer.ts), [`src/backend/modules/database/dataSource.ts`](../../../src/backend/modules/database/dataSource.ts), [`src/backend/modules/database/services/UserService.ts`](../../../src/backend/modules/database/services/UserService.ts), [Session store](../../../src/backend/modules/database/services/identity/sessionStore.ts), [`src/backend/modules/lib/identity/session.ts`](../../../src/backend/modules/lib/identity/session.ts), [`src/backend/modules/activity/recommendations/recommendationJobs.ts`](../../../src/backend/modules/activity/recommendations/recommendationJobs.ts), [`src/backend/modules/invoice/proofs/proofs.ts`](../../../src/backend/modules/invoice/proofs/proofs.ts).
 
 ### Backend components and responsibility boundaries
 
@@ -127,8 +127,8 @@ Source owners: [`src/backend/server.ts`](../../../src/backend/server.ts), [`src/
 ```mermaid
 flowchart LR
   Common["Landing / common messages"] --> Document["Document/SSR shell + shared navigation"]
-  Identity["Identity and profiles<br/>Local login/register/activate/reset;<br/>guest login/recovery; profile selection,<br/>management/migration/deactivation/deletion"] --> Users["userController + auth/profiles/session API<br/>identity feature + UserService<br/>SQL session owner + SMTP/OIDC"]
-  Overview["Overview<br/>Owned/involved collections;<br/>search, pagination and personal visibility"] --> UO["Overview API in userController<br/>Permissions + EntityLifecycleService"]
+  Identity["Identity and profiles<br/>Local login/register/activate/reset;<br/>guest login/recovery; profile selection,<br/>management/migration/deactivation/deletion"] --> Users["Identity controllers + auth/profiles/session API<br/>identity feature + UserService<br/>SQL session owner + SMTP/OIDC"]
+  Overview["Overview<br/>Owned/involved collections;<br/>search, pagination and personal visibility"] --> UO["Overview route and controller<br/>Permission discovery + OverviewService<br/>Private visibility feature + EntityLifecycleService"]
   Survey["Surveys<br/>Create/duplicate; combinations;<br/>ballot/results; settings"] --> SC["surveyController → SurveyService"]
   Packing["Packing<br/>Items, quantities, assignments, packed state;<br/>metadata, Access, optional Event"] --> PC["Packing adapters → list operations<br/>PackingService / ListService"]
   Drivers["Drivers<br/>Trips/items, seats, assignments;<br/>metadata, Access, optional Event"] --> DC["Drivers adapters → list operations<br/>DriverService / ListService"]
@@ -150,7 +150,7 @@ flowchart LR
   SC --- Shared
 ```
 
-Source owners: [`src/frontend/routes/index.ts`](../../../src/frontend/routes/index.ts), [`src/frontend/features/event/EventPage.vue`](../../../src/frontend/features/event/EventPage.vue), [`src/backend/routes/api/v1.ts`](../../../src/backend/routes/api/v1.ts), [`src/backend/routes/api/v1/events.ts`](../../../src/backend/routes/api/v1/events.ts), [`src/backend/routes/surveyFlow.ts`](../../../src/backend/routes/surveyFlow.ts), [`src/backend/controller/helpController.ts`](../../../src/backend/controller/helpController.ts), [`src/backend/controller/userController.ts`](../../../src/backend/controller/userController.ts).
+Source owners: [`src/frontend/routes/index.ts`](../../../src/frontend/routes/index.ts), [`src/frontend/features/event/EventPage.vue`](../../../src/frontend/features/event/EventPage.vue), [`src/backend/routes/api/v1.ts`](../../../src/backend/routes/api/v1.ts), [`src/backend/routes/api/v1/events.ts`](../../../src/backend/routes/api/v1/events.ts), [`src/backend/routes/surveyFlow.ts`](../../../src/backend/routes/surveyFlow.ts), [`src/backend/controller/helpController.ts`](../../../src/backend/controller/helpController.ts), [`src/backend/controller/identity/authentication.ts`](../../../src/backend/controller/identity/authentication.ts).
 
 ### Browser and SSR component architecture
 
@@ -222,7 +222,7 @@ flowchart LR
   Client -.-> Types
 ```
 
-Source owners: [`src/backend/modules/frontendBoundary.ts`](../../../src/backend/modules/frontendBoundary.ts), [`src/backend/modules/api/contracts.ts`](../../../src/backend/modules/api/contracts.ts), [`src/frontend/app/transport/transport.ts`](../../../src/frontend/app/transport/transport.ts), [`src/backend/modules/database/dataSource.ts`](../../../src/backend/modules/database/dataSource.ts), [`src/common/localization/translator.ts`](../../../src/common/localization/translator.ts), [`package.json`](../../../package.json).
+Source owners: [`src/backend/modules/frontend/boundary.ts`](../../../src/backend/modules/frontend/boundary.ts), [`src/backend/modules/api/contracts.ts`](../../../src/backend/modules/api/contracts.ts), [`src/frontend/app/transport/transport.ts`](../../../src/frontend/app/transport/transport.ts), [`src/backend/modules/database/dataSource.ts`](../../../src/backend/modules/database/dataSource.ts), [`src/common/localization/translator.ts`](../../../src/common/localization/translator.ts), [`package.json`](../../../package.json).
 
 ## Data model
 
@@ -1059,7 +1059,7 @@ sequenceDiagram
   Note over Browser,API: Focus/online/visibility revalidates session before resource refresh.<br/>Old identities cancel/clear private queries, drafts retain separate lifetime.
 ```
 
-Source owners: [`src/backend/middleware/frontendDocuments.ts`](../../../src/backend/middleware/frontendDocuments.ts), [`src/backend/modules/frontendRenderer.ts`](../../../src/backend/modules/frontendRenderer.ts), [`src/frontend/app/entry-server.ts`](../../../src/frontend/app/entry-server.ts), [`src/frontend/app/entry-client.ts`](../../../src/frontend/app/entry-client.ts), [`src/frontend/app/context.ts`](../../../src/frontend/app/context.ts), [`src/frontend/app/transport/transport.ts`](../../../src/frontend/app/transport/transport.ts).
+Source owners: [`src/backend/middleware/frontendDocuments.ts`](../../../src/backend/middleware/frontendDocuments.ts), [`src/backend/modules/frontend/renderer.ts`](../../../src/backend/modules/frontend/renderer.ts), [`src/frontend/app/entry-server.ts`](../../../src/frontend/app/entry-server.ts), [`src/frontend/app/entry-client.ts`](../../../src/frontend/app/entry-client.ts), [`src/frontend/app/context.ts`](../../../src/frontend/app/context.ts), [`src/frontend/app/transport/transport.ts`](../../../src/frontend/app/transport/transport.ts).
 
 ### Protected command and completion boundaries
 
@@ -1104,7 +1104,7 @@ sequenceDiagram
   end
 ```
 
-Source owners: [`src/frontend/composables/commands/command.ts`](../../../src/frontend/composables/commands/command.ts), [`src/frontend/app/transport/transport.ts`](../../../src/frontend/app/transport/transport.ts), [`src/backend/modules/api/session.ts`](../../../src/backend/modules/api/session.ts), [`src/backend/modules/api/transport.ts`](../../../src/backend/modules/api/transport.ts), [`src/backend/routes/api/v1/events.ts`](../../../src/backend/routes/api/v1/events.ts), [`src/backend/modules/database/services/EventService.ts`](../../../src/backend/modules/database/services/EventService.ts), [`src/backend/controller/surveyController.ts`](../../../src/backend/controller/surveyController.ts).
+Source owners: [`src/frontend/composables/commands/command.ts`](../../../src/frontend/composables/commands/command.ts), [`src/frontend/app/transport/transport.ts`](../../../src/frontend/app/transport/transport.ts), [`src/backend/modules/api/session.ts`](../../../src/backend/modules/api/session.ts), [`src/backend/modules/api/transport.ts`](../../../src/backend/modules/api/transport.ts), [`src/backend/routes/api/v1/events.ts`](../../../src/backend/routes/api/v1/events.ts), [`src/backend/modules/database/services/event/EventService.ts`](../../../src/backend/modules/database/services/event/EventService.ts), [`src/backend/controller/surveyController.ts`](../../../src/backend/controller/surveyController.ts).
 
 ### Ordinary identity completion and external delivery
 
@@ -1156,7 +1156,7 @@ sequenceDiagram
     Note over API,Owner: OIDC callback provisions / links before its ordinary token save.<br/>Provider-bearing account deletion remains outside token-free atomic completion.<br/>Provider logout saves local clear before provider discovery / URL creation.
 ```
 
-Source owners: [`src/backend/modules/api/session.ts`](../../../src/backend/modules/api/session.ts), [`src/backend/routes/api/v1/auth.ts`](../../../src/backend/routes/api/v1/auth.ts), [`src/backend/controller/userController.ts`](../../../src/backend/controller/userController.ts), [`src/backend/modules/lib/identity/session.ts`](../../../src/backend/modules/lib/identity/session.ts), [`src/backend/modules/lib/identity/frontendSession.ts`](../../../src/backend/modules/lib/identity/frontendSession.ts), [`src/backend/modules/database/services/UserService.ts`](../../../src/backend/modules/database/services/UserService.ts), [`src/backend/modules/email.ts`](../../../src/backend/modules/email.ts), [`src/backend/modules/oidc.ts`](../../../src/backend/modules/oidc.ts).
+Source owners: [`src/backend/modules/api/session.ts`](../../../src/backend/modules/api/session.ts), [`src/backend/routes/api/v1/auth.ts`](../../../src/backend/routes/api/v1/auth.ts), [`src/backend/controller/identity/authentication.ts`](../../../src/backend/controller/identity/authentication.ts), [Session store](../../../src/backend/modules/database/services/identity/sessionStore.ts), [`src/backend/modules/lib/identity/session.ts`](../../../src/backend/modules/lib/identity/session.ts), [`src/backend/modules/lib/identity/frontendSession.ts`](../../../src/backend/modules/lib/identity/frontendSession.ts), [`src/backend/modules/database/services/UserService.ts`](../../../src/backend/modules/database/services/UserService.ts), [`src/backend/modules/email.ts`](../../../src/backend/modules/email.ts), [`src/backend/modules/identity/authentication/oidcProtocol.ts`](../../../src/backend/modules/identity/authentication/oidcProtocol.ts).
 
 ### Profile capability issuance and transfer
 
@@ -1208,7 +1208,7 @@ sequenceDiagram
     Note over API,C: Document issuance prepares the token fact before commit,<br/>then renders its HTML afterward.
 ```
 
-Source owners: [`identity/`](../../../src/backend/modules/identity/), [`UserService.ts`](../../../src/backend/modules/database/services/UserService.ts), [`userController.ts`](../../../src/backend/controller/userController.ts), [`auth.ts`](../../../src/backend/routes/api/v1/auth.ts), [`email.ts`](../../../src/backend/modules/email.ts).
+Source owners: [`identity/`](../../../src/backend/modules/identity/), [`UserService.ts`](../../../src/backend/modules/database/services/UserService.ts), [authentication controller](../../../src/backend/controller/identity/authentication.ts), [Profile controller](../../../src/backend/controller/identity/profiles.ts), [Session completion controller](../../../src/backend/controller/identity/completion.ts), [`auth.ts`](../../../src/backend/routes/api/v1/auth.ts), [`email.ts`](../../../src/backend/modules/email.ts).
 
 ### Local and provider logout completion
 
@@ -1247,7 +1247,7 @@ sequenceDiagram
     Note over UI,Provider: No restored local identity, automatic replay or assertion of provider termination.
 ```
 
-Source owners: [`oidc.ts`](../../../src/backend/modules/oidc.ts), [`auth.ts`](../../../src/backend/routes/api/v1/auth.ts), [`users.ts`](../../../src/backend/routes/users.ts), [`AppHeader.vue`](../../../src/frontend/components/shell/AppHeader.vue).
+Source owners: [`oidc.ts`](../../../src/backend/modules/identity/authentication/oidcProtocol.ts), [`auth.ts`](../../../src/backend/routes/api/v1/auth.ts), [`users.ts`](../../../src/backend/routes/users.ts), [`AppHeader.vue`](../../../src/frontend/components/shell/AppHeader.vue).
 
 ### Event registration capacity and token consumption
 
@@ -1286,7 +1286,7 @@ sequenceDiagram
     end
 ```
 
-Source owners: [`registration.ts`](../../../src/backend/modules/event/participation/registration.ts), [`EventService.ts`](../../../src/backend/modules/database/services/EventService.ts), [`eventController.ts`](../../../src/backend/controller/eventController.ts), [`event-api.spec.ts`](../../../tests/integration/event-api.spec.ts).
+Source owners: [`registration.ts`](../../../src/backend/modules/event/participation/registration.ts), [`EventService.ts`](../../../src/backend/modules/database/services/event/EventService.ts), [`eventController.ts`](../../../src/backend/controller/event/event.ts), [`event-api.spec.ts`](../../../tests/integration/event-api.spec.ts).
 
 ### Trust boundaries and private data flow
 
@@ -1385,7 +1385,7 @@ sequenceDiagram
     Note over Queue: Terminal records/cache expire after 10 minutes.<br/>Process restart loses queue and status, persisted recommendations remain.
 ```
 
-Source owners: [`src/backend/routes/api/v1/activity.ts`](../../../src/backend/routes/api/v1/activity.ts), [`src/backend/controller/activityController.ts`](../../../src/backend/controller/activityController.ts), [`src/backend/modules/activity/allocation/autoAssignment.ts`](../../../src/backend/modules/activity/allocation/autoAssignment.ts), [`src/backend/modules/activity/recommendations/recommendationJobs.ts`](../../../src/backend/modules/activity/recommendations/recommendationJobs.ts), [`src/backend/modules/activity/recommendations/recommendationWorker.ts`](../../../src/backend/modules/activity/recommendations/recommendationWorker.ts), [`src/backend/modules/activity/allocation/fairAssignment.ts`](../../../src/backend/modules/activity/allocation/fairAssignment.ts), [`src/backend/modules/database/services/ActivityService.ts`](../../../src/backend/modules/database/services/ActivityService.ts), [`src/backend/modules/database/services/ActivityRecommendationService.ts`](../../../src/backend/modules/database/services/ActivityRecommendationService.ts).
+Source owners: [`src/backend/routes/api/v1/activity.ts`](../../../src/backend/routes/api/v1/activity.ts), [`src/backend/controller/activityController.ts`](../../../src/backend/controller/activityController.ts), [`src/backend/modules/activity/allocation/autoAssignment.ts`](../../../src/backend/modules/activity/allocation/autoAssignment.ts), [`src/backend/modules/activity/recommendations/recommendationJobs.ts`](../../../src/backend/modules/activity/recommendations/recommendationJobs.ts), [`src/backend/modules/activity/recommendations/recommendationWorker.ts`](../../../src/backend/modules/activity/recommendations/recommendationWorker.ts), [`src/backend/modules/activity/allocation/fairAssignment.ts`](../../../src/backend/modules/activity/allocation/fairAssignment.ts), [`src/backend/modules/database/services/activity/ActivityService.ts`](../../../src/backend/modules/database/services/activity/ActivityService.ts), [`src/backend/modules/database/services/activity/ActivityRecommendationService.ts`](../../../src/backend/modules/database/services/activity/ActivityRecommendationService.ts).
 
 ### Activity recommendation review and application
 
@@ -1432,7 +1432,7 @@ sequenceDiagram
     API-->>Browser: Select already prepared result variant
 ```
 
-Source owners: [`src/backend/routes/api/v1/activity.ts`](../../../src/backend/routes/api/v1/activity.ts), [`src/backend/modules/activity/recommendations/recommendations.ts`](../../../src/backend/modules/activity/recommendations/recommendations.ts), [`src/backend/modules/activity/allocation/autoAssignment.ts`](../../../src/backend/modules/activity/allocation/autoAssignment.ts), [`src/backend/modules/database/services/ActivityService.ts`](../../../src/backend/modules/database/services/ActivityService.ts), [`src/backend/modules/database/services/ActivityRecommendationService.ts`](../../../src/backend/modules/database/services/ActivityRecommendationService.ts).
+Source owners: [`src/backend/routes/api/v1/activity.ts`](../../../src/backend/routes/api/v1/activity.ts), [`src/backend/modules/activity/recommendations/recommendations.ts`](../../../src/backend/modules/activity/recommendations/recommendations.ts), [`src/backend/modules/activity/allocation/autoAssignment.ts`](../../../src/backend/modules/activity/allocation/autoAssignment.ts), [`src/backend/modules/database/services/activity/ActivityService.ts`](../../../src/backend/modules/database/services/activity/ActivityService.ts), [`src/backend/modules/database/services/activity/ActivityRecommendationService.ts`](../../../src/backend/modules/database/services/activity/ActivityRecommendationService.ts).
 
 ### Activity generation job states
 
@@ -1496,7 +1496,7 @@ flowchart LR
     Operations -.-> Pending
 ```
 
-Source owners: [`src/backend/modules/activity/recommendations/recommendations.ts`](../../../src/backend/modules/activity/recommendations/recommendations.ts), [`src/backend/modules/activity/allocation/autoAssignment.ts`](../../../src/backend/modules/activity/allocation/autoAssignment.ts), [`src/backend/modules/database/entities/activity/ActivityAssignmentRecommendation.ts`](../../../src/backend/modules/database/entities/activity/ActivityAssignmentRecommendation.ts), [`src/backend/modules/database/services/ActivityRecommendationService.ts`](../../../src/backend/modules/database/services/ActivityRecommendationService.ts).
+Source owners: [`src/backend/modules/activity/recommendations/recommendations.ts`](../../../src/backend/modules/activity/recommendations/recommendations.ts), [`src/backend/modules/activity/allocation/autoAssignment.ts`](../../../src/backend/modules/activity/allocation/autoAssignment.ts), [`src/backend/modules/database/entities/activity/ActivityAssignmentRecommendation.ts`](../../../src/backend/modules/database/entities/activity/ActivityAssignmentRecommendation.ts), [`src/backend/modules/database/services/activity/ActivityRecommendationService.ts`](../../../src/backend/modules/database/services/activity/ActivityRecommendationService.ts).
 
 ## Finance and file workflows
 
@@ -1558,7 +1558,7 @@ sequenceDiagram
     Note over Browser,DB: Pool-local input rollback keeps saved shares and payment history.<br/>A lost HTTP reply is an unknown outcome, not rollback evidence.
 ```
 
-Source owners: [`src/backend/routes/api/v1/finance.ts`](../../../src/backend/routes/api/v1/finance.ts), [`src/backend/controller/eventPoolController.ts`](../../../src/backend/controller/eventPoolController.ts), [`src/backend/modules/invoice/calculation/calculation.ts`](../../../src/backend/modules/invoice/calculation/calculation.ts), [`src/backend/modules/invoice/operations/poolOperations.ts`](../../../src/backend/modules/invoice/operations/poolOperations.ts), [`src/backend/modules/invoice/settlement/settlements.ts`](../../../src/backend/modules/invoice/settlement/settlements.ts), [`src/backend/modules/invoice/settlement/notifications.ts`](../../../src/backend/modules/invoice/settlement/notifications.ts), [`src/backend/modules/database/services/EventInvoiceService.ts`](../../../src/backend/modules/database/services/EventInvoiceService.ts).
+Source owners: [`src/backend/routes/api/v1/finance.ts`](../../../src/backend/routes/api/v1/finance.ts), [`src/backend/controller/event/finance.ts`](../../../src/backend/controller/event/finance.ts), [`src/backend/modules/invoice/calculation/calculation.ts`](../../../src/backend/modules/invoice/calculation/calculation.ts), [`src/backend/modules/invoice/operations/poolOperations.ts`](../../../src/backend/modules/invoice/operations/poolOperations.ts), [`src/backend/modules/invoice/settlement/settlements.ts`](../../../src/backend/modules/invoice/settlement/settlements.ts), [`src/backend/modules/invoice/settlement/notifications.ts`](../../../src/backend/modules/invoice/settlement/notifications.ts), [`src/backend/modules/database/services/event/EventInvoiceService.ts`](../../../src/backend/modules/database/services/event/EventInvoiceService.ts).
 
 ### Invoice pool lifecycle
 
@@ -1585,7 +1585,7 @@ stateDiagram-v2
     end note
 ```
 
-Source owners: [`src/backend/modules/database/entities/event/EventInvoicePool.ts`](../../../src/backend/modules/database/entities/event/EventInvoicePool.ts), [`src/backend/modules/invoice/operations/poolOperations.ts`](../../../src/backend/modules/invoice/operations/poolOperations.ts), [`src/backend/modules/invoice/operations/state.ts`](../../../src/backend/modules/invoice/operations/state.ts), [`src/backend/controller/eventPoolController.ts`](../../../src/backend/controller/eventPoolController.ts), [`src/backend/modules/invoice/settlement/settlements.ts`](../../../src/backend/modules/invoice/settlement/settlements.ts).
+Source owners: [`src/backend/modules/database/entities/event/EventInvoicePool.ts`](../../../src/backend/modules/database/entities/event/EventInvoicePool.ts), [`src/backend/modules/invoice/operations/poolOperations.ts`](../../../src/backend/modules/invoice/operations/poolOperations.ts), [`src/backend/modules/invoice/operations/state.ts`](../../../src/backend/modules/invoice/operations/state.ts), [`src/backend/controller/event/finance.ts`](../../../src/backend/controller/event/finance.ts), [`src/backend/modules/invoice/settlement/settlements.ts`](../../../src/backend/modules/invoice/settlement/settlements.ts).
 
 ### Individual invoice lifecycle
 
@@ -1616,7 +1616,7 @@ stateDiagram-v2
     end note
 ```
 
-Source owners: [`src/backend/modules/database/entities/event/EventInvoice.ts`](../../../src/backend/modules/database/entities/event/EventInvoice.ts), [`src/backend/modules/invoice/operations/invoiceOperations.ts`](../../../src/backend/modules/invoice/operations/invoiceOperations.ts), [`src/backend/modules/invoice/operations/state.ts`](../../../src/backend/modules/invoice/operations/state.ts), [`src/backend/modules/invoice/proofs/retention.ts`](../../../src/backend/modules/invoice/proofs/retention.ts), [`src/backend/controller/eventPoolController.ts`](../../../src/backend/controller/eventPoolController.ts).
+Source owners: [`src/backend/modules/database/entities/event/EventInvoice.ts`](../../../src/backend/modules/database/entities/event/EventInvoice.ts), [`src/backend/modules/invoice/operations/invoiceOperations.ts`](../../../src/backend/modules/invoice/operations/invoiceOperations.ts), [`src/backend/modules/invoice/operations/state.ts`](../../../src/backend/modules/invoice/operations/state.ts), [`src/backend/modules/invoice/proofs/retention.ts`](../../../src/backend/modules/invoice/proofs/retention.ts), [`src/backend/controller/event/finance.ts`](../../../src/backend/controller/event/finance.ts).
 
 ### Invoice proof ownership and recovery
 
@@ -1654,7 +1654,7 @@ stateDiagram-v2
     end note
 ```
 
-Source owners: [`src/backend/modules/invoice/proofs/proofs.ts`](../../../src/backend/modules/invoice/proofs/proofs.ts), [`src/backend/modules/database/entities/event/InvoiceProofFile.ts`](../../../src/backend/modules/database/entities/event/InvoiceProofFile.ts), [`src/backend/modules/database/services/EventInvoiceService.ts`](../../../src/backend/modules/database/services/EventInvoiceService.ts), [`src/types/server/InvoicePoolTypes.d.ts`](../../../src/types/server/InvoicePoolTypes.d.ts), [`scripts/reconcile-invoice-proofs.ts`](../../../scripts/reconcile-invoice-proofs.ts).
+Source owners: [`src/backend/modules/invoice/proofs/proofs.ts`](../../../src/backend/modules/invoice/proofs/proofs.ts), [`src/backend/modules/database/entities/event/InvoiceProofFile.ts`](../../../src/backend/modules/database/entities/event/InvoiceProofFile.ts), [`src/backend/modules/database/services/event/EventInvoiceService.ts`](../../../src/backend/modules/database/services/event/EventInvoiceService.ts), [`src/types/server/InvoicePoolTypes.d.ts`](../../../src/types/server/InvoicePoolTypes.d.ts), [`scripts/reconcile-invoice-proofs.ts`](../../../scripts/reconcile-invoice-proofs.ts).
 
 ### Invoice retention and proof cleanup ordering
 
@@ -1696,7 +1696,7 @@ sequenceDiagram
     Note over Startup,DB: Separate archival job changes archive metadata only.<br/>Archive / restore does not trigger proof deletion.
 ```
 
-Source owners: [`src/backend/server.ts`](../../../src/backend/server.ts), [`src/backend/modules/invoice/proofs/retention.ts`](../../../src/backend/modules/invoice/proofs/retention.ts), [`src/backend/modules/invoice/proofs/proofs.ts`](../../../src/backend/modules/invoice/proofs/proofs.ts), [`src/backend/modules/lib/util.ts`](../../../src/backend/modules/lib/util.ts), [`src/backend/modules/entityArchival.ts`](../../../src/backend/modules/entityArchival.ts), [`src/backend/modules/database/services/EventInvoiceService.ts`](../../../src/backend/modules/database/services/EventInvoiceService.ts).
+Source owners: [`src/backend/server.ts`](../../../src/backend/server.ts), [`src/backend/modules/invoice/proofs/retention.ts`](../../../src/backend/modules/invoice/proofs/retention.ts), [`src/backend/modules/invoice/proofs/proofs.ts`](../../../src/backend/modules/invoice/proofs/proofs.ts), [`src/backend/modules/lib/jobs.ts`](../../../src/backend/modules/lib/jobs.ts), [`src/backend/modules/archive/lifecycle.ts`](../../../src/backend/modules/archive/lifecycle.ts), [`src/backend/modules/database/services/event/EventInvoiceService.ts`](../../../src/backend/modules/database/services/event/EventInvoiceService.ts).
 
 ## Application lifecycle and delivery
 
@@ -1728,7 +1728,7 @@ flowchart LR
   Delete --> Gone
 ```
 
-Source owners: [`src/backend/modules/archive/policy.ts`](../../../src/backend/modules/archive/policy.ts), [`src/backend/modules/entityArchival.ts`](../../../src/backend/modules/entityArchival.ts), [`src/backend/modules/database/services/EntityLifecycleService.ts`](../../../src/backend/modules/database/services/EntityLifecycleService.ts), [`src/backend/modules/database/entities/archive/EntityVisibilityPreference.ts`](../../../src/backend/modules/database/entities/archive/EntityVisibilityPreference.ts), [`src/backend/modules/invoice/proofs/proofs.ts`](../../../src/backend/modules/invoice/proofs/proofs.ts).
+Source owners: [`src/backend/modules/archive/policy.ts`](../../../src/backend/modules/archive/policy.ts), [`src/backend/modules/archive/lifecycle.ts`](../../../src/backend/modules/archive/lifecycle.ts), [`src/backend/modules/database/services/EntityLifecycleService.ts`](../../../src/backend/modules/database/services/EntityLifecycleService.ts), [`src/backend/modules/database/entities/archive/EntityVisibilityPreference.ts`](../../../src/backend/modules/database/entities/archive/EntityVisibilityPreference.ts), [`src/backend/modules/invoice/proofs/proofs.ts`](../../../src/backend/modules/invoice/proofs/proofs.ts).
 
 ### Build and release architecture
 
@@ -1762,7 +1762,7 @@ flowchart LR
   Bundle --> Release --> Install
 ```
 
-Source owners: [`package.json`](../../../package.json), [`scripts/generate-api.mjs`](../../../scripts/generate-api.mjs), [`scripts/generate-locales.mjs`](../../../scripts/generate-locales.mjs), [`scripts/genTypeormIdx.ts`](../../../scripts/genTypeormIdx.ts), [`vite.config.mts`](../../../vite.config.mts), [`.github/workflows/ci.yml`](../../../.github/workflows/ci.yml), [`.github/workflows/release.yml`](../../../.github/workflows/release.yml), [`src/backend/modules/frontendBoundary.ts`](../../../src/backend/modules/frontendBoundary.ts).
+Source owners: [`package.json`](../../../package.json), [`scripts/generate-api.mjs`](../../../scripts/generate-api.mjs), [`scripts/generate-locales.mjs`](../../../scripts/generate-locales.mjs), [`scripts/genTypeormIdx.ts`](../../../scripts/genTypeormIdx.ts), [`vite.config.mts`](../../../vite.config.mts), [`.github/workflows/ci.yml`](../../../.github/workflows/ci.yml), [`.github/workflows/release.yml`](../../../.github/workflows/release.yml), [`src/backend/modules/frontend/boundary.ts`](../../../src/backend/modules/frontend/boundary.ts).
 
 ### Deployment and startup lifecycle
 

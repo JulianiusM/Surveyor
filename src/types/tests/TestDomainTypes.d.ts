@@ -14,7 +14,7 @@ import type {
     PermissionDefaultsPatchContract,
 } from '../shared/ApiSchemas';
 import type {ActivityAssignmentMode} from '../shared/ActivityRequirementTypes';
-import type {coerceLimit} from '../../backend/modules/lib/util';
+import type {coerceLimit} from '../../backend/modules/permissions/management/candidateQuery';
 import type {buildDateTotals} from '../../backend/modules/lib/calendar';
 import type {createAdvancedActivityForE2E} from '../../../tests/keywords/frontendActivityAdvancedE2EKeywords';
 

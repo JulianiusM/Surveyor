@@ -39,7 +39,7 @@ import {requireRecommendationContext} from '../participation/context';
 import type {EntityManager} from 'typeorm';
 import Joi from 'joi';
 import {activityRecommendationOperations, activityRecommendationStatuses} from '../../../../common/generated/domainChoices';
-import {projectEventParticipants} from '../../lib/util';
+import {projectEventParticipants} from '../../lib/presentation/eventParticipants';
 import {uuidKey, sameUuid, indexByUuid} from '../../../../common/lib/uuid';
 import type {ParticipantAttendance} from '../../../../types/shared/ActivityRequirementTypes';
 import {
@@ -47,10 +47,10 @@ import {
 } from '../../../../common/activity/requirements';
 import {ActivityAssignmentRecommendation} from '../../database/entities/activity/ActivityAssignmentRecommendation';
 import {ActivityPlan} from '../../database/entities/activity/ActivityPlan';
-import * as recommendationService from '../../database/services/ActivityRecommendationService';
-import * as activityService from '../../database/services/ActivityService';
+import * as recommendationService from '../../database/services/activity/ActivityRecommendationService';
+import * as activityService from '../../database/services/activity/ActivityService';
 
-import * as eventService from '../../database/services/EventService';
+import * as eventService from '../../database/services/event/EventService';
 import {APIError} from '../../lib/errors';
 import crypto from 'node:crypto';
 import {

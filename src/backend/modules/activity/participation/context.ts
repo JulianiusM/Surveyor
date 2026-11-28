@@ -18,7 +18,7 @@
 import type {EntityManager} from 'typeorm';
 import type {ActivityRecommendationPersistenceContext} from '../../../../types/server/ActivityTypes';
 import type {ActivityPlan} from '../../database/entities/activity/ActivityPlan';
-import * as activityService from '../../database/services/ActivityService';
+import * as activityService from '../../database/services/activity/ActivityService';
 import {APIError} from '../../lib/errors';
 import {sameUuid} from '../../../../common/lib/uuid';
 

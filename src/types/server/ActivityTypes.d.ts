@@ -162,7 +162,7 @@ export interface ActivityContentPresentation {
 export interface ActivityViewSource {
     plan: ActivityPlan;
     slots: readonly ActivitySlot[];
-    assignments: Awaited<ReturnType<typeof import('../../backend/modules/database/services/ActivityService').getActivitySlotAssigneeRows>>;
+    assignments: Awaited<ReturnType<typeof import('../../backend/modules/database/services/activity/ActivityService').getActivitySlotAssigneeRows>>;
     summary: readonly ActivityParticipantSummary[];
     eventAccess: PermissionEventInformationSource['access'] | null;
 }

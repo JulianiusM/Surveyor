@@ -19,8 +19,8 @@ let compiler: typeof import('../../src/backend/modules/permissions/evaluation/co
 let catalogue: typeof import('../../src/backend/modules/permissions/catalogue/catalogue');
 let policies: typeof import('../../src/backend/modules/permissions/management/policies');
 let PermissionCompiledFrameError: typeof import('../../src/backend/modules/permissions/errors').PermissionCompiledFrameError;
-const readPolicy = vi.fn<typeof import('../../src/backend/modules/database/services/EntityAdminService').readPermissionPolicyForWrite>();
-const writePolicy = vi.fn<typeof import('../../src/backend/modules/database/services/PermissionStorageService').writePreparedPermissionPolicy>();
+const readPolicy = vi.fn<typeof import('../../src/backend/modules/database/services/permissions/EntityAdminService').readPermissionPolicyForWrite>();
+const writePolicy = vi.fn<typeof import('../../src/backend/modules/database/services/permissions/PermissionStorageService').writePreparedPermissionPolicy>();
 const read: PermissionPair = {capability: 'resource.read', responsibility: 'use'};
 const recipient: PermissionRecipient = {accountKind: 'fullAccount', profileId: 'abcdef00-0000-4000-8000-000000000001'};
 const resource = {resourceType: 'event' as const, resourceId: 'abcdef00-0000-4000-8000-000000000003'};
@@ -53,7 +53,7 @@ beforeAll(async () => {
      * The actual sparse writer receives the independently supplied historical record through that callback.
      * This module factory constructs no ORM graph, grants no transaction authority and performs no read itself.
      */
-    vi.doMock('../../src/backend/modules/database/services/EntityAdminService', () => ({
+    vi.doMock('../../src/backend/modules/database/services/permissions/EntityAdminService', () => ({
         readPermissionPolicyForWrite: readPolicy,
     }));
 
@@ -62,14 +62,14 @@ beforeAll(async () => {
      * The production merge/compiler still chooses the actual prepared data; storage UUID admission has its own real-owner cases.
      * This module factory creates no datasource, policy row or alternate canonical encoder.
      */
-    vi.doMock('../../src/backend/modules/database/services/PermissionStorageService', () => ({
+    vi.doMock('../../src/backend/modules/database/services/permissions/PermissionStorageService', () => ({
 
         /**
          * Return this fixture's supplied already canonical reference unchanged at the mocked persistence seam.
          * Actual storage admission is deliberately exercised by its separate real-normalizer unit cases.
          * This stub performs no UUID validation, copy, SQL or policy decision and never constructs an expected compiled value.
          */
-        normalizePermissionResource: vi.fn<typeof import('../../src/backend/modules/database/services/PermissionStorageService').normalizePermissionResource>(reference => reference),
+        normalizePermissionResource: vi.fn<typeof import('../../src/backend/modules/database/services/permissions/PermissionStorageService').normalizePermissionResource>(reference => reference),
         writePreparedPermissionPolicy: writePolicy,
     }));
 
@@ -101,8 +101,8 @@ afterEach(() => {
  */
 afterAll(() => {
     vi.doUnmock('../../src/backend/modules/permissions/catalogue/catalogue');
-    vi.doUnmock('../../src/backend/modules/database/services/EntityAdminService');
-    vi.doUnmock('../../src/backend/modules/database/services/PermissionStorageService');
+    vi.doUnmock('../../src/backend/modules/database/services/permissions/EntityAdminService');
+    vi.doUnmock('../../src/backend/modules/database/services/permissions/PermissionStorageService');
 
     // Discard the controlled module generation only after every owned mock is removed.
     vi.resetModules();

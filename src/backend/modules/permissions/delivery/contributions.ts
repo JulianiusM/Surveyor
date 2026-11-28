@@ -15,7 +15,7 @@ import type {NormalizedPermissionContributionRecordContract, NormalizedPermissio
     NormalizedPermissionReviewContributionContentContract} from '../../../../types/shared/ApiSchemas';
 import type {BaseEntity} from '../../database/entities/abstract/resources';
 import type {ProfileContributionEventCandidate, ProfileContributionPageFilter, ProfileContributionPosition, ProfileContributionSources, ProfileGroupedDriversPosition, ProfileScheduledContributionPosition,
-    ProfileScheduledCommitmentPagePosition, ProfileScheduledContributionRow, ProfileScheduledContributionWindow} from '../../../../types/server/UserTypes';
+    ProfileScheduledCommitmentPagePosition, ProfileScheduledContributionRow, ProfileScheduledContributionWindow} from '../../../../types/server/ContributionTypes';
 import type {ContributionEventPagePosition, ContributionPagePosition, PermissionOwnContributionWindow, PermissionOwnContributions, PreparedCommitmentGroup,
     SelectedFinanceContribution} from '../../../../types/server/FinanceContributionTypes';
 import type {PermissionContributionReviewVisibility} from '../../../../types/server/PermissionReviewTypes';
@@ -28,10 +28,11 @@ import type {
 import {canonicalUuid, isUuidIdentity, sameUuid, uuidKey} from '../../../../common/lib/uuid';
 import {parseCivilDate} from '../../../../common/lib/civilDate';
 import {getProfileContributionEventCandidates, getProfileContributionResourceReferences, getProfileContributionSourceKeys, getProfileContributionSources,
-    getProfileScheduledContributionRows, hasProfileContributionEventContinuation, profileContributionEventPlacement} from '../../database/services/UserService';
-import {getEventContributionRegistration} from '../../database/services/EventService';
-import {getFinanceContributionEventCandidates} from '../../database/services/EventInvoiceService';
-import {getActivityPlanTextFields} from '../../database/services/ActivityService';
+    getProfileScheduledContributionRows, hasProfileContributionEventContinuation} from '../../database/services/overview/contributions';
+import {profileContributionEventPlacement} from '../../database/services/overview/OverviewService';
+import {getEventContributionRegistration} from '../../database/services/event/EventService';
+import {getFinanceContributionEventCandidates} from '../../database/services/event/EventInvoiceService';
+import {getActivityPlanTextFields} from '../../database/services/activity/ActivityService';
 import {APIError} from '../../lib/errors';
 import {
     permissionOperationAllowed, permissionReadAllows, readPermissionSourceContext,
@@ -41,7 +42,7 @@ import {getPreparedPermissionBatchOnManager} from '../evaluation/evaluator';
 import {preparedPermissionsAllow} from '../evaluation/compilation';
 import {readPermissionContributionInvoicePage, readPermissionContributionSettlementPage, readPermissionFinanceContributions,
     readPermissionGroupedFinancePage} from '../../invoice/reading/contributions';
-import {normalizePermissionResource} from '../../database/services/PermissionStorageService';
+import {normalizePermissionResource} from '../../database/services/permissions/PermissionStorageService';
 import {projectPermissionParticipants} from './information';
 import {overviewParticipationEventRead, overviewParticipationPlacement} from './discovery';
 import {permissionDriversCounterparts} from '../../lists/reading';

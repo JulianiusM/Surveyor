@@ -15,9 +15,9 @@ import type {PermissionReadContext} from '../../../../types/server/PermissionTyp
 
 import {civilDateWeeks, civilDateWindow} from '../../../../common/lib/civilDate';
 import {toParticipantKey} from '../../../../common/activity/requirements';
-import {getActivitySlotRoles} from '../../database/services/ActivityService';
+import {getActivitySlotRoles} from '../../database/services/activity/ActivityService';
 import {APIError} from '../../lib/errors';
-import {countListItems} from '../../lib/util';
+import {countListItems} from '../../lib/presentation/assignmentCounts';
 import {groupByUuid, sameUuid, uuidKey} from '../../../../common/lib/uuid';
 import {projectEntityHeader} from '../../lib/presentation/entityCards';
 import settings from '../../settings';

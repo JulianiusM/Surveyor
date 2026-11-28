@@ -16,16 +16,16 @@ import {Request} from 'express';
 import fs from 'node:fs';
 import path from 'node:path';
 import {afterAll, beforeAll, beforeEach, describe, expect, it, vi} from 'vitest';
-import * as eventPoolController from '../../src/backend/controller/eventPoolController';
+import * as eventPoolController from '../../src/backend/controller/event/finance';
 import {AppDataSource} from '../../src/backend/modules/database/dataSource';
 
 import {EventInvoicePool} from '../../src/backend/modules/database/entities/event/EventInvoicePool';
 import {EventInvoiceShare} from '../../src/backend/modules/database/entities/event/EventInvoiceShare';
 import {Profile} from '../../src/backend/modules/database/entities/user/Profile';
-import * as invoiceService from '../../src/backend/modules/database/services/EventInvoiceService';
-import * as eventService from '../../src/backend/modules/database/services/EventService';
+import * as invoiceService from '../../src/backend/modules/database/services/event/EventInvoiceService';
+import * as eventService from '../../src/backend/modules/database/services/event/EventService';
 import mailer from '../../src/backend/modules/email';
-import {projectEventParticipants} from '../../src/backend/modules/lib/util';
+import {projectEventParticipants} from '../../src/backend/modules/lib/presentation/eventParticipants';
 import {createInvoiceSubmissionCase} from '../factories/invoiceFactory';
 import {
     createIntegrationEvent, persistIntegrationProfile, registerEventAttendance,

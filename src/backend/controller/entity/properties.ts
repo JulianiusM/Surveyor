@@ -1,17 +1,23 @@
 /* Copyright 2026 Julian Malovanij. Licensed under the Apache License, Version 2.0. */
 
-/** Shared input normalization and account requirement for the callers that own resource properties. */
+/**
+ * Normalizes the shared title and description patch for root settings callers, and projects whether
+ * the viewer meets the account prerequisite for Duplicate. Feature controllers and modules retain
+ * their authorization, lock and write responsibilities.
+ */
 
 import type {BasicEntityPropertyPatch} from '../../../types/server/EntityTypes';
 import Joi from 'joi';
-import {basicEntityPropertyRules} from '../../modules/entityProperties';
+import {basicEntityPropertyRules} from '../../modules/entity/properties';
 import {APIError} from '../../modules/lib/errors';
 import type {SessionLike} from '../../../types/server/PermissionTypes';
+
 /** Preserve the current Duplicate grant while explaining its independent full-account creation prerequisite. */
 export function entityDuplicateAvailability(granted: boolean, session: SessionLike) {
     const fullAccount = Boolean(session.auth?.user);
     return {duplicate: granted && fullAccount, ...(granted && !fullAccount ? {duplicateRequiresAccount: true as const} : {})};
 }
+
 /**
  * Validate and normalize a title/description patch for the otherwise undated root features. Require at least one
  * recognized field and reject unknown keys using the shared scalar rules. Preserve aggregated Joi failure text

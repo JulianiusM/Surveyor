@@ -7,10 +7,10 @@ import type {ApiCommandPreparation} from '../../../types/shared/ApiTypes';
 import type {EntityManager} from 'typeorm';
 import {ApiProblem} from '../api/errors';
 import {archiveKey, isHiddenInOverview} from '../archive/policy';
-import {withLockedPermissionWrite} from '../database/services/EntityAdminService';
+import {withLockedPermissionWrite} from '../database/services/permissions/EntityAdminService';
 import {getArchiveSnapshot} from '../database/services/EntityLifecycleService';
-import {isPermissionOverviewMember, setVisibility} from '../database/services/UserService';
-import {requireLockedArchiveRoot} from '../entityArchival';
+import {isPermissionOverviewMember, setVisibility} from '../database/services/overview/OverviewService';
+import {requireLockedArchiveRoot} from '../archive/lifecycle';
 import {APIError} from '../lib/errors';
 import {
     assertPermissionAdministrationControl, capturePermissionCommandAdmission, permissionAdministrationRecipient,

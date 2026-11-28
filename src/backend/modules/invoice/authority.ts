@@ -4,7 +4,7 @@ import type {ApiSessionAdmissionEvidence} from '../../../types/server/ApiServerT
 import type {FinanceOrganizerRead, FinanceParticipantRead} from '../../../types/server/InvoicePoolTypes';
 import type {PermissionReadContext, PermissionRecipient} from '../../../types/server/PermissionTypes';
 import {ApiProblem} from '../api/errors';
-import {getEventById, getRegistrationFor} from '../database/services/EventService';
+import {getEventById, getRegistrationFor} from '../database/services/event/EventService';
 import {requireApiProfileId} from '../api/session';
 import {permissionOperationAllowed, permissionReadAllows, readPermissionSourceContext, withPermissionOperationActorRead} from '../permissions/reading/reading';
 

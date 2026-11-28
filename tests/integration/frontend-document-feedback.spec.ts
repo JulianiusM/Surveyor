@@ -25,7 +25,9 @@ import {
 } from '../support/database';
 import {AppDataSource} from '../../src/backend/modules/database/dataSource';
 import * as userService from '../../src/backend/modules/database/services/UserService';
-import * as userController from '../../src/backend/controller/userController';
+import {createSessionStore} from '../../src/backend/modules/database/services/identity/sessionStore';
+import * as userController from '../../src/backend/controller/identity/authentication';
+import * as profileController from '../../src/backend/controller/identity/profiles';
 import {Session} from '../../src/backend/modules/database/entities/session/Session';
 import {captureApiActor, prepareIdentityReply} from '../../src/backend/modules/api/session';
 import {sendPreparedJson} from '../../src/backend/modules/api/transport';
@@ -83,7 +85,7 @@ beforeAll(async function startFeedbackFixture() {
         app.set('view engine', 'pug');
         app.use(express.json());
         app.use(session({secret: 'document-feedback-integration-only', resave: false, saveUninitialized: false,
-            store: userService.createSessionStore(AppDataSource.manager), cookie: {maxAge: 86_400_000}}));
+            store: createSessionStore(AppDataSource.manager), cookie: {maxAge: 86_400_000}}));
         app.use(flash());
 
         /** Execute real account login and stage all feedback before identity completion, then adopt its completed Session/result. */
@@ -126,7 +128,7 @@ beforeAll(async function startFeedbackFixture() {
         /** Execute a real selected-Profile change with current captured scope and its precommit public reply. */
         app.post('/switch', asyncHandler(async function switchProfile(req, res) {
             const actor = await captureApiActor(req);
-            const completed = await userController.changeActiveProfileWithSession(req.body.profileId, req,
+            const completed = await profileController.changeActiveProfileWithSession(req.body.profileId, req,
                 {context: actor.context, prepareResult: staged => prepareIdentityReply(req, staged, 'switchIdentityProfile')});
             req.session = completed.session;
             sendPreparedJson(req, res, completed.result);
@@ -242,7 +244,7 @@ async function feedbackActor() {
     const signed = decodeURIComponent(cookie.slice(cookie.indexOf('=') + 1));
     const sessionId = signed.slice(2, signed.lastIndexOf('.'));
     const reply = await response.json();
-    expect(await readStoredSession(userService.createSessionStore(AppDataSource.manager), sessionId))
+    expect(await readStoredSession(createSessionStore(AppDataSource.manager), sessionId))
         .toMatchObject({auth: {user: {id: userId}}, profile: {id: profileId}, frontendContext: reply.context});
     return {cookie, sessionId, context: reply.context as string};
 }
@@ -269,7 +271,7 @@ async function requireDocumentArrival(arrived: Promise<void>, pending: ReturnTyp
 
 /** The store projection and a fresh HTTP capture must both retain the actual completed logout. */
 async function expectLoggedOut(actor: Awaited<ReturnType<typeof loginActor>>, context: string) {
-    const stored = await readStoredSession(userService.createSessionStore(AppDataSource.manager), actor.sessionId);
+    const stored = await readStoredSession(createSessionStore(AppDataSource.manager), actor.sessionId);
     expect(stored?.frontendContext).toBe(context);
     expect(Boolean(stored?.auth || stored?.profile)).toBe(false);
     const fresh = await request('/actor', actor.cookie);
@@ -543,7 +545,7 @@ describe('document feedback with real Session persistence', () => {
             const response = await request('/expiry', actor.cookie);
             expect(response.status).toBe(302);
             expect(log).toHaveBeenCalledWith('[frontend]', {code: 'WORKFLOW_FEEDBACK_UNAVAILABLE'});
-            const stored = await readStoredSession(userService.createSessionStore(AppDataSource.manager), actor.sessionId);
+            const stored = await readStoredSession(createSessionStore(AppDataSource.manager), actor.sessionId);
             expect(Boolean(stored?.auth || stored?.profile)).toBe(false);
             expect(stored?.frontendContext).toBeTruthy();
             expect(stored?.frontendContext).not.toBe(actor.context);

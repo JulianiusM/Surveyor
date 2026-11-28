@@ -12,12 +12,13 @@ import {getIdentityAdmission} from '../middleware/identityAdmission';
 import {privateDownloadLimiter} from '../middleware/requestFileRateLimit';
 import {captureApiActor, captureApiSessionAdmission} from '../modules/api/session';
 import {classifyApiError, handleApiProblem, validatedProblemBody} from '../modules/api/problem';
-import {readPreparedPermissionOwnInvoiceProof} from '../controller/eventPoolController';
+import {readPreparedPermissionOwnInvoiceProof} from '../controller/event/finance';
 import {requestLocale} from '../modules/lib/transport/http';
-import {renderFrontend} from '../modules/frontendRenderer';
+import {renderFrontend} from '../modules/frontend/renderer';
 import type {FrontendBootstrap, FrontendIdentityRedirect} from '../../types/shared/FrontendTypes';
 import type {IdentityCompletionReceipt} from '../../types/server/IdentityTypes';
-import * as userController from '../controller/userController';
+import * as profileController from '../controller/identity/profiles';
+import * as userController from '../controller/identity/authentication';
 import {
     frontendIdentityPageEntry, frontendOverviewPageEntry, safeFrontendReturn,
 } from '../../common/lib/frontendIdentity';
@@ -70,7 +71,7 @@ for (const [path, view] of [['/profile', 'edit'], ['/profile/manage', 'manage'],
 
         // Guests edit their active profile, while creating/managing profiles is
         // the established full-account workflow. Login retains this exact return.
-        const entry = userController.getProfileAdministrationEntry(actor, view, req.originalUrl);
+        const entry = profileController.getProfileAdministrationEntry(actor, view, req.originalUrl);
         if (await applyPageEntry(req, res, state, entry)) return;
         await renderFrontend(res, req.originalUrl, state);
     }));
@@ -88,7 +89,7 @@ router.get('/profile/migrate/request', asyncHandler(async function renderMigrati
     // Existing entry issues/replaces a token on GET. Invoke that existing operation
     // once per document, never from a refresh query, hydration or automatic retry.
     const actor = await captureApiActor(req);
-    const issued = await userController.requestProfileMigrationToken(actor);
+    const issued = await profileController.requestProfileMigrationToken(actor);
     state.profileWorkflow = {kind: 'token', token: issued.token};
     await renderFrontend(res, req.originalUrl, state);
 }));
@@ -120,7 +121,7 @@ async function admitProfileWorkflow(req: Request, res: Response, accountOnly: bo
 
     // The existing administration entry already shares existing full-account versus
     // account/guest distinctions. A redirect never receives the private projection.
-    const entry = userController.getProfileAdministrationEntry(await captureApiActor(req), accountOnly ? 'manage' : 'edit', req.originalUrl);
+    const entry = profileController.getProfileAdministrationEntry(await captureApiActor(req), accountOnly ? 'manage' : 'edit', req.originalUrl);
     return await applyPageEntry(req, res, state, entry) ? null : state;
 }
 

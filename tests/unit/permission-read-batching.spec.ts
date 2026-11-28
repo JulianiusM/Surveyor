@@ -27,14 +27,14 @@ import {ProfileReferenceScopeError} from '../../src/backend/modules/database/err
 const source = vi.hoisted(() => ({read: vi.fn(), snapshot: vi.fn(), reserve: vi.fn()}));
 
 /** Retain the real source module while replacing its storage read with controlled compiled packages. */
-vi.mock('../../src/backend/modules/database/services/PermissionSourceService', async importOriginal => ({
-    ...await importOriginal<typeof import('../../src/backend/modules/database/services/PermissionSourceService')>(),
+vi.mock('../../src/backend/modules/database/services/permissions/PermissionSourceService', async importOriginal => ({
+    ...await importOriginal<typeof import('../../src/backend/modules/database/services/permissions/PermissionSourceService')>(),
     readCompiledPermissionSources: source.read,
 }));
 
 /** Replace snapshot/admission I/O while leaving the actual evaluator, compiler and cache in use. */
-vi.mock('../../src/backend/modules/database/services/permissionReads/reading', async importOriginal => ({
-    ...await importOriginal<typeof import('../../src/backend/modules/database/services/permissionReads/reading')>(),
+vi.mock('../../src/backend/modules/database/services/permissions/reads/reading', async importOriginal => ({
+    ...await importOriginal<typeof import('../../src/backend/modules/database/services/permissions/reads/reading')>(),
     withPermissionReadSnapshot: source.snapshot,
     reservePermissionReadBatch: source.reserve,
 }));

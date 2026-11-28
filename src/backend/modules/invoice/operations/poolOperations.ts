@@ -27,7 +27,7 @@ import type {EntityManager} from 'typeorm';
 import type {EventInvoicePool} from '../../database/entities/event/EventInvoicePool';
 import type {EventRegistration} from '../../database/entities/event/EventRegistration';
 import type {EventInvoice} from '../../database/entities/event/EventInvoice';
-import * as invoiceService from '../../database/services/EventInvoiceService';
+import * as invoiceService from '../../database/services/event/EventInvoiceService';
 import {APIError} from '../../lib/errors';
 import {resolveInvoiceAmount, toAmount} from '../../../../common/lib/invoiceCosts';
 

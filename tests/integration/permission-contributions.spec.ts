@@ -15,13 +15,13 @@ import type {Profile} from '../../src/backend/modules/database/entities/user/Pro
 import {AppDataSource} from '../../src/backend/modules/database/dataSource';
 import {captureApiSessionAdmission} from '../../src/backend/modules/api/session';
 import {readPreparedPermissionOwnContributionPage, readPreparedPermissionOwnContributions} from '../../src/backend/controller/entity/access';
-import {readPreparedEventParticipantContributions} from '../../src/backend/controller/eventController';
-import {readOverview} from '../../src/backend/controller/userController';
-import {readPreparedPermissionOwnInvoiceProof} from '../../src/backend/controller/eventPoolController';
+import {readPreparedEventParticipantContributions} from '../../src/backend/controller/event/event';
+import {readOverview} from '../../src/backend/controller/overview';
+import {readPreparedPermissionOwnInvoiceProof} from '../../src/backend/controller/event/finance';
 import {rotateFrontendSessionContext} from '../../src/backend/modules/lib/identity/frontendSession';
 import {persistSession} from '../../src/backend/modules/lib/identity/session';
 import {getRootRepository} from '../../src/backend/modules/database/services/EntityLifecycleService';
-import {withLockedPermissionWrite} from '../../src/backend/modules/database/services/EntityAdminService';
+import {withLockedPermissionWrite} from '../../src/backend/modules/database/services/permissions/EntityAdminService';
 import {writePermissionDecisions} from '../../src/backend/modules/permissions/management/policies';
 import {readPermissionOwnContributionComponent, readPermissionOwnContributions} from '../../src/backend/modules/permissions/delivery/contributions';
 import {PackingItem} from '../../src/backend/modules/database/entities/packing/PackingItem';
@@ -44,7 +44,7 @@ import {EventInvoiceShare} from '../../src/backend/modules/database/entities/eve
 import {EventPoolAssignment} from '../../src/backend/modules/database/entities/event/EventPoolAssignment';
 import {EventPoolTakeover} from '../../src/backend/modules/database/entities/event/EventPoolTakeover';
 import {EventInvoiceSurcharge} from '../../src/backend/modules/database/entities/event/EventInvoiceSurcharge';
-import {deleteRegistration, withLockedRegistration} from '../../src/backend/modules/database/services/EventService';
+import {deleteRegistration, withLockedRegistration} from '../../src/backend/modules/database/services/event/EventService';
 import {readEventRegistrationFinanceReview} from '../../src/backend/modules/invoice/reading/contributions';
 import {persistIntegrationPermissionSession, persistIntegrationProfile} from '../keywords/coreDomainKeywords';
 import {observeQuery} from '../support/queryScheduling';

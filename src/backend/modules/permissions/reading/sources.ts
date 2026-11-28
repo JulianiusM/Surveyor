@@ -24,10 +24,10 @@ import type {
 } from '../../../../types/server/PermissionTypes';
 import type {EntityManager} from 'typeorm';
 
-import {readCompiledPermissionSources} from '../../database/services/PermissionSourceService';
+import {readCompiledPermissionSources} from '../../database/services/permissions/PermissionSourceService';
 import {RootIdentityScopeError} from '../../database/errors';
 import {ProfileReferenceScopeError} from '../../database/errors';
-import {normalizePermissionResource} from '../../database/services/PermissionStorageService';
+import {normalizePermissionResource} from '../../database/services/permissions/PermissionStorageService';
 import {PermissionStorageScopeError} from '../../database/errors';
 import {isUuidIdentity, sameUuid, uuidKey} from '../../../../common/lib/uuid';
 import {assertPermissionPairs, capturePermissionRecipient, permissionAudiencePosition} from '../evaluation/resolution';

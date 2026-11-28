@@ -3,8 +3,8 @@
  * token navigation. Controller/DBAL owners supply current source/admission, while the shared factory owns
  * document/API composition, actor lifetime and generated response handling. */
 
-import * as controller from '../controller/eventController';
-import * as service from '../modules/database/services/EventService';
+import * as controller from '../controller/event/event';
+import * as service from '../modules/database/services/event/EventService';
 import type {Event} from '../modules/database/entities/event/Event';
 import {createGuestFlow, guestFlowResponse} from '../middleware/guestFlowFactory';
 import {readPermissionEventView} from '../modules/event/reading/reading';

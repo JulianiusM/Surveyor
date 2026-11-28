@@ -20,9 +20,9 @@ import type {EntityBase} from '../../../../types/server/UserTypes';
 import type {EntityManager} from 'typeorm';
 import type {PermissionConnectionPresentation, PermissionConnectionPosition, PermissionReadContext, PermissionRecipient, SessionLike} from '../../../../types/server/PermissionTypes';
 
-import {getPermissionEventConnectionChoiceIds, readPermissionConnection, readPermissionConnections} from '../../database/services/EntityAdminService';
+import {getPermissionEventConnectionChoiceIds, readPermissionConnection, readPermissionConnections} from '../../database/services/permissions/EntityAdminService';
 import {readEventConnectionChildPage, resolveRootIdentityIds} from '../../database/services/EntityLifecycleService';
-import {getEventById} from '../../database/services/EventService';
+import {getEventById} from '../../database/services/event/EventService';
 import {APIError} from '../../lib/errors';
 import {canonicalUuid, isUuidIdentity, sameUuid, uuidKey} from '../../../../common/lib/uuid';
 import {getPreparedPermissionBatchOnManager, withPermissionQueryOnManager} from '../../permissions/evaluation/evaluator';

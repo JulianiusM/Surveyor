@@ -13,7 +13,7 @@ import session from 'express-session';
 import http from 'node:http';
 import {AppDataSource} from '../../src/backend/modules/database/dataSource';
 import {Session} from '../../src/backend/modules/database/entities/session/Session';
-import {createSessionStore} from '../../src/backend/modules/database/services/UserService';
+import {createSessionStore} from '../../src/backend/modules/database/services/identity/sessionStore';
 import {
     closeIntegrationDatabase, drainIntegrationDatabaseFixtures, initializeIntegrationDatabase,
     withIntegrationDatabaseFixture,

@@ -9,7 +9,7 @@ import type {FinanceViewContract} from '../../../../types/shared/ApiSchemas';
 import type {InvoiceReviewApiOperation} from '../../../../types/server/InvoicePoolTypes';
 import {Router} from 'express';
 import type {Request, Response} from 'express';
-import * as invoiceController from '../../../controller/eventPoolController';
+import * as invoiceController from '../../../controller/event/finance';
 
 import {captureApiSessionAdmission, requireApiContext} from '../../../modules/api/session';
 import {ApiProblem} from '../../../modules/api/errors';

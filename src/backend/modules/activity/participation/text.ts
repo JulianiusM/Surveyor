@@ -19,7 +19,7 @@
 
 import type {ActivityTextWriteContext} from '../../../../types/server/ActivityTypes';
 import type {EntityManager} from 'typeorm';
-import * as activityService from '../../database/services/ActivityService';
+import * as activityService from '../../database/services/activity/ActivityService';
 import {APIError} from '../../lib/errors';
 import {sameUuid} from '../../../../common/lib/uuid';
 

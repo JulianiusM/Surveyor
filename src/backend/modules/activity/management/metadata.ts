@@ -9,10 +9,10 @@ import {APIError} from '../../lib/errors';
 import {ApiProblem} from '../../api/errors';
 import {comparisonToken, requireFieldComparison} from '../../api/transport';
 import {validateCalendarDate} from '../../lib/calendar';
-import {basicEntityPropertyRules} from '../../entityProperties';
+import {basicEntityPropertyRules} from '../../entity/properties';
 import {permissionOperationAllowed} from '../../permissions/reading/reading';
 import {applyActivityProperties} from '../participation/slots';
-import {getActivityPlanById} from '../../database/services/ActivityService';
+import {getActivityPlanById} from '../../database/services/activity/ActivityService';
 import {withPermissionActivityAction} from './authority';
 import {uuidKey} from '../../../../common/lib/uuid';
 

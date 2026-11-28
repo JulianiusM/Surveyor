@@ -27,7 +27,7 @@ The canonical in-app help source is [`docs/user-guide/`](user-guide/). The appli
 |---|---|
 | [User guide home](user-guide/en/README.md) | Help navigation, feature guidance, and shared Access entry points |
 | [Getting started](user-guide/en/GETTING_STARTED.md) | Sign-in, guest registration and recovery, Profiles, and account lifecycle |
-| [Your overview](user-guide/en/DASHBOARD.md) | Ordinary cards, separate Access-only entries, search, filters, and management actions |
+| [Your overview](user-guide/en/DASHBOARD.md) | Ordinary cards, saved commitments, search, filters, and management actions |
 | [Permissions and sharing](user-guide/en/PERMISSIONS.md) | Shared Access, Audience, Group and Personal settings, review and recovery, and Survey's separate rules |
 | [Events](user-guide/en/EVENTS.md) | Current: D05 creation, registration, deadlines, dietary data, administration, related resources, export, permissions, and privacy; D06 links the dedicated cost workflow |
 | [Invoice pools and payments](user-guide/en/INVOICE_POOLS.md) | Current: D06 participant and organizer workflows, state transitions, assignments, takeovers, surcharges, invoice review, shares, settlement, proof privacy, and retention |
@@ -47,6 +47,9 @@ The canonical in-app help source is [`docs/user-guide/`](user-guide/). The appli
 | [Testing guide](TESTING_GUIDE.md) | Vitest/Playwright layer contracts, database safeguards, environments, commands, and CI | Current: D12/D14; content reports are separate from application tests |
 | [Activity requirement algorithm](features/activity/ACTIVITY_REQUIREMENTS_ALGORITHM.md) | Detailed requirement and coverage algorithm | Current: D08 canonical requirement, coverage, allocation, job, review-state, application, and limitation reference |
 | [Permission system reference](PERMISSIONS_REFERENCE.md) | Effective access, protected information, shared Access, and legacy conversion values | Current release-source authority and predecessor reference |
+| [Permission concept](features/permissions/concept/README.md) | Permission design, host boundaries, and amendments | Durable design and original-source provenance |
+| [Frontend concept](features/frontend/concept/README.md) | Frontend architecture, rework decisions, and amendments | Durable design and original-source provenance |
+| [Overview concept](features/overview/concept/README.md) | Discovery, placement, and private visibility ownership | Current design and approved ownership amendments |
 | [Frontend framework decision](decisions/DEC-006-FRONTEND-FRAMEWORK.md) | Selected frontend stack, rendering ownership and approved technology choices | Current decision; component, data and contribution guidance stays in Architecture and Development |
 
 ## Operators and site reliability engineers
@@ -91,6 +94,7 @@ points and topic-specific navigation aids rather than competing rule owners.
 - [Development policy](policies/DEVELOPMENT_POLICY.md)
 - [Active remediation backlog](backlog/documentation-remediation.yml)
 - [Historical backlog records](backlog/documentation-remediation-history.yml) — completed, closed and permanently deferred items; reference evidence, excluded from automatic work selection
+- [Permission rework history](features/permissions/history/HISTORY.md) — adopted design decisions, verification limits and original records
 - [Structural checker configuration](policies/documentation-check.json)
 - [Structural checker implementation](../scripts/check-documentation.mjs)
 
@@ -116,6 +120,7 @@ Use `npm run docs:check:strict` to include all configured stale concepts in the 
 | Understand activity requirement calculation | [Activity requirement algorithm](features/activity/ACTIVITY_REQUIREMENTS_ALGORITHM.md) |
 | Review current actionable findings | [Active remediation backlog](backlog/documentation-remediation.yml) |
 | Browse architecture diagrams | [Architecture diagram reference](features/architecture/README.md) |
+| Design, change, or retire a feature | [Durable concept policy](policies/DOCUMENTATION_POLICY.md#durable-concepts), then the feature's concept linked above |
 | Update documentation safely | [Documentation policy](policies/DOCUMENTATION_POLICY.md), including the in-app help trust boundary |
 
 - [In-App Help Visuals](features/help/HELP_VISUALS.md) — ownership and update rules for maintained interface maps.

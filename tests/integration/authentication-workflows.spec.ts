@@ -22,7 +22,7 @@ import type {AccountRegistrationTransactionOptions, GuestRegistrationTransaction
 
 import {
     findOrCreateUserFromOidc
-} from '../../src/backend/modules/identity/authentication/oidc';
+} from '../../src/backend/modules/identity/authentication/oidcProvisioning';
 import {
     migrateProfile,
     deactivateProfile
@@ -33,7 +33,8 @@ import {
 import {randomUUID} from 'node:crypto';
 import nodemailer from 'nodemailer';
 import {afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi} from 'vitest';
-import * as userController from '../../src/backend/controller/userController';
+import * as userController from '../../src/backend/controller/identity/authentication';
+import * as profileController from '../../src/backend/controller/identity/profiles';
 import {AppDataSource} from '../../src/backend/modules/database/dataSource';
 import {User} from '../../src/backend/modules/database/entities/user/User';
 import {getMigrationColumnStorage} from '../../src/backend/modules/database/utils/migrations/columns';
@@ -41,6 +42,7 @@ import {Guest} from '../../src/backend/modules/database/entities/user/Guest';
 import {Profile} from '../../src/backend/modules/database/entities/user/Profile';
 import {Session} from '../../src/backend/modules/database/entities/session/Session';
 import * as userService from '../../src/backend/modules/database/services/UserService';
+import {createSessionStore} from '../../src/backend/modules/database/services/identity/sessionStore';
 import email from '../../src/backend/modules/email';
 import * as emailOwner from '../../src/backend/modules/email';
 import {persistSession, readStoredSession} from '../../src/backend/modules/lib/identity/session';
@@ -59,7 +61,7 @@ import {
     withIntegrationDatabaseFixture,
 } from '../support/database';
 
-import * as oidc from '../../src/backend/modules/oidc';
+import * as oidc from '../../src/backend/modules/identity/authentication/oidcProtocol';
 import * as openid from 'openid-client';
 import settings from '../../src/backend/modules/settings';
 
@@ -147,9 +149,9 @@ describe('shared profile-name bounds', () => {
         const original = (await userService.getProfileById(req.session.profile!.id))!;
         const profiles = await AppDataSource.getRepository(Profile).count();
         const before = JSON.stringify(req.session);
-        await expect(userController.createProfile({name: '😀'.repeat(51)}, req.session.auth!.user!.id))
+        await expect(profileController.createProfile({name: '😀'.repeat(51)}, req.session.auth!.user!.id))
             .rejects.toMatchObject({code: 'VALIDATION_FAILED'});
-        await expect(userController.updateProfileWithSession({name: '😀'.repeat(51), isDefault: false}, req, profileEditOptions(req)))
+        await expect(profileController.updateProfileWithSession({name: '😀'.repeat(51), isDefault: false}, req, profileEditOptions(req)))
             .rejects.toMatchObject({code: 'VALIDATION_FAILED'});
         expect(await AppDataSource.getRepository(Profile).count()).toBe(profiles);
         expect(await userService.getProfileById(original.id)).toMatchObject({name: original.name,
@@ -157,8 +159,8 @@ describe('shared profile-name bounds', () => {
         expect(JSON.stringify(req.session)).toBe(before);
 
         const name = '😀'.repeat(48) + 'e\u0301';
-        const created = await userController.createProfile({name}, req.session.auth!.user!.id);
-        const completed = await userController.updateProfileWithSession({name, isDefault: false}, req, profileEditOptions(req));
+        const created = await profileController.createProfile({name}, req.session.auth!.user!.id);
+        const completed = await profileController.updateProfileWithSession({name, isDefault: false}, req, profileEditOptions(req));
         req.session = completed.session;
         expect((await userService.getProfileById(created.id))!.name).toBe(name);
         expect((await userService.getProfileById(original.id))!.name).toBe(name);
@@ -194,7 +196,7 @@ describe('atomic current-profile editing', () => {
 
         let rejected: unknown;
         try {
-            await userController.updateProfileWithSession({name: 'Retired profile edit', isDefault: false}, req, profileEditOptions(req));
+            await profileController.updateProfileWithSession({name: 'Retired profile edit', isDefault: false}, req, profileEditOptions(req));
         } catch (error) { rejected = error; }
 
         // Assert the durable and request-local boundaries together, so a later
@@ -236,7 +238,7 @@ describe('atomic current-profile editing', () => {
 
             // Installed connect-typeorm catches the rejected UPDATE and tries
             // INSERT for this existing SID, exposing the real duplicate-key error.
-            await expect(userController.updateProfileWithSession({name: 'Uncommitted profile name', isDefault: true}, req, profileEditOptions(req)))
+            await expect(profileController.updateProfileWithSession({name: 'Uncommitted profile name', isDefault: true}, req, profileEditOptions(req)))
                 .rejects.toMatchObject({name: 'QueryFailedError', code: 'ER_DUP_ENTRY', errno: 1062, sqlState: '23000'});
         } finally {
             if (triggerCreated) await AppDataSource.query('DROP TRIGGER reject_profile_edit_session');
@@ -259,7 +261,7 @@ describe('atomic current-profile editing', () => {
         const original = req.session;
         const originalJson = JSON.stringify(original);
         const profile = original.profile!;
-        const completed = await userController.updateProfileWithSession({}, req, profileEditOptions(req));
+        const completed = await profileController.updateProfileWithSession({}, req, profileEditOptions(req));
 
         // Internal omission keeps the exact name and coerces the absent default
         // flag to false. The public API separately requires both input fields.
@@ -300,7 +302,7 @@ describe('atomic current-profile editing', () => {
             return prepareValidatedJson(req, 'updateIdentityProfile', 200,
                 {changed: 'invalid'} as unknown as MutationResultContract);
         }
-        await expect(userController.updateProfileWithSession({name: 'Uncommitted acknowledgement', isDefault: true}, req,
+        await expect(profileController.updateProfileWithSession({name: 'Uncommitted acknowledgement', isDefault: true}, req,
             {context: req.apiActor!.context, prepareResult: prepareInvalidResult}))
             .rejects.toMatchObject({code: 'INTERNAL_ERROR'});
         expect(await userService.getProfileById(profile.id)).toMatchObject({name: profile.name, defaultForOwner: false});
@@ -321,7 +323,7 @@ describe('atomic current-profile editing', () => {
         await userService.moveProfileToUserTx(profile.id, recipient.id);
         const stored = JSON.stringify(await readStoredSession(req.sessionStore, req.sessionID));
 
-        await expect(userController.updateProfileWithSession({name: 'Former owner edit', isDefault: true}, req, profileEditOptions(req)))
+        await expect(profileController.updateProfileWithSession({name: 'Former owner edit', isDefault: true}, req, profileEditOptions(req)))
             .rejects.toMatchObject({code: 'SESSION_CONTEXT_CHANGED'});
         expect(await userService.getProfileById(profile.id)).toMatchObject({name: profile.name, userId: recipient.id});
         expect(JSON.stringify(req.session) === original).toBe(true);
@@ -333,14 +335,14 @@ describe('atomic current-profile editing', () => {
         const {req} = await ordinaryLogoutFixture('account');
         const profile = req.session.profile!;
         const sibling = await userService.createProfile(req.session.auth!.user!.id, 'Later selected profile');
-        const selected = await userController.changeActiveProfileWithSession(sibling.id, req,
+        const selected = await profileController.changeActiveProfileWithSession(sibling.id, req,
             {context: req.apiActor!.context, prepareResult: staged => prepareIdentityReply(req, staged, 'switchIdentityProfile')});
         const later = JSON.stringify(await readStoredSession(req.sessionStore, req.sessionID));
 
         // The request deliberately retains its original admitted snapshot. The
         // matching principal alone cannot authorize editing after profile change.
         expect(selected.session.profile!.id).toBe(sibling.id);
-        await expect(userController.updateProfileWithSession({name: 'Old selected profile edit', isDefault: false}, req, profileEditOptions(req)))
+        await expect(profileController.updateProfileWithSession({name: 'Old selected profile edit', isDefault: false}, req, profileEditOptions(req)))
             .rejects.toMatchObject({code: 'SESSION_CONTEXT_CHANGED'});
         expect(await userService.getProfileById(profile.id)).toMatchObject({name: profile.name, defaultForOwner: true});
         expect(JSON.stringify(await readStoredSession(req.sessionStore, req.sessionID)) === later).toBe(true);
@@ -357,7 +359,7 @@ describe('atomic current-profile editing', () => {
         req.apiActor = undefined;
         const actor = await captureApiActor(req);
         const rawContext = req.session.frontendContext;
-        const completed = await userController.updateProfileWithSession({name: 'Legacy profile edit', isDefault: false}, req, profileEditOptions(req));
+        const completed = await profileController.updateProfileWithSession({name: 'Legacy profile edit', isDefault: false}, req, profileEditOptions(req));
 
         expect(completed.result.context).toBe(actor.context);
         expect(completed.session.frontendContext).toBe(rawContext);
@@ -639,14 +641,14 @@ describe('approved profile migration locking and completion', () => {
     it('rejects former-owner issuance and rolls back capability replacement when its reply cannot prepare', withIntegrationDatabaseFixture(async () => {
         const guest = await userService.createGuest(`Migration source ${randomUUID().slice(0, 8)}`);
         const actor = {auth: {guest}, profile: guest.profile};
-        const initial = await userController.requestProfileMigrationToken(actor);
-        await expect(userController.requestProfileMigrationToken(actor, () => { throw new Error('Rejected capability receipt'); }))
+        const initial = await profileController.requestProfileMigrationToken(actor);
+        await expect(profileController.requestProfileMigrationToken(actor, () => { throw new Error('Rejected capability receipt'); }))
             .rejects.toMatchObject({code: 'WORKFLOW_OUTCOME_UNKNOWN'});
         expect((await userService.getProfileById(guest.profile.id))?.migrationToken).toBe(initial.token);
 
         const recipient = await registerLocalAccount('issuance-recipient');
         await userService.moveProfileToUserTx(guest.profile.id, recipient.id);
-        await expect(userController.requestProfileMigrationToken(actor)).rejects.toMatchObject({code: 'SESSION_CONTEXT_CHANGED'});
+        await expect(profileController.requestProfileMigrationToken(actor)).rejects.toMatchObject({code: 'SESSION_CONTEXT_CHANGED'});
         expect(await userService.getProfileById(guest.profile.id)).toMatchObject({userId: recipient.id, migrationToken: null});
     }));
 
@@ -658,7 +660,7 @@ describe('approved profile migration locking and completion', () => {
         const guest = await userService.createGuest(`One consumption ${randomUUID().slice(0, 8)}`);
         const recipient = await registerLocalAccount('first-recipient');
         const contender = await registerLocalAccount('second-recipient');
-        const {token} = await userController.requestProfileMigrationToken({auth: {guest}, profile: guest.profile});
+        const {token} = await profileController.requestProfileMigrationToken({auth: {guest}, profile: guest.profile});
         const entered = Promise.withResolvers<void>();
         const release = Promise.withResolvers<void>();
         const first = migrateProfile(recipient.id, token, async cleanup => {
@@ -695,7 +697,7 @@ describe('approved profile migration locking and completion', () => {
     it('rolls back transfer, token consumption and former-owner deletion when completion preparation fails', withIntegrationDatabaseFixture(async () => {
         const guest = await userService.createGuest(`Rollback transfer ${randomUUID().slice(0, 8)}`);
         const recipient = await registerLocalAccount('rollback-recipient');
-        const {token} = await userController.requestProfileMigrationToken({auth: {guest}, profile: guest.profile});
+        const {token} = await profileController.requestProfileMigrationToken({auth: {guest}, profile: guest.profile});
         await expect(migrateProfile(recipient.id, token, () => { throw new Error('Rejected transfer receipt'); }))
             .rejects.toThrow('Rejected transfer receipt');
         expect(await userService.getProfileById(guest.profile.id)).toMatchObject({guestId: guest.id, userId: null, migrationToken: token});
@@ -713,8 +715,8 @@ describe('approved profile migration locking and completion', () => {
         const secondProfile = (await userService.getProfilesForUser(second.id))[0];
         await userService.createProfile(first.id, 'Remaining first profile');
         await userService.createProfile(second.id, 'Remaining second profile');
-        const {token: firstToken} = await userController.requestProfileMigrationToken({auth: {user: {id: first.id}}, profile: firstProfile});
-        const {token: secondToken} = await userController.requestProfileMigrationToken({auth: {user: {id: second.id}}, profile: secondProfile});
+        const {token: firstToken} = await profileController.requestProfileMigrationToken({auth: {user: {id: first.id}}, profile: firstProfile});
+        const {token: secondToken} = await profileController.requestProfileMigrationToken({auth: {user: {id: second.id}}, profile: secondProfile});
         const render = emailOwner.prepareMigrationEmail;
         const prepared = vi.spyOn(emailOwner, 'prepareMigrationEmail').mockImplementation((...args) => {
             render(...args);
@@ -737,7 +739,7 @@ describe('approved profile migration locking and completion', () => {
     it('rolls back ownership and capability when required former-owner database cleanup fails', withIntegrationDatabaseFixture(async () => {
         const guest = await userService.createGuest(`Cleanup failure ${randomUUID().slice(0, 8)}`);
         const recipient = await registerLocalAccount('cleanup-recipient');
-        const {token} = await userController.requestProfileMigrationToken({auth: {guest}, profile: guest.profile});
+        const {token} = await profileController.requestProfileMigrationToken({auth: {guest}, profile: guest.profile});
 
         // Only this guarded disposable suite schema receives the temporary failure
         // trigger. Persistence and the complete production workflow stay real.
@@ -755,7 +757,7 @@ describe('approved profile migration locking and completion', () => {
 
 /** Construct the ordinary library Session without persisting an anonymous visitor. */
 function identityRequest(): Request {
-    const store = userService.createSessionStore(AppDataSource.manager);
+    const store = createSessionStore(AppDataSource.manager);
     const req = {sessionID: randomUUID(), sessionStore: store,
         get: function getHeader(name: string) { return name.toLowerCase() === 'x-surveyor-locale' ? 'en' : undefined; },
     } as unknown as Request;
@@ -927,7 +929,7 @@ async function ordinaryIdentityFixture(kind: OrdinaryIdentityKind, storedZero = 
     function run(selected = options) {
         if (kind === 'account') return userController.loginUserWithSession({username, password: 'initial-secret'}, req, selected);
         if (kind === 'guest') return userController.loginGuestWithSession(guestId, guestToken, req, selected);
-        return userController.changeActiveProfileWithSession(profileId, req, selected);
+        return profileController.changeActiveProfileWithSession(profileId, req, selected);
     }
     return {req, options, run, operation};
 }
@@ -2718,7 +2720,7 @@ describe('approved local identity deletion and provider outcome', () => {
 
             // The current-profile edit owns its existing generation, owner/Profile
             // locks and required Session refresh; selecting one default clears peers.
-            const completed = await userController.updateProfileWithSession({isDefault: true}, req, profileEditOptions(req));
+            const completed = await profileController.updateProfileWithSession({isDefault: true}, req, profileEditOptions(req));
             expect(completed.session.auth?.user?.id).toBe(0);
             expect((await userService.getProfilesForUser(0)).filter(value => value.defaultForOwner).map(value => value.id))
                 .toEqual([profile.id]);
@@ -2763,7 +2765,7 @@ describe('approved local identity deletion and provider outcome', () => {
             deactivation = deactivateProfile({name: profile.name}, req.session)
                 .then(value => ({value}), error => ({error}));
             await observed.waitFor('detach');
-            creation = userController.createProfile({name: 'Created before cleanup'}, userId)
+            creation = profileController.createProfile({name: 'Created before cleanup'}, userId)
                 .then(value => ({value}), error => ({error}));
             await observed.waitFor('creation');
             await barrier.commitTransaction();
@@ -2829,7 +2831,7 @@ describe('approved local identity deletion and provider outcome', () => {
 
             // Cleanup already holds User. A competing real INSERT waits for its
             // commit and must not claim success with detached ownership afterward.
-            creation = userController.createProfile({name: 'Must not outlive deleted owner'}, userId)
+            creation = profileController.createProfile({name: 'Must not outlive deleted owner'}, userId)
                 .then(value => ({value}), error => ({error}));
             await observed.waitFor('creation');
             await barrier.query('SELECT RELEASE_LOCK(?)', [lock]);
@@ -2868,7 +2870,7 @@ describe('approved local identity deletion and provider outcome', () => {
         try {
             await AppDataSource.query("CREATE TRIGGER reject_deactivation_cleanup BEFORE DELETE ON users FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Controlled standalone cleanup rollback'");
             triggerCreated = true;
-            await expect(userController.deactivateIdentityProfile(req, {name: profile.name}))
+            await expect(profileController.deactivateIdentityProfile(req, {name: profile.name}))
                 .rejects.toMatchObject({code: 'WORKFLOW_OUTCOME_UNKNOWN'});
             expect(await userService.getProfileById(profile.id)).toMatchObject({userId: null});
             expect(await userService.getUserById(userId)).not.toBeNull();
@@ -2891,12 +2893,12 @@ describe('approved local identity deletion and provider outcome', () => {
         const [listId, item] = await createPackingListWithItem(profile.id);
         const recipient = await ordinaryLogoutFixture('account');
         const recipientId = recipient.req.session.auth!.user!.id;
-        const {token} = await userController.requestProfileMigrationToken(req.apiActor!);
+        const {token} = await profileController.requestProfileMigrationToken(req.apiActor!);
 
         // The original request remains admitted under its captured owner. Finish
         // a real capability transfer through the production feature/controller
         // before allowing that old deactivation to resume; no DBAL is substituted.
-        await userController.executeIdentityProfileMigration(recipient.req, token);
+        await profileController.executeIdentityProfileMigration(recipient.req, token);
         expect(await userService.getProfileById(profile.id)).toMatchObject({userId: recipientId, guestId: null});
         const recipientBefore = JSON.stringify(await userService.getUserById(recipientId));
         const storedBefore = JSON.stringify(await readStoredSession(req.sessionStore, req.sessionID));
@@ -2907,7 +2909,7 @@ describe('approved local identity deletion and provider outcome', () => {
 
         let rejected: unknown;
         try {
-            await userController.deactivateIdentityProfile(req, {name: profile.name});
+            await profileController.deactivateIdentityProfile(req, {name: profile.name});
         } catch (error) { rejected = error; }
 
         // Safe diagnostics compare entire serialized identity snapshots without
@@ -2940,7 +2942,7 @@ describe('approved local identity deletion and provider outcome', () => {
             : new Error('Controlled deactivation mail failure');
         const delivery = vi.spyOn(email, 'sendDeletionEmail').mockRejectedValueOnce(failure);
         try {
-            await expect(userController.deactivateIdentityProfile(req, {name: profile.name}))
+            await expect(profileController.deactivateIdentityProfile(req, {name: profile.name}))
                 .rejects.toMatchObject({code: 'WORKFLOW_OUTCOME_UNKNOWN'});
             expect(await userService.getUserById(user.id)).toBeNull();
             expect(await userService.getProfileById(profile.id)).toMatchObject({userId: null});
@@ -2957,7 +2959,7 @@ describe('approved local identity deletion and provider outcome', () => {
         await userService.removeProfileFromOwner(profile.id);
         const stored = JSON.stringify(await readStoredSession(req.sessionStore, req.sessionID));
 
-        await expect(userController.deactivateIdentityProfile(req, {name: profile.name}))
+        await expect(profileController.deactivateIdentityProfile(req, {name: profile.name}))
             .rejects.toMatchObject({code: 'SESSION_CONTEXT_CHANGED'});
         expect(await userService.getUserById(userId)).not.toBeNull();
         expect(await userService.getProfileById(profile.id)).toMatchObject({userId: null});
@@ -2981,7 +2983,7 @@ describe('approved local identity deletion and provider outcome', () => {
         // Both captured requests enter the real operation. The shared owner and
         // Profile locks permit one detach; no synthetic gate replaces persistence.
         const results = await Promise.allSettled([req, second].map(request =>
-            userController.deactivateIdentityProfile(request, {name: profile.name})));
+            profileController.deactivateIdentityProfile(request, {name: profile.name})));
         expect(results.filter(result => result.status === 'fulfilled')).toHaveLength(1);
         expect(results.filter(result => result.status === 'rejected'))
             .toEqual([expect.objectContaining({reason: expect.objectContaining({code: 'SESSION_CONTEXT_CHANGED'})})]);
@@ -3029,7 +3031,7 @@ describe('approved local identity deletion and provider outcome', () => {
         try {
             await AppDataSource.query("CREATE TRIGGER reject_deactivation_save BEFORE UPDATE ON `session` FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Controlled deactivation Session failure'");
             triggerCreated = true;
-            await expect(userController.deactivateIdentityProfile(req, {name: profile.name}))
+            await expect(profileController.deactivateIdentityProfile(req, {name: profile.name}))
                 .rejects.toMatchObject({code: 'WORKFLOW_OUTCOME_UNKNOWN'});
         } finally {
             req.sessionStore.off('disconnect', observeStoreFailure);
@@ -3056,7 +3058,7 @@ describe('approved local identity deletion and provider outcome', () => {
         const user = original.auth!.user!;
         const prepared = vi.spyOn(emailOwner, 'prepareDeletionEmail').mockImplementationOnce(() => { throw new Error('Controlled closure rendering failure'); });
         try {
-            await expect(userController.deleteIdentityAccount(req, {username: user.username!}))
+            await expect(profileController.deleteIdentityAccount(req, {username: user.username!}))
                 .rejects.toMatchObject({code: 'WORKFLOW_OUTCOME_UNKNOWN'});
             expect(await userService.getUserById(user.id)).not.toBeNull();
             expect(await userService.getProfileById(original.profile!.id)).toMatchObject({userId: user.id});
@@ -3074,7 +3076,7 @@ describe('approved local identity deletion and provider outcome', () => {
         const original = req.session;
         const originalJson = JSON.stringify(original);
         const username = (original.auth?.user ?? original.auth?.guest)!.username!;
-        await expect(userController.deleteIdentityAccount(req, {username}, () => { throw new Error('Rejected deletion receipt'); }))
+        await expect(profileController.deleteIdentityAccount(req, {username}, () => { throw new Error('Rejected deletion receipt'); }))
             .rejects.toMatchObject({code: 'WORKFLOW_OUTCOME_UNKNOWN'});
         expect(req.session).toBe(original);
         expect(JSON.stringify(original)).toBe(originalJson);
@@ -3106,7 +3108,7 @@ describe('approved local identity deletion and provider outcome', () => {
         try {
             await AppDataSource.query("CREATE TRIGGER reject_identity_session BEFORE UPDATE ON `session` FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Controlled Session write failure'");
             triggerCreated = true;
-            await expect(userController.deleteIdentityAccount(req, {username: user.username!}))
+            await expect(profileController.deleteIdentityAccount(req, {username: user.username!}))
                 .rejects.toMatchObject({code: 'WORKFLOW_OUTCOME_UNKNOWN'});
         } finally { if (triggerCreated) await AppDataSource.query('DROP TRIGGER reject_identity_session'); }
         expect(req.session).toBe(original);
@@ -3129,7 +3131,7 @@ describe('approved local identity deletion and provider outcome', () => {
             return {deliver};
         });
         try {
-            const completion = await userController.deleteIdentityAccount(req, {username: user.username!});
+            const completion = await profileController.deleteIdentityAccount(req, {username: user.username!});
             expect(completion).toMatchObject({destination: '/', redirect: null, notice: {messageKey: 'profile.accountDeleted'}});
             expect(deliver).toHaveBeenCalledOnce();
             expect(await userService.getUserById(user.id)).toBeNull();
@@ -3235,7 +3237,7 @@ describe('approved local identity deletion and provider outcome', () => {
         const delivery = deletionDelivery();
         try {
             await oidc.initOIDC();
-            await expect(userController.deleteIdentityAccount(req, {username: user.username!}))
+            await expect(profileController.deleteIdentityAccount(req, {username: user.username!}))
                 .resolves.toMatchObject({destination: '/', redirect: null,
                     notice: {kind: 'info', messageKey: 'profile.accountDeletedProviderUnconfirmed'}});
             expect(await userService.getUserById(user.id)).toBeNull();
@@ -3268,7 +3270,7 @@ describe('approved local identity deletion and provider outcome', () => {
                 if (completion.redirect) throw new Error('Controlled external URL serialization failure');
                 return prepareValidatedJson(req, 'deleteIdentityAccount', 200, completion, completion.resultingContext);
             }
-            const reply = await userController.deleteIdentityAccount(req, {username: user.username!}, prepareCompletion);
+            const reply = await profileController.deleteIdentityAccount(req, {username: user.username!}, prepareCompletion);
             expect(JSON.parse(reply.json)).toMatchObject({redirect: null,
                 notice: {kind: 'info', messageKey: 'profile.accountDeletedProviderUnconfirmed'}});
             expect(provider).toHaveBeenCalledOnce();
@@ -3290,7 +3292,7 @@ describe('approved local identity deletion and provider outcome', () => {
         const delivery = deletionDelivery(false);
         const provider = vi.spyOn(oidc, 'prepareProviderLogout');
         try {
-            await expect(userController.deleteIdentityAccount(req, {username: user.username!}))
+            await expect(profileController.deleteIdentityAccount(req, {username: user.username!}))
                 .resolves.toMatchObject({redirect: null,
                     notice: {kind: 'info', messageKey: 'profile.accountDeletedDeliveryUnconfirmed'}});
             expect(provider).not.toHaveBeenCalled();

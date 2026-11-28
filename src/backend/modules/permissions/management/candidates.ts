@@ -5,7 +5,7 @@ import type {EntityAdministratorProfileOptionsContract, NormalizedPermissionCand
 import type {ApiSessionAdmissionEvidence} from '../../../../types/server/ApiServerTypes';
 import type {PermissionCell, PermissionResourceReference, SessionLike} from '../../../../types/server/PermissionTypes';
 import {APIError} from '../../lib/errors';
-import {coerceLimit, SQL_ALLOW_LIST} from '../../lib/util';
+import {coerceLimit, SQL_ALLOW_LIST} from './candidateQuery';
 import {isUuidIdentity, sameUuid, uuidKey} from '../../../../common/lib/uuid';
 import {queryUserProfiles} from '../../database/services/UserService';
 import {assertPermissionPairs} from '../evaluation/resolution';

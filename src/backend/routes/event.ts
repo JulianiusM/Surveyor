@@ -8,7 +8,7 @@
 import type {Response} from 'express';
 import {Router} from 'express';
 
-import * as invoiceController from '../controller/eventPoolController';
+import * as invoiceController from '../controller/event/finance';
 
 import {createInvoiceSharesPdf} from '../modules/invoice/reading/exports';
 import {readPermissionEventInvoiceProof} from '../modules/invoice/reading/reading';

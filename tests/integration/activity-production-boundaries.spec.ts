@@ -15,8 +15,8 @@ import {captureApiSessionAdmission} from '../../src/backend/modules/api/session'
 import {calculateBaselineRequirement} from '../../src/backend/modules/activity/participation/requirements';
 
 import {applyRecommendations, updateRecommendations} from '../../src/backend/modules/activity/recommendations/recommendations';
-import * as activityService from '../../src/backend/modules/database/services/ActivityService';
-import * as recommendationService from '../../src/backend/modules/database/services/ActivityRecommendationService';
+import * as activityService from '../../src/backend/modules/database/services/activity/ActivityService';
+import * as recommendationService from '../../src/backend/modules/database/services/activity/ActivityRecommendationService';
 import {AppDataSource} from '../../src/backend/modules/database/dataSource';
 import {generateUniqueId} from '../../src/backend/modules/lib/identity/generation';
 import {

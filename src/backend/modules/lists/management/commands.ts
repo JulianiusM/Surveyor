@@ -16,7 +16,7 @@ import type {PermissionWriteOptions, SessionLike} from '../../../../types/server
 import {isUuidIdentity, sameUuid, uuidKey} from '../../../../common/lib/uuid';
 import {ApiProblem} from '../../api/errors';
 import {requireApiProfileId} from '../../api/session';
-import {getLockedListAssignment} from '../../database/services/ListService';
+import {getLockedListAssignment} from '../../database/services/lists/ListService';
 import {permissionAuthorityReadContext, withPermissionOperationAuthority} from '../../permissions/management/administration';
 import {applyListMembership} from '../membership';
 import {permissionOperationAllowed} from '../../permissions/reading/reading';

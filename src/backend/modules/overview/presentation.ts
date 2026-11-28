@@ -8,7 +8,7 @@
 
 
 import type {OverviewRegionContract} from '../../../types/shared/ApiSchemas';
-import type {OverviewReadResult, OverviewWirePresentation, OverviewRegionWithCards} from '../../../types/server/UserTypes';
+import type {OverviewPresentation, OverviewWirePresentation, OverviewRegionWithCards} from '../../../types/server/OverviewTypes';
 
 
 /**
@@ -18,7 +18,7 @@ import type {OverviewReadResult, OverviewWirePresentation, OverviewRegionWithCar
  * which cards belong on the page; the common implementation below combines those sources.
  */
 export function presentOverviewRegion<Cards extends OverviewWirePresentation>(
-    read: Omit<OverviewReadResult, 'archiveSnapshot' | 'visibility' | 'contextEvents'>,
+    read: OverviewPresentation,
     cards: Cards): OverviewRegionWithCards<Pick<Cards, 'parent' | 'items'>>;
 
 /**
@@ -28,7 +28,7 @@ export function presentOverviewRegion<Cards extends OverviewWirePresentation>(
  * otherwise use the root page and card total. Return the shared region contract, retaining card-specific
  * types for typed callers; filtering, access, unavailable-parent handling and card disclosure stay upstream.
  */
-export function presentOverviewRegion(read: Omit<OverviewReadResult, 'archiveSnapshot' | 'visibility' | 'contextEvents'>,
+export function presentOverviewRegion(read: OverviewPresentation,
     cards: OverviewWirePresentation): OverviewRegionContract {
 
     // Selected Event pages use child navigation and its canonical count; ordinary pages use root cards.

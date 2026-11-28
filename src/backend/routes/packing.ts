@@ -2,7 +2,7 @@
  * The shared guest flow and controller retain entry policy; unexpected failures continue to the outer boundary. */
 
 import type {NextFunction, Request, Response} from 'express';
-import {renderFrontend} from '../modules/frontendRenderer';
+import {renderFrontend} from '../modules/frontend/renderer';
 import {ExpectedError} from '../modules/lib/errors';
 import {createPermissionResourceDocumentRouter} from '../middleware/guestFlowFactory';
 import {packingFlow} from './packingFlow';

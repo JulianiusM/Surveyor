@@ -11,7 +11,7 @@ import type {
     SessionLike,
 } from './PermissionTypes';
 import type {EntityManager} from 'typeorm';
-import type {ProfileContributionSources} from './UserTypes';
+import type {ProfileContributionSources} from './ContributionTypes';
 import type {PermissionOwnContributions, PermissionFinanceContribution} from './FinanceContributionTypes';
 import type {EventAttendanceSavePlan, EventRegistrationRemovalTarget} from './EventTypes';
 import type {NormalizedPermissionChangeReviewContract, NormalizedPermissionLinkClaimPreviewContract, NormalizedPermissionReviewRegistrationContract} from '../shared/ApiSchemas';

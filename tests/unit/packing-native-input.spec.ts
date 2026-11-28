@@ -5,7 +5,7 @@
 
 import {describe, expect, it} from 'vitest';
 import {decodeApiMultipartData, validateApiInput} from '../../src/backend/modules/api/transport';
-import {normalizeListMetadataPatch} from '../../src/backend/modules/entityProperties';
+import {normalizeListMetadataPatch} from '../../src/backend/modules/entity/properties';
 
 /** Form one creation data part with typed item fields and narrowly overridden raw inputs. */
 function creationData(item: Record<string, unknown> = {}, root: Record<string, unknown> = {}) {

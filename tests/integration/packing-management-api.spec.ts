@@ -12,6 +12,7 @@
  * behavior. Guarded schema setup and tracked drain hooks retain unfinished work before teardown.
  */
 
+import {updateRootHeader} from '../../src/backend/modules/database/services/EntityLifecycleService';
 import type {
     NormalizedPackingDuplicateContract, NormalizedPermissionAccessSaveContract, NormalizedPermissionAssociationChangeContract,
     MutationResultContract, NormalizedPackingCreateInputContract,
@@ -29,19 +30,20 @@ import {AppDataSource} from '../../src/backend/modules/database/dataSource';
 import {PackingAssignment} from '../../src/backend/modules/database/entities/packing/PackingAssignment';
 import {PackingItem} from '../../src/backend/modules/database/entities/packing/PackingItem';
 import {PackingList} from '../../src/backend/modules/database/entities/packing/PackingList';
-import * as adminService from '../../src/backend/modules/database/services/EntityAdminService';
-import * as packingService from '../../src/backend/modules/database/services/PackingService';
+import * as adminService from '../../src/backend/modules/database/services/permissions/EntityAdminService';
+import * as packingService from '../../src/backend/modules/database/services/lists/PackingService';
+import {getListSnapshotRoot} from '../../src/backend/modules/database/services/lists/ListService';
 import * as userService from '../../src/backend/modules/database/services/UserService';
 import * as lifecycleService from '../../src/backend/modules/database/services/EntityLifecycleService';
-import {insertListAssignment} from '../../src/backend/modules/database/services/ListService';
-import * as packing from '../../src/backend/controller/packingController';
+import {insertListAssignment} from '../../src/backend/modules/database/services/lists/ListService';
+import * as packing from '../../src/backend/controller/lists/packing';
 import {deletePreparedList} from '../../src/backend/controller/lists/commands';
 import {packingFlow} from '../../src/backend/routes/packingFlow';
 import {createPreparedEvent, createPreparedPacking, readPreparedCreationContext, readPreparedDuplicate} from '../../src/backend/controller/entity/creation';
 import {readPreparedEntityAccess, readPreparedPermissionAssociation, readPreparedPermissionPolicy, reviewPreparedEntityAccessMaintenance,
     reviewPreparedPermissionAssociation, savePreparedEntityAccessMaintenance, savePreparedPermissionAssociation} from '../../src/backend/controller/entity/access';
 import {captureApiSessionAdmission} from '../../src/backend/modules/api/session';
-import {readPermissionHeaderBaseline, savePermissionHeader} from '../../src/backend/modules/entityHeader';
+import {readPermissionHeaderBaseline, savePermissionHeader} from '../../src/backend/modules/entity/header';
 import {readPermissionListActionView, readPermissionListItemEditBaseline, readPermissionListOrderBaseline} from '../../src/backend/modules/lists/reading';
 import {createPermissionListItem, deletePermissionListAssignment, deletePermissionListItem, patchPermissionListItem,
     reorderPermissionListItems} from '../../src/backend/modules/lists/management/itemCommands';
@@ -55,7 +57,7 @@ import {grantOverviewPersonalRead, grantOverviewProfileRead, readOverviewForProf
 
 import {applyPreparedPermissionAssociation, changePermissionAssociation, withPreparedPermissionAssociation} from '../../src/backend/modules/event/linkage';
 import {readPermissionSourceContext} from '../../src/backend/modules/permissions/reading/reading';
-import {archivePermissionEntity, restorePermissionEntity} from '../../src/backend/modules/entityArchival';
+import {archivePermissionEntity, restorePermissionEntity} from '../../src/backend/modules/archive/lifecycle';
 
 import {randomUUID} from 'node:crypto';
 import {QueryFailedError} from 'typeorm';
@@ -156,7 +158,7 @@ async function savePackingPolicies(resource: PermissionResourceReference, admiss
  */
 async function expectPackingReadOrder(id: string, stage: string) {
     const session = actor(owner);
-    const list = (await packingService.getPackingListById(id))!;
+    const list = (await getListSnapshotRoot('packing', id))!;
     const request = createApiRequest({profileId: owner.id});
 
     // Compare the detail, normalized Duplicate draft and minimal order baseline against stored rows.
@@ -246,14 +248,14 @@ describe('complete versioned packing management', () => {
             };
             const parsed = packing.preprocessCreate(body);
             const id = await packing.createEntity(owner.id, parsed);
-            expect(await packingService.getPackingListById(id)).toMatchObject({eventId: null});
+            expect(await getListSnapshotRoot('packing', id)).toMatchObject({eventId: null});
             const initial = await expectPackingReadOrder(id, 'native creation');
             expect(initial).toHaveLength(3);
             expect(initial.map(item => item.pos)).toEqual([0, 0, 0]);
 
             // Native Quick Add also retains its original default position. Compare
             // both surfaces after the real write, without assuming its insertion rank.
-            await packing.quickAddItem((await packingService.getPackingListById(id))!,
+            await packing.quickAddItem((await getListSnapshotRoot('packing', id))!,
                 {title: 'Fourth quick-added torch', description: '', maxAssignees: '2'}, actor(owner));
             const added = await expectPackingReadOrder(id, 'native Quick Add');
             expect(added).toHaveLength(4);
@@ -275,11 +277,11 @@ describe('complete versioned packing management', () => {
             expect(await packingService.getPackingItemById(initial[1].id)).toMatchObject({entityId: id});
             expect(await packingService.getPackingItemById(unrelatedItem.id)).toMatchObject({entityId: unrelatedId});
 
-            const list = (await packingService.getPackingListById(id))!;
+            const list = (await getListSnapshotRoot('packing', id))!;
             await packing.deleteEntity(list, actor(owner));
-            expect(await packingService.getPackingListById(id)).toBeNull();
+            expect(await getListSnapshotRoot('packing', id)).toBeNull();
             expect(await packingService.getPackingItemById(initial[1].id)).toBeNull();
-            expect(await packingService.getPackingListById(unrelatedId)).toMatchObject({ownerId: owner.id});
+            expect(await getListSnapshotRoot('packing', unrelatedId)).toMatchObject({ownerId: owner.id});
             expect(await packingService.getPackingItemById(unrelatedItem.id)).toMatchObject({entityId: unrelatedId});
 
         }));
@@ -361,7 +363,7 @@ describe('complete versioned packing management', () => {
 
         // After rejecting the private parent, independently verify the admitted root's ownership, item order and saved defaults.
         const id = await fixture();
-        expect(await packingService.getPackingListById(id)).toMatchObject({ownerId: owner.id});
+        expect(await getListSnapshotRoot('packing', id)).toMatchObject({ownerId: owner.id});
         const view = await readPermissionListActionView('packing', id, actor(owner));
         expect(view.items.map(item => [item.title, item.position])).toEqual([['Tent', 0], ['Water', 1]]);
         expect(view.items.every(item => item.assignedCount === 0)).toBe(true);
@@ -388,7 +390,7 @@ describe('complete versioned packing management', () => {
             expect(contractValidator('NormalizedPackingCreateInput')(input)).toBe(false);
             expect(contractValidator('NormalizedPackingCreateInput')({...input,
                 items: [{...duplicate.items[0], title: 'Tent'}, ...duplicate.items.slice(1)]})).toBe(true);
-            expect((await packingService.getPackingListById(id))!.title).toBe(creation().title);
+            expect((await getListSnapshotRoot('packing', id))!.title).toBe(creation().title);
         }
 
         // Continue on this same successfully committed root.
@@ -419,7 +421,7 @@ describe('complete versioned packing management', () => {
                 .rejects.toMatchObject({status: 412});
             await expect(savePermissionListMetadata('packing', id, {title: 'Must not save'}, undefined, ownerAdmission))
                 .rejects.toMatchObject({status: 428});
-            expect((await packingService.getPackingListById(id))!.title).toBe('Shared token accepted');
+            expect((await getListSnapshotRoot('packing', id))!.title).toBe('Shared token accepted');
         }
     }));
 
@@ -737,7 +739,7 @@ describe('complete versioned packing management', () => {
         const oldPath = 'uploads/existing-packing-header.jpg';
         const newPath = 'uploads/approved-packing-header.png';
         const rejectedPath = 'uploads/rejected-packing-header.png';
-        await packingService.updateHeaderImage(id, oldPath);
+        await updateRootHeader('packing', id, oldPath);
         const admission = captureApiSessionAdmission(await persistIntegrationPermissionSession(owner));
         const baseline = await readPermissionHeaderBaseline('packing', id, admission);
         const removals: PackingManagementApiRemovalsPathPersisted[] = [];
@@ -754,7 +756,7 @@ describe('complete versioned packing management', () => {
              * this callback records their visible state at cleanup rather than pretending a file was physically removed.
              */
             function observeUnlink(path) {
-                const observation = packingService.getPackingListById(id).then(
+                const observation = getListSnapshotRoot('packing', id).then(
 
                     /**
                      * Record the requested unlink path beside the actual list header returned by the observation's ORM read.
@@ -773,7 +775,7 @@ describe('complete versioned packing management', () => {
                 .rejects.toMatchObject({status: 412});
             await Promise.all(observations);
             expect(removals).toEqual([{path: rejectedPath, persisted: oldPath}]);
-            expect(await packingService.getPackingListById(id)).toMatchObject({headerImg: oldPath});
+            expect(await getListSnapshotRoot('packing', id)).toMatchObject({headerImg: oldPath});
 
             await expect(savePermissionHeader('packing', id,
                 {path: newPath, mimetype: 'image/png'} as Express.Multer.File, baseline.editToken, admission))
@@ -782,7 +784,7 @@ describe('complete versioned packing management', () => {
             expect(removals).toEqual([
                 {path: rejectedPath, persisted: oldPath}, {path: oldPath, persisted: newPath},
             ]);
-            expect(await packingService.getPackingListById(id)).toMatchObject({headerImg: newPath});
+            expect(await getListSnapshotRoot('packing', id)).toMatchObject({headerImg: newPath});
 
             const current = await readPermissionHeaderBaseline('packing', id, admission);
             await expect(savePermissionHeader('packing', id, undefined, current.editToken, admission)).resolves.toEqual({changed: true});
@@ -894,7 +896,7 @@ describe('complete versioned packing management', () => {
         await packing.updateItemAttr(current.id, {field: 'title', value: 'Updated item'});
         expect((await packingService.getPackingItemById(current.id))!.title).toBe('Updated item');
 
-        const entity = (await packingService.getPackingListById(id))!;
+        const entity = (await getListSnapshotRoot('packing', id))!;
         const ownerAdmission = captureApiSessionAdmission(await persistIntegrationPermissionSession(owner));
         const metadata = await readPermissionListMetadata('packing', id, ownerAdmission);
         await savePermissionListMetadata('packing', id, {title: 'Frontend setup edit'}, metadata.editToken, ownerAdmission);
@@ -904,7 +906,7 @@ describe('complete versioned packing management', () => {
         await expect(packing.updateProperties(entity, {title: 'Stale native setup', expectedValues: {title: entity.title}}))
             .rejects.toMatchObject({status: 400});
         await packing.updateProperties(entity, {description: 'Independent native setup'});
-        expect(await packingService.getPackingListById(id)).toMatchObject({title: 'Frontend setup edit', description: 'Independent native setup'});
+        expect(await getListSnapshotRoot('packing', id)).toMatchObject({title: 'Frontend setup edit', description: 'Independent native setup'});
 
         // A relink after native route discovery supersedes that route's permission
         // context. The original native root transaction rejects that stale captured
@@ -913,7 +915,7 @@ describe('complete versioned packing management', () => {
         await attachPackingFixture(id, eventId);
         const conflict = {status: 409, message: 'The linked event changed. Reload and try again.'};
         await expect(packing.updateProperties(entity, {title: 'Retired native context'})).rejects.toMatchObject(conflict);
-        expect(await packingService.getPackingListById(id)).toMatchObject({title: 'Frontend setup edit', eventId});
+        expect(await getListSnapshotRoot('packing', id)).toMatchObject({title: 'Frontend setup edit', eventId});
     }));
 
     /**
@@ -929,7 +931,7 @@ describe('complete versioned packing management', () => {
         await writePackingAuthority(id, profilePolicy, [{...listRead, value: 'inherit'}]);
         const item = (await readPermissionListActionView('packing', id, actor(owner))).items[0];
         await expect(readPermissionListActionView('packing', id, actor(editor))).rejects.toMatchObject({status: 403});
-        const entity = (await packingService.getPackingListById(id))!;
+        const entity = (await getListSnapshotRoot('packing', id))!;
 
         // Native route middleware owns field grants; these original controller
         // hooks must not add the v1 detail-page admission check as a second policy.
@@ -946,7 +948,7 @@ describe('complete versioned packing management', () => {
         const ownerAdmission = captureApiSessionAdmission(await persistIntegrationPermissionSession(owner));
         const header = await readPermissionHeaderBaseline('packing', id, ownerAdmission);
         await expect(savePermissionHeader('packing', id, undefined, header.editToken, ownerAdmission)).resolves.toEqual({changed: false});
-        expect(await packingService.getPackingListById(id)).toMatchObject({title: 'Native title-only grant'});
+        expect(await getListSnapshotRoot('packing', id)).toMatchObject({title: 'Native title-only grant'});
         expect(await packingService.getPackingItemById(item.id)).toMatchObject({description: 'Native child grant'});
         const target = {kind: 'personal', profileId: editor.id} as const;
         const editorAdmission = captureApiSessionAdmission(await persistIntegrationPermissionSession(editor));
@@ -998,9 +1000,9 @@ describe('complete versioned packing management', () => {
         const metadata = await readPermissionListMetadata('packing', id, admission);
         expect(metadata.values).toEqual({title: creation().title});
         await savePermissionListMetadata('packing', id, {title: 'Independent versioned title'}, metadata.editToken, admission);
-        const entity = (await packingService.getPackingListById(id))!;
+        const entity = (await getListSnapshotRoot('packing', id))!;
         await packing.updateProperties(entity, {title: 'Independent native title'});
-        expect(await packingService.getPackingListById(id)).toMatchObject({title: 'Independent native title'});
+        expect(await getListSnapshotRoot('packing', id)).toMatchObject({title: 'Independent native title'});
 
         const itemBaseline = await readPermissionListItemEditBaseline('packing', id, item.id, admission);
         expect(itemBaseline.values).toEqual({description: 'Shared shelter'});
@@ -1058,7 +1060,7 @@ describe('complete versioned packing management', () => {
         const ownerAdmission = captureApiSessionAdmission(await persistIntegrationPermissionSession(owner));
         const eventId = await createIntegrationEvent(owner.id, 'Private edit-baseline parent');
         const id = await fixture(ownerAdmission, eventId);
-        expect(await packingService.getPackingListById(id)).toMatchObject({eventId});
+        expect(await getListSnapshotRoot('packing', id)).toMatchObject({eventId});
         const foreign = identity === 'account' ? await fixture(ownerAdmission) : null;
         await writePackingAuthority(id, profilePolicy, [{...listRead, value: 'inherit'}]);
         const [first, second] = await packingService.getPackingSnapshotItems(AppDataSource.manager, id);
@@ -1196,7 +1198,7 @@ describe('complete versioned packing management', () => {
         await saveOverviewVisibilityForProfile({type: 'packing', id}, 'hidden', overviewProfile);
         const hidden = await readOverviewForProfile({collection: 'owner', region: 'hidden'}, overviewProfile);
         expect(hidden.items[0]).toMatchObject({id, capabilities: {duplicate: identity === 'account', remove: true}});
-        expect(await packingService.getPackingListById(id)).toMatchObject({ownerId: overviewProfile.id});
+        expect(await getListSnapshotRoot('packing', id)).toMatchObject({ownerId: overviewProfile.id});
     }));
 
     /** Grant independent management to an actual nonowner while preserving the real profile and Session. */
@@ -1237,13 +1239,13 @@ describe('complete versioned packing management', () => {
             .toMatchObject({remove: false, editHeader: true, managePermissions: true});
         expect(await readPreparedEntityAccess(resource, administratorAdmission)).toMatchObject({maintenance: {personalEntries: true}});
         await expect(deletePreparedList(id, administratorAdmission, packing.deleteEntity)).rejects.toMatchObject({status: 403});
-        expect(await packingService.getPackingListById(id)).toMatchObject({ownerId: overviewProfile.id});
+        expect(await getListSnapshotRoot('packing', id)).toMatchObject({ownerId: overviewProfile.id});
 
         // Grant Delete while denying Read. Its authorization must be refreshed after the later Read grant.
         await adminService.withLockedPermissionWrite(resource, [profile.id], manager =>
             writePermissionDecisions(manager, resource, target, [remove, {...read, value: 'deny'}]));
         await expect(deletePreparedList(id, administratorAdmission, packing.deleteEntity)).rejects.toMatchObject({status: 403});
-        expect(await packingService.getPackingListById(id)).toMatchObject({ownerId: overviewProfile.id});
+        expect(await getListSnapshotRoot('packing', id)).toMatchObject({ownerId: overviewProfile.id});
 
         await setPermissionListSelfAssignment('packing', id, item.id, true, admission);
         expect(await AppDataSource.getRepository(PackingAssignment).countBy({entity: {id}})).toBe(1);
@@ -1251,7 +1253,7 @@ describe('complete versioned packing management', () => {
             writePermissionDecisions(manager, resource, target, [{...read, value: 'allow'}]));
         expect((await readPermissionListSettings('packing', id, administratorAdmission)).capabilities.remove).toBe(true);
         await deletePreparedList(id, administratorAdmission, packing.deleteEntity);
-        expect(await packingService.getPackingListById(id)).toBeNull();
+        expect(await getListSnapshotRoot('packing', id)).toBeNull();
         expect((await packingService.getPackingListByProfileId(overviewProfile.id)).map(list => list.id)).not.toContain(id);
         expect(await AppDataSource.getRepository(PackingItem).countBy({entity: {id}})).toBe(0);
         expect(await AppDataSource.getRepository(PackingAssignment).countBy({entity: {id}})).toBe(0);
@@ -1288,7 +1290,7 @@ describe('complete versioned packing management', () => {
         const view = await readPermissionListActionView('packing', copied.id, admission);
         expect(view).toMatchObject({headerUrl: null, archived: false, inheritedArchived: false});
         expect(view.items.every(row => row.assignedCount === 0)).toBe(true);
-        expect(await packingService.getPackingListById(id)).toMatchObject({archivedAt: expect.any(Date)});
+        expect(await getListSnapshotRoot('packing', id)).toMatchObject({archivedAt: expect.any(Date)});
         expect(await packingService.getPackingItemById(item.id)).toMatchObject({maxAssignees: null});
         expect(await AppDataSource.getRepository(PackingAssignment).countBy({item: {id: item.id}})).toBe(1);
     }));
@@ -1306,7 +1308,7 @@ describe('complete versioned packing management', () => {
             const resource = {resourceType: 'packing', resourceId: id} as const;
             const admission = captureApiSessionAdmission(await persistIntegrationPermissionSession(owner));
             const {session, sessionEntry} = capturePermissionCommandAdmission(admission);
-            const before = (await packingService.getPackingListById(id))!;
+            const before = (await getListSnapshotRoot('packing', id))!;
             const baseline = await readPreparedPermissionAssociation(resource, admission);
             const failure = new Error('Controlled completion failure');
             const draft = {eventId, expectedEventId: null, editToken: baseline.editToken};
@@ -1318,11 +1320,11 @@ describe('complete versioned packing management', () => {
                 const outcome = await applyPreparedPermissionAssociation(manager, context, effect);
                 expect(manager.queryRunner?.isTransactionActive).toBe(true);
                 expect(outcome).toEqual({changed: true, eventId});
-                expect((await packingService.getPackingSnapshotRoot(manager, id))?.eventId).toBe(eventId);
+                expect((await getListSnapshotRoot('packing', id, manager))?.eventId).toBe(eventId);
                 expect((await readPermissionSourceContext(manager, resource, context.recipient)).resource).toEqual(resource);
                 throw failure;
             }, sessionEntry)).rejects.toBe(failure);
-            expect(await packingService.getPackingListById(id)).toEqual(before);
+            expect(await getListSnapshotRoot('packing', id)).toEqual(before);
         }));
 
     it('prepares the Packing relink receipt for the resulting association and retains authorized no-op order', withIntegrationDatabaseFixture(
@@ -1350,12 +1352,12 @@ describe('complete versioned packing management', () => {
             // The independent connection grant admits the move while the resulting ordinary detail stays private.
             await expect(confirm({eventId, expectedEventId: null, editToken: baseline.editToken}))
                 .resolves.toEqual({changed: true, eventId});
-            expect((await packingService.getPackingListById(id))?.eventId).toBe(eventId);
+            expect((await getListSnapshotRoot('packing', id))?.eventId).toBe(eventId);
             await expect(readPermissionListActionView('packing', id, editorAdmission)).rejects.toMatchObject({status: 403});
             expect(await readPermissionListActionView('packing', id, ownerAdmission)).toMatchObject({currentEventId: eventId});
 
             // A no-op still requires current connection authority. Only a changed relation compares the token.
-            const beforeNoOp = (await packingService.getPackingListById(id))!;
+            const beforeNoOp = (await getListSnapshotRoot('packing', id))!;
             const unchanged = {eventId, expectedEventId: null};
             await expect(confirm(unchanged)).resolves.toEqual({changed: false, eventId});
             await expect(confirm({...unchanged, editToken: ownerBaseline.editToken}, ownerAdmission))
@@ -1377,14 +1379,14 @@ describe('complete versioned packing management', () => {
                 .rejects.toMatchObject({code: 'PRECONDITION_REQUIRED'});
             await expect(reviewPreparedPermissionAssociation(resource, ownerAdmission, {...unlink, editToken: ownerBaseline.editToken}))
                 .rejects.toMatchObject({code: 'PRECONDITION_FAILED'});
-            expect(await packingService.getPackingListById(id)).toEqual(beforeNoOp);
+            expect(await getListSnapshotRoot('packing', id)).toEqual(beforeNoOp);
 
             // Regrant connection authority, unlink through fresh evidence and recheck the independent ordinary Read.
             await setConnectionUses(resource, 'allow');
             const linked = await readPreparedPermissionAssociation(resource, editorAdmission);
             expect(linked.connection.event?.id).toBe(eventId);
             await expect(confirm({...unlink, editToken: linked.editToken})).resolves.toEqual({changed: true, eventId: null});
-            expect((await packingService.getPackingListById(id))?.eventId).toBeNull();
+            expect((await getListSnapshotRoot('packing', id))?.eventId).toBeNull();
             await expect(readPermissionListActionView('packing', id, editorAdmission)).rejects.toMatchObject({status: 403});
 
             /** Update exactly two Connection Uses on the selected stored resource. */
@@ -1417,7 +1419,7 @@ describe('complete versioned packing management', () => {
             const admission = captureApiSessionAdmission(await persistIntegrationPermissionSession(owner));
             const failure = new Error('Controlled lifecycle completion failure');
             const archivedAt = new Date('2026-10-13T12:00:00.000Z');
-            const before = (await packingService.getPackingListById(id))!;
+            const before = (await getListSnapshotRoot('packing', id))!;
             const originalWrite = lifecycleService.updateLifecycleMetadata;
             const provisional: (Date | null | undefined)[] = [];
             const observeWrite = vi.spyOn(lifecycleService, 'updateLifecycleMetadata').mockImplementation(
@@ -1425,7 +1427,7 @@ describe('complete versioned packing management', () => {
                     await originalWrite(manager, target, patch);
                     expect(target).toEqual(reference);
                     expect(manager.queryRunner?.isTransactionActive).toBe(true);
-                    provisional.push((await packingService.getPackingSnapshotRoot(manager, id))?.archivedAt);
+                    provisional.push((await getListSnapshotRoot('packing', id, manager))?.archivedAt);
                 });
 
             /** Check the actual stored provisional marker when the command prepares its reply. */
@@ -1444,20 +1446,20 @@ describe('complete versioned packing management', () => {
 
             try {
                 await expect(archivePermissionEntity(reference, admission, rejectPreparedArchive, archivedAt)).rejects.toBe(failure);
-                expect(await packingService.getPackingListById(id)).toEqual(before);
+                expect(await getListSnapshotRoot('packing', id)).toEqual(before);
 
                 await expect(archivePermissionEntity(reference, admission, undefined, archivedAt)).resolves.toEqual({changed: true});
-                const archived = (await packingService.getPackingListById(id))!;
+                const archived = (await getListSnapshotRoot('packing', id))!;
                 expect(archived.archivedAt).toEqual(archivedAt);
                 await expect(archivePermissionEntity(reference, admission)).resolves.toEqual({changed: false});
-                expect(await packingService.getPackingListById(id)).toEqual(archived);
+                expect(await getListSnapshotRoot('packing', id)).toEqual(archived);
                 expect(provisional).toEqual([archivedAt, archivedAt]);
 
                 await expect(restorePermissionEntity(reference, admission, rejectPreparedRestore)).rejects.toBe(failure);
-                expect(await packingService.getPackingListById(id)).toEqual(archived);
+                expect(await getListSnapshotRoot('packing', id)).toEqual(archived);
                 await expect(restorePermissionEntity(reference, admission)).resolves.toEqual({changed: true});
                 await expect(restorePermissionEntity(reference, admission)).resolves.toEqual({changed: true});
-                expect((await packingService.getPackingListById(id))?.archivedAt).toBeNull();
+                expect((await getListSnapshotRoot('packing', id))?.archivedAt).toBeNull();
                 expect((await readPermissionListSettings('packing', id, admission)).archive).toMatchObject({direct: false, inherited: false});
                 expect(provisional).toEqual([archivedAt, archivedAt, null, null, null]);
             } finally {
@@ -1483,7 +1485,7 @@ describe('complete versioned packing management', () => {
             .resolves.toEqual({changed: true, eventId});
         await expect(reviewPreparedPermissionAssociation(resource, admission,
             {eventId: null, expectedEventId: eventId, editToken: baseline.editToken})).rejects.toMatchObject({code: 'PRECONDITION_FAILED'});
-        expect(await packingService.getPackingListById(id)).toMatchObject({eventId});
+        expect(await getListSnapshotRoot('packing', id)).toMatchObject({eventId});
         await archivePermissionEntity({type: 'event', id: eventId}, admission);
         const inherited = await readPermissionListSettings('packing', id, admission);
         expect(inherited.capabilities).toMatchObject({manageArchive: true, restore: false});

@@ -6,7 +6,7 @@
 
 import {Router} from 'express';
 import {asyncHandler} from '../modules/lib/transport/asyncHandler';
-import {renderFrontend} from '../modules/frontendRenderer';
+import {renderFrontend} from '../modules/frontend/renderer';
 import {createTranslator, isPlainMessageKey} from '../../common/localization/translator';
 import {ENTITIES} from '../../common/lib/entityIdentity';
 import {permissionLinkClaimPath} from '../../common/lib/permissionIdentifiers';

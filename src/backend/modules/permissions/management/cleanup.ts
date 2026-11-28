@@ -14,7 +14,7 @@ import type {PermissionCleanupAdmission, PermissionCleanupChildAdmission, Permis
     PermissionCleanupReference, PermissionCleanupResult, PermissionRootDeletionOptions, SessionLike} from '../../../../types/server/PermissionTypes';
 import * as lifecycle from '../../database/services/EntityLifecycleService';
 import {RootIdentityScopeError} from '../../database/errors';
-import * as storage from '../../database/services/PermissionStorageService';
+import * as storage from '../../database/services/permissions/PermissionStorageService';
 import {isEntityType} from '../../../../common/lib/entityIdentity';
 import {createHourlyJob} from '../../lib/jobs';
 import {isUuidIdentity, sameUuid, uuidKey} from '../../../../common/lib/uuid';

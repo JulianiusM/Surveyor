@@ -9,7 +9,7 @@
 import {afterEach, beforeAll, describe, expect, it, vi} from 'vitest';
 import {DataSource, QueryResult, Table, TableColumn, TableForeignKey} from 'typeorm';
 import type {PermissionCompiledSourceTransportRow} from '../../src/types/server/PermissionTypes';
-import {readCompiledPermissionInputsOnManager} from '../../src/backend/modules/database/services/EntityAdminService';
+import {readCompiledPermissionInputsOnManager} from '../../src/backend/modules/database/services/permissions/EntityAdminService';
 import {PermissionStorageScopeError} from '../../src/backend/modules/database/errors';
 import {PERMISSION_WORD_COUNT} from '../../src/backend/modules/permissions/evaluation/compilation';
 import {inlinePolicyData} from '../factories/permissionStorageFactory';

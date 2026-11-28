@@ -17,7 +17,7 @@ import {ActivityPlanTextField} from '../../src/backend/modules/database/entities
 import {ActivityPlan} from '../../src/backend/modules/database/entities/activity/ActivityPlan';
 import {ActivityPlanRequirementOverride} from '../../src/backend/modules/database/entities/activity/ActivityPlanRequirementOverride';
 import {getRootRepository} from '../../src/backend/modules/database/services/EntityLifecycleService';
-import {withLockedPermissionWrite} from '../../src/backend/modules/database/services/EntityAdminService';
+import {withLockedPermissionWrite} from '../../src/backend/modules/database/services/permissions/EntityAdminService';
 import {writePermissionDecisions} from '../../src/backend/modules/permissions/management/policies';
 import {captureApiSessionAdmission} from '../../src/backend/modules/api/session';
 import {contractValidator} from '../../src/backend/modules/api/contracts';

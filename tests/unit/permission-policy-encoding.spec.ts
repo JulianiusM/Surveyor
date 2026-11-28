@@ -14,7 +14,7 @@ import {
 }
     from '../../src/backend/modules/database/utils/permissionPolicyEncoding';
 import type {CanonicalPolicyDocument} from '../../src/types/server/PermissionTypes';
-import {permissionCompiledFrame} from '../../src/backend/modules/database/services/PermissionStorageService';
+import {permissionCompiledFrame} from '../../src/backend/modules/database/services/permissions/PermissionStorageService';
 import {PermissionCompiledStorageError} from '../../src/backend/modules/database/errors';
 
 /**

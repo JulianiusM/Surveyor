@@ -13,7 +13,7 @@ import type {ApiSessionAdmissionEvidence} from '../../../../types/server/ApiServ
 import {isUuidIdentity, uuidKey} from '../../../../common/lib/uuid';
 import {ApiProblem} from '../../api/errors';
 import {contractValidator} from '../../api/contracts';
-import {deleteActivitySlotAssignment, getActivityPlanSlot, getActivityResourceAssignment} from '../../database/services/ActivityService';
+import {deleteActivitySlotAssignment, getActivityPlanSlot, getActivityResourceAssignment} from '../../database/services/activity/ActivityService';
 import {permissionOperationAllowed, permissionReadAllows} from '../../permissions/reading/reading';
 import {applyActivityRoleAssignments} from '../participation/slots';
 import {mayCoordinateActivitySlot} from './actions';

@@ -24,7 +24,7 @@ import type {
     PackingListViewContract,
     ProfileManagementContract,
 } from '../../../src/types/shared/ApiSchemas';
-import type {OverviewCollection, OverviewRegion} from '../../../src/types/server/UserTypes';
+import type {OverviewCollection, OverviewRegion} from '../../../src/types/server/OverviewTypes';
 import type {FrontendStartupDeliveriesDocumentsCommands, FrontendStartupManifestFileName, StartupDocumentRenderer, TestFrontendElementHandle} from '../../../src/types/tests/TestFrontendTypes';
 import type {TestSessionView as Session} from '../../../src/types/tests/TestIdentityTypes';
 import type {Response} from 'express';
@@ -126,7 +126,7 @@ function startupSession(locale: Session['locale'] = 'en'): Session {
 /** Prepare an actual installed document without starting a browser or HTTP
  * fixture. Manifest assertions and browser delivery reuse this same renderer. */
 async function prepareStartupHtml(path: string, bootstrap: FrontendBootstrap): Promise<string> {
-    const renderer = await import(pathToFileURL(resolve('dist/backend/modules/frontendRenderer.js')).href) as StartupDocumentRenderer;
+    const renderer = await import(pathToFileURL(resolve('dist/backend/modules/frontend/renderer.js')).href) as StartupDocumentRenderer;
 
     // Match installed readiness: warm only code, then render each fixture's own
     // public bootstrap through the same owner used by subsequent requests.

@@ -9,7 +9,7 @@ import type {ApiSessionAdmissionEvidence} from '../../src/types/server/ApiServer
 import {Profile} from '../../src/backend/modules/database/entities/user/Profile';
 import {AppDataSource} from '../../src/backend/modules/database/dataSource';
 import {getRootRepository} from '../../src/backend/modules/database/services/EntityLifecycleService';
-import {withLockedPermissionWrite} from '../../src/backend/modules/database/services/EntityAdminService';
+import {withLockedPermissionWrite} from '../../src/backend/modules/database/services/permissions/EntityAdminService';
 import {createProfile, updateProfileName} from '../../src/backend/modules/database/services/UserService';
 import {captureApiSessionAdmission} from '../../src/backend/modules/api/session';
 import {rotateFrontendSessionContext} from '../../src/backend/modules/lib/identity/frontendSession';

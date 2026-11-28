@@ -36,13 +36,13 @@ import type {
     SurveyResponseViewContract,
     SurveySettingsContract,
 } from '../../types/shared/ApiSchemas';
-import {hasAccountProfile} from './userController';
+import {hasAccountProfile} from './identity/authentication';
 import {QueryFailedError, type EntityManager} from 'typeorm';
 import {entityDuplicateAvailability, normalizeBasicProperties} from './entity/properties';
 import {assertEntityPropertyContext} from '../modules/event/linkage';
 import {
     classifyArchiveCommandError, getArchiveStates, projectArchiveActions, setOwnedSurveyArchive,
-} from '../modules/entityArchival';
+} from '../modules/archive/lifecycle';
 import {comparisonToken, entityTag} from '../modules/api/transport';
 import Joi from 'joi';
 import {Survey} from '../modules/database/entities/surveys/Survey';
@@ -53,8 +53,9 @@ import {deleteRootWithPermissionState} from '../modules/permissions/management/c
 import {APIError, ValidationError} from '../modules/lib/errors';
 import {requireSessionProfileId} from '../modules/lib/identity/session';
 import {checkNewImage, performImageSwap, removeImage} from '../modules/lib/files/fileCommons';
+import {updateRootHeader} from '../modules/database/services/EntityLifecycleService';
 import {ApiProblem} from '../modules/api/errors';
-import {addCombination, submitResponses} from '../modules/survey';
+import {addCombination, submitResponses} from '../modules/survey/commands';
 import {requireApiProfileId} from '../modules/api/session';
 import {archiveKey} from '../modules/archive/policy';
 import {projectEntityHeader} from '../modules/lib/presentation/entityCards';
@@ -219,24 +220,9 @@ export async function deleteEntity(survey: Survey, session: SessionLike) {
         });
 }
 
-/**
- * Apply the existing image-swap workflow to this Survey and optional uploaded file.
- * Delegate path persistence to SurveyService, preserve its void-result prior-image fallback and return the direct-form success message.
- * Upload validation/persistence failures propagate; old/new file retirement remains best-effort under the shared owner.
- */
-async function updateHeaderImg(entity: EntityBase, file?: Express.Multer.File) {
-    await performImageSwap(entity, surveyService.updateHeaderImage, file);
-    return 'Image updated';
-}
-
-/**
- * Clear this Survey's header through the same image-swap operation used for replacement.
- * Persist the empty selection, retain best-effort retirement of the original reference and return the direct-form message.
- * This wrapper adds no current-value precondition, root reload or speculative deletion policy.
- */
-async function deleteHeaderImg(entity: EntityBase) {
-    await performImageSwap(entity, surveyService.updateHeaderImage);
-    return 'Image deleted';
+/** Write a Survey header with its ordinary DBAL manager from the existing image-swap callback. */
+function replaceSurveyHeader(id: string, headerImg?: string | null): Promise<void> {
+    return updateRootHeader('survey', id, headerImg);
 }
 
 /**
@@ -481,8 +467,7 @@ export async function setSurveyHeader(id: string, file: Express.Multer.File | un
     const survey = await requireSurveyHeaderWrite(id, session);
     const changed = Boolean(file || survey.headerImg);
     prepare?.({changed});
-    if (file) await updateHeaderImg(survey, file);
-    else await deleteHeaderImg(survey);
+    await performImageSwap(survey, replaceSurveyHeader, file);
     return {changed};
 }
 

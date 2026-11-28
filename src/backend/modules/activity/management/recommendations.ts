@@ -26,7 +26,7 @@ import {permissionOperationAllowed, permissionReadAllows, readPermissionSourceCo
 import {loadPermissionEventInformationSource} from '../../event/reading/reading';
 import {preparePermissionActivityContent} from '../reading/reading';
 import {presentActivityRecommendationJob, presentActivityRecommendationSlot, presentActivityRecommendationWarnings} from '../reading/presentation';
-import {getRecommendationProfileIds} from '../../database/services/ActivityRecommendationService';
+import {getRecommendationProfileIds} from '../../database/services/activity/ActivityRecommendationService';
 import {
     buildPlanRecommendationContext, getAutoRecommendationJob, queueAutoGenerateRecommendations,
     saveGeneratedRecommendations, saveReviewedRecommendations, recommendationContext, generateAndSaveRecommendations,

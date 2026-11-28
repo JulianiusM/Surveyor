@@ -16,11 +16,11 @@ import {contractValidator} from '../../src/backend/modules/api/contracts';
 import {captureApiSessionAdmission} from '../../src/backend/modules/api/session';
 import {persistSession} from '../../src/backend/modules/lib/identity/session';
 import {getArchiveSnapshot, getRootRepository} from '../../src/backend/modules/database/services/EntityLifecycleService';
-import {withLockedPermissionWrite} from '../../src/backend/modules/database/services/EntityAdminService';
+import {withLockedPermissionWrite} from '../../src/backend/modules/database/services/permissions/EntityAdminService';
 import {writePermissionDecisions} from '../../src/backend/modules/permissions/management/policies';
 import {readPermissionRootMetadata} from '../../src/backend/modules/permissions/delivery/metadata';
 import {archivePermissionEntity, getArchiveStates, restorePermissionEntity,
-    setPermissionAutomaticArchival} from '../../src/backend/modules/entityArchival';
+    setPermissionAutomaticArchival} from '../../src/backend/modules/archive/lifecycle';
 import {setSurveyArchived} from '../../src/backend/controller/surveyController';
 import {persistIntegrationProfile, persistIntegrationPermissionSession} from '../keywords/coreDomainKeywords';
 import {initializeIntegrationDatabase, closeIntegrationDatabase, drainIntegrationDatabaseFixtures,

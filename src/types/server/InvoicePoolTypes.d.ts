@@ -33,7 +33,7 @@ import type {ApiSessionAdmissionEvidence} from './ApiServerTypes';
 import type {EmailRecipient} from './EmailTypes';
 import type {EntityManager} from 'typeorm';
 import type {ApiOperationId} from '../shared/ApiTypes';
-import type {getCalculationRows} from '../../backend/modules/database/services/EventInvoiceService';
+import type {getCalculationRows} from '../../backend/modules/database/services/event/EventInvoiceService';
 import type {SessionLike} from './PermissionTypes';
 import type {EventInvoiceShare} from '../../backend/modules/database/entities/event/EventInvoiceShare';
 import type {Event} from '../../backend/modules/database/entities/event/Event';

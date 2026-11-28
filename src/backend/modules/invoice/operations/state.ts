@@ -24,12 +24,12 @@ import type {DatabaseManagerAction, DeferredDatabaseAction} from '../../../../ty
 import {invoiceText, invoiceRejectionCause} from '../wording';
 import type {EntityManager} from 'typeorm';
 import type {EventInvoicePool} from '../../database/entities/event/EventInvoicePool';
-import * as invoiceService from '../../database/services/EventInvoiceService';
+import * as invoiceService from '../../database/services/event/EventInvoiceService';
 import {APIError} from '../../lib/errors';
 import {ApiProblem} from '../../api/errors';
 
 import type {Event} from '../../database/entities/event/Event';
-import * as eventService from '../../database/services/EventService';
+import * as eventService from '../../database/services/event/EventService';
 import {sameUuid} from '../../../../common/lib/uuid';
 import type {SessionLike} from '../../../../types/server/PermissionTypes';
 import type {ApiSessionAdmissionEvidence} from '../../../../types/server/ApiServerTypes';

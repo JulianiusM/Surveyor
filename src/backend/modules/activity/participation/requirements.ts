@@ -24,15 +24,15 @@ import type {
 import type {ParticipantRow} from '../../../../types/server/EventTypes';
 import type {ParticipantAttendance, RequirementOverrideInput} from '../../../../types/shared/ActivityRequirementTypes';
 import type {ActivityPlan} from '../../database/entities/activity/ActivityPlan';
-import * as activityService from '../../database/services/ActivityService';
-import * as requirementService from '../../database/services/ActivityRequirementService';
-import * as eventService from '../../database/services/EventService';
+import * as activityService from '../../database/services/activity/ActivityService';
+import * as requirementService from '../../database/services/activity/ActivityRequirementService';
+import * as eventService from '../../database/services/event/EventService';
 import * as userService from '../../database/services/UserService';
 import {
     countInclusiveDays, toParticipantKey, calculateRequirementAnalysis, calculateBaselineRequirementForPlan,
 } from '../../../../common/activity/requirements';
 import {APIError} from '../../lib/errors';
-import {projectEventParticipants} from '../../lib/util';
+import {projectEventParticipants} from '../../lib/presentation/eventParticipants';
 import {uuidKey, sameUuid, indexByUuid} from '../../../../common/lib/uuid';
 import settings from '../../settings';
 import {requireRecommendationContext} from './context';

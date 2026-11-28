@@ -27,7 +27,7 @@ import {invoiceText, invoiceRejectionCause} from '../wording';
 import type {EntityManager} from 'typeorm';
 import type {EventInvoicePool} from '../../database/entities/event/EventInvoicePool';
 import type {EventInvoice} from '../../database/entities/event/EventInvoice';
-import * as invoiceService from '../../database/services/EventInvoiceService';
+import * as invoiceService from '../../database/services/event/EventInvoiceService';
 import {APIError} from '../../lib/errors';
 import {formatAmount} from '../../../../common/lib/invoiceCosts';
 import {sameUuid} from '../../../../common/lib/uuid';

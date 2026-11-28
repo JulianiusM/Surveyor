@@ -16,7 +16,7 @@ import {ActivitySlotRole} from '../../src/backend/modules/database/entities/acti
 import {ActivityAssignment} from '../../src/backend/modules/database/entities/activity/ActivityAssignment';
 import {ActivityAssignmentRole} from '../../src/backend/modules/database/entities/activity/ActivityAssignmentRole';
 import {getRootRepository} from '../../src/backend/modules/database/services/EntityLifecycleService';
-import {withLockedPermissionWrite} from '../../src/backend/modules/database/services/EntityAdminService';
+import {withLockedPermissionWrite} from '../../src/backend/modules/database/services/permissions/EntityAdminService';
 import {writePermissionDecisions} from '../../src/backend/modules/permissions/management/policies';
 import {captureApiSessionAdmission} from '../../src/backend/modules/api/session';
 import {updateRoleAssignments} from '../../src/backend/modules/activity/participation/slots';

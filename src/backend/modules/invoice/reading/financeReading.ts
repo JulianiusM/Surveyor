@@ -24,11 +24,11 @@ import type {MessageKey, MessageParameters} from '../../../../types/shared/Local
 import type {EventInvoicePool} from '../../database/entities/event/EventInvoicePool';
 import type {EventInvoice} from '../../database/entities/event/EventInvoice';
 import type {EventInvoiceShare} from '../../database/entities/event/EventInvoiceShare';
-import * as invoiceService from '../../database/services/EventInvoiceService';
-import * as eventService from '../../database/services/EventService';
+import * as invoiceService from '../../database/services/event/EventInvoiceService';
+import * as eventService from '../../database/services/event/EventService';
 import {APIError} from '../../lib/errors';
 import {ApiProblem} from '../../api/errors';
-import {projectEventParticipants} from '../../lib/util';
+import {projectEventParticipants} from '../../lib/presentation/eventParticipants';
 import {createTranslator} from '../../../../common/localization/translator';
 import {isParticipantSubmissionPool} from '../operations/state';
 import {invoiceText} from '../wording';

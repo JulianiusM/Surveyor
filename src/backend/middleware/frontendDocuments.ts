@@ -15,9 +15,10 @@ import {ApiProblem} from '../modules/api/errors';
 import {classifyApiError, validatedProblemBody} from '../modules/api/problem';
 import {requestLocale} from '../modules/lib/transport/http';
 import {isPlainMessageKey, localeManifest} from '../../common/localization/translator';
-import {renderFrontend} from '../modules/frontendRenderer';
+import {renderFrontend} from '../modules/frontend/renderer';
 import type {FrontendBootstrap} from '../../types/shared/FrontendTypes';
-import * as userController from '../controller/userController';
+import * as userController from '../controller/identity/authentication';
+import * as identityCompletion from '../controller/identity/completion';
 import {frontendIdentityFeedback, safeFrontendReturn} from '../../common/lib/frontendIdentity';
 import {readGuestLinkHandoff} from '../modules/lib/identity/frontendSession';
 import {errorCategory} from '../modules/lib/presentation/errorDiagnostics';
@@ -83,7 +84,7 @@ export async function bootstrap(req: Request): Promise<FrontendBootstrap> {
 
     // Ordinary visits never lock, stage or persist an empty feedback object.
     if (!hasStoredFeedback(req.session, ['frontend', 'frontend-notice', 'frontend-link'])) return {session};
-    const completed = await userController.completeDocumentFeedback(req, function prepareFeedback(staged) {
+    const completed = await identityCompletion.completeDocumentFeedback(req, function prepareFeedback(staged) {
         return prepareFrontendFeedback(req, staged, session);
     });
     return completed ?? {session};
@@ -160,7 +161,7 @@ function hasStoredFeedback(session: Request['session'], channels?: readonly stri
 export async function renderNativeDocument(req: Request, res: Response, view: string, options: object): Promise<void> {
     let messages: Record<string, string[]> = {};
     if (hasStoredFeedback(req.session)) {
-        const completed = await userController.completeDocumentFeedback(req, function consumeNativeFeedback(staged) {
+        const completed = await identityCompletion.completeDocumentFeedback(req, function consumeNativeFeedback(staged) {
 
             // Reuse connect-flash's complete getter on staged state, exactly as
             // express-flash did, so legacy channels retain their native rendering.
@@ -193,7 +194,7 @@ export async function applyPageEntry(req: Request, res: Response, state: Fronten
 
         // Match existing flash delivery even for a previously sessionless visitor:
         // this notice deliberately creates an anonymous Session before redirect.
-        await userController.completeDocumentFeedback(req, function carryNotice(staged) {
+        await identityCompletion.completeDocumentFeedback(req, function carryNotice(staged) {
             flashPageNotice(req, notice, staged);
         });
     }
@@ -217,7 +218,7 @@ export async function persistCompletedWorkflowFeedback(req: Request, notice: Ent
     // Logout has already saved its own rotated generation. Only its bounded
     // notice belongs here; never revive it over another completed transition.
     try {
-        await userController.completeDocumentFeedback(req, function queueCompletedNotice(staged) {
+        await identityCompletion.completeDocumentFeedback(req, function queueCompletedNotice(staged) {
             flashPageNotice(req, notice, staged);
         });
     } catch {

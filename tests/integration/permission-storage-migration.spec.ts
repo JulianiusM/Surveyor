@@ -19,7 +19,7 @@ import {Event} from '../../src/backend/modules/database/entities/event/Event';
 import {PackingList} from '../../src/backend/modules/database/entities/packing/PackingList';
 import {PackingItem} from '../../src/backend/modules/database/entities/packing/PackingItem';
 import {EntityAdminAssignment, EntityPermissions} from '../fixtures/permissions/predecessorEntities';
-import {generateUniqueToken} from '../../src/backend/modules/lib/util';
+import {generateUniqueToken} from '../../src/backend/modules/lib/identity/generation';
 import {createPackingItemEntity} from '../factories/integrationEntityFactory';
 import {inlinePolicyData} from '../factories/permissionStorageFactory';
 import {persistIntegrationProfile} from '../keywords/coreDomainKeywords';

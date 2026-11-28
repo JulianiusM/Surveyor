@@ -14,7 +14,7 @@ import type {ApiCommandPreparation} from '../../../../types/shared/ApiTypes';
 import {isUuidIdentity, uuidKey} from '../../../../common/lib/uuid';
 import {ApiProblem} from '../../api/errors';
 import {contractValidator} from '../../api/contracts';
-import {getActivityPlanSlot, getConfiguredSlotRoles} from '../../database/services/ActivityService';
+import {getActivityPlanSlot, getConfiguredSlotRoles} from '../../database/services/activity/ActivityService';
 import {APIError} from '../../lib/errors';
 import {applyActivityAssignmentRole, removeActivityAssignmentRole} from '../participation/slots';
 import {collectManualAssignmentWarnings, overlapConfirmation} from '../recommendations/recommendations';

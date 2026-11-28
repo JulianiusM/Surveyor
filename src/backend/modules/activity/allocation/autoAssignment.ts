@@ -31,18 +31,18 @@ import type {ActivitySlot} from '../../database/entities/activity/ActivitySlot';
 import {ActivityAssignmentRecommendation} from '../../database/entities/activity/ActivityAssignmentRecommendation';
 
 import type {ParticipantAttendance} from '../../../../types/shared/ActivityRequirementTypes';
-import * as activityService from '../../database/services/ActivityService';
+import * as activityService from '../../database/services/activity/ActivityService';
 
-import * as eventService from '../../database/services/EventService';
+import * as eventService from '../../database/services/event/EventService';
 
-import * as recommendationService from '../../database/services/ActivityRecommendationService';
+import * as recommendationService from '../../database/services/activity/ActivityRecommendationService';
 import {APIError} from '../../lib/errors';
 import {toAssignmentCandidate, normalizeRecommendationInput, recommendationInputKey} from '../participation/availability';
 import type {ActivityAssignment} from '../../database/entities/activity/ActivityAssignment';
 import {RecommendationJobCoordinator} from '../recommendations/recommendationJobs';
 import {fingerprintRecommendationContext} from '../recommendations/recommendationFingerprint';
 import {RecommendationQueueFullError} from '../recommendations/errors';
-import {projectEventParticipants} from '../../lib/util';
+import {projectEventParticipants} from '../../lib/presentation/eventParticipants';
 import {uuidKey, sameUuid, indexByUuid} from '../../../../common/lib/uuid';
 import {generateFairRecommendations} from './fairAssignment';
 import {

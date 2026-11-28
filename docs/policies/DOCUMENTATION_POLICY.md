@@ -5,9 +5,9 @@ documentation-metadata
 audience: maintainers; documentation contributors; AI agents
 owner: documentation maintainers
 status: current
-last-verified: 2026-11-08
+last-verified: 2026-11-28
 verification-baseline: docs-baseline-2026-09-06-ci-repair
-verification-scope: explicit consolidated-history correction and current-only profile/plan responsibilities; classification and approval provenance retained
+verification-scope: durable concept ownership, self-contained design evidence, and accessible source provenance
 source-anchors: docs/policies/DEVELOPMENT_POLICY.md; scripts/check-documentation.mjs; scripts/tests/documentation-check.test.mjs; repository-tree; src/backend/controller/helpController.ts; src/frontend/features/help/; src/common/locales/; .github/workflows/release.yml; docs/decisions/DEC-004-HELP-MARKDOWN-TRUST-MODEL.md; docs/policies/documentation-check.json; docs/backlog/documentation-remediation.yml; scripts/check-help-documentation.mjs; docs/features/help/HELP_VISUALS.md; tests/unit/help-documentation.spec.ts; tests/unit/help-localization.spec.ts
 next-review: documentation-pipeline-or-help-trust-boundary-change
 -->
@@ -94,6 +94,7 @@ approval or silent updates to the design.
 | Policies | [`docs/policies/`](./) | Authoritative documentation/development rules and their advisory configuration. |
 | Architecture decision records | [`docs/decisions/`](../decisions/) | Original choices, rationale and approved dated amendments. |
 | Feature/layer design and references | [`docs/features/`](../features/) | Durable specialist material for its intended maintainer audience. |
+| Feature and subsystem concepts | `docs/features/<owner>/concept/README.md` and its supporting files | The durable design entry point, with original sources and amendments. |
 | Optional task profiles and their working material | `docs/<directory>/PROFILE.md` and its owning directory | An approved profile describes its activation scope and owns temporary rules, evidence and any guide replacement staging for that task. Presence is optional. |
 | AI-agent summaries | [`AGENTS.md`](../../AGENTS.md) and [`.github/copilot/`](../../.github/copilot/) | These are summaries, not an independent source of behavioral truth. |
 | Machine-readable backlog and defect register | [`documentation-remediation.yml`](../backlog/documentation-remediation.yml) | Backlog items only: findings/defects, their acceptance criteria, status and concise resolution evidence. |
@@ -128,6 +129,40 @@ classified into its canonical owner before removing misplaced copies.
 Describe the applicable current implementation and actual authorized target without assuming a migration state.
 Any task-specific baseline, completed phase or preservation exception belongs in the corresponding profile and is
 applied only within its declared scope.
+
+## Durable concepts
+
+**Maintainer amendment (2026-11-28).** Preserve the concept for every feature and subsystem. Establish or update
+its concept when designing, redesigning, expanding, replacing or retiring it. Reuse the existing durable owner
+for shared concepts and link to it from consumers. Choose the scope by responsibility, including shared
+infrastructure and architectural layers, so maintainers can find the design without knowing the project name
+or the branch where it began.
+
+Use `docs/features/<owner>/concept/README.md` as the stable entry point, with topic files in that directory
+when they make the design easier to use. Describe the problem, objectives, scope, responsibilities, invariants,
+main workflows, and important choices at the depth needed to extend the design. Link to the production guides
+and formal decisions that govern it. For an existing feature with incomplete records, identify the verified
+design, the implemented behavior and gaps in evidence. Use Git history and recorded handovers to recover
+earlier sources before constructing a new account from the code.
+
+Write the concept so a maintainer can understand and apply its design from a checkout of the current branch.
+Consolidate the substantive original choices, reasons, constraints and subsequent amendments in readable prose
+or tables. Use topic files when they improve navigation. For each material amendment, explain what changed,
+why, what it applies to and which decision now governs. Mark superseded, withdrawn, rejected and deferred
+choices with their actual scope. Keep enough detail to reconstruct the design after a working profile or plan retires.
+
+Use original sources as supplementary provenance. Cite in-tree documents or exact Git revisions, paths and
+sections that are available from the current branch's ancestry or an upstream repository. Material recovered
+from unpublished branches, spikes or working copies must be described in the maintained concept without
+references that require those local materials. Identify any gaps in the recovered record and the basis for the
+conclusions. A commit index alone cannot supply design evidence. Record retirement or replacement at the stable
+entry point and link the successor when available.
+
+The concept provides durable design evidence. Formal approvals stay at their decision owners, schedules and
+open work stay with plans and the backlog, and execution evidence stays with consolidated history.
+
+Use the applicable concept during the Development Policy's pre-edit and independent reviews. Keep concept
+review within the existing advisory documentation boundary.
 
 ## Implementation plans and historical evidence
 

@@ -17,18 +17,16 @@ import type {EntityBase} from '../../src/types/server/UserTypes';
 import type {GuestFlow} from '../../src/types/server/GuestFlowTypes';
 import type {ApiSessionAdmissionEvidence} from '../../src/types/server/ApiServerTypes';
 import {describe, expect, it} from 'vitest';
-import {
-    getAccountPageEntry, loginUserWithSession, registerUserWithSession, resetPasswordWithSession,
-} from '../../src/backend/controller/userController';
-import {requirePackingCreation} from '../../src/backend/controller/packingController';
-import {requireDriversCreation} from '../../src/backend/controller/driversController';
+import {getAccountPageEntry, loginUserWithSession, registerUserWithSession, resetPasswordWithSession} from '../../src/backend/controller/identity/authentication';
+import {requirePackingCreation} from '../../src/backend/controller/lists/packing';
+import {requireDriversCreation} from '../../src/backend/controller/lists/drivers';
 import {
     preprocessCreate as preprocessSurveyCreation, requireSurveyCreation,
 } from '../../src/backend/controller/surveyController';
 import {
     preprocessCreate as preprocessActivityCreation, requireActivityCreation,
 } from '../../src/backend/controller/activityController';
-import {requireEventCreation} from '../../src/backend/controller/eventController';
+import {requireEventCreation} from '../../src/backend/controller/event/event';
 import {readPreparedCreationContext} from '../../src/backend/controller/entity/creation';
 import {createGuestFlow, readSurveyPageEntry} from '../../src/backend/middleware/guestFlowFactory';
 import {packingFlow} from '../../src/backend/routes/packingFlow';

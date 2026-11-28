@@ -10,8 +10,8 @@ import type {PermissionCell, PermissionResourceReference} from '../../../../type
 import type {PermissionLinkClaimAction} from '../../../../types/server/PermissionReviewTypes';
 import type {NormalizedPermissionLinkClaimPreviewContract, NormalizedPermissionLinkClaimResultContract} from '../../../../types/shared/ApiSchemas';
 import {getProfilesByIds, readLockedPermissionLinkConfirmation, replaceLockedPermissionLinkConfirmation} from '../../database/services/UserService';
-import {discoverPermissionLinkResource, readCurrentPermissionLinkOffer, decrementPermissionLink} from '../../database/services/PermissionStorageService';
-import {readPermissionPolicyForWrite} from '../../database/services/EntityAdminService';
+import {discoverPermissionLinkResource, readCurrentPermissionLinkOffer, decrementPermissionLink} from '../../database/services/permissions/PermissionStorageService';
+import {readPermissionPolicyForWrite} from '../../database/services/permissions/EntityAdminService';
 import {withLockedRootReference} from '../../database/services/EntityLifecycleService';
 import {requireLockedApiSessionGeneration} from '../../api/session';
 import {requireFieldComparison} from '../../api/transport';

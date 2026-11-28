@@ -15,7 +15,7 @@ import {canonicalUuid} from '../../src/common/lib/uuid';
 import {afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi} from 'vitest';
 import type {PermissionStoredDecision, PermissionResourceReference, SessionLike} from '../../src/types/server/PermissionTypes';
 
-import type {OverviewQuery} from '../../src/types/server/UserTypes';
+import type {OverviewQuery} from '../../src/types/server/OverviewTypes';
 
 import type {TestIdentifierRow} from '../../src/types/tests/TestTypes';
 import {AppDataSource} from '../../src/backend/modules/database/dataSource';

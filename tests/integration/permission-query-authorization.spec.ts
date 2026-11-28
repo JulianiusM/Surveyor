@@ -32,14 +32,14 @@ import {
 import {PermissionGroup} from '../../src/backend/modules/database/entities/permissions/PermissionGroup';
 import {PermissionGroupMember} from '../../src/backend/modules/database/entities/permissions/PermissionGroupMember';
 import {getRootRepository} from '../../src/backend/modules/database/services/EntityLifecycleService';
-import * as admin from '../../src/backend/modules/database/services/EntityAdminService';
-import {replacePermissionAcceptedPairs} from '../../src/backend/modules/database/services/PermissionStorageService';
+import * as admin from '../../src/backend/modules/database/services/permissions/EntityAdminService';
+import {replacePermissionAcceptedPairs} from '../../src/backend/modules/database/services/permissions/PermissionStorageService';
 import {getMigrationColumnStorage} from '../../src/backend/modules/database/utils/migrations/columns';
 import {permissionPolicySqlWord} from '../../src/backend/modules/database/utils/permissionPolicyEncoding';
 import {
     checkPermissions, evaluatePermissionBatch, evaluatePermissions, withPermissionQuery, withPermissionQueryVariantsOnManager,
 } from '../../src/backend/modules/permissions/evaluation/evaluator';
-import {withPermissionReadSnapshot} from '../../src/backend/modules/database/services/permissionReads/reading';
+import {withPermissionReadSnapshot} from '../../src/backend/modules/database/services/permissions/reads/reading';
 import {
     getPermissionCapabilities, isPermissionCapabilityApplicable,
 } from '../../src/backend/modules/permissions/catalogue/catalogue';

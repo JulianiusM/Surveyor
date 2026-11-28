@@ -3,9 +3,9 @@ import type {Profile} from '../../src/backend/modules/database/entities/user/Pro
 import type {ArchiveReference, PersonalVisibility} from '../../src/types/server/ArchiveTypes';
 import type {ApiOperationMap, OverviewVisibilityResultContract} from '../../src/types/shared/ApiSchemas';
 import type {ApiCommandPreparation} from '../../src/types/shared/ApiTypes';
-import {readOverview} from '../../src/backend/controller/userController';
+import {readOverview} from '../../src/backend/controller/overview';
 import {captureApiSessionAdmission} from '../../src/backend/modules/api/session';
-import {withLockedPermissionWrite} from '../../src/backend/modules/database/services/EntityAdminService';
+import {withLockedPermissionWrite} from '../../src/backend/modules/database/services/permissions/EntityAdminService';
 import {setPermissionOverviewVisibility} from '../../src/backend/modules/overview/visibility';
 import {writePermissionDecisions} from '../../src/backend/modules/permissions/management/policies';
 import {persistIntegrationPermissionSession} from './coreDomainKeywords';

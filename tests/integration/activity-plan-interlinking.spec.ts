@@ -31,10 +31,10 @@ import {AppDataSource} from '../../src/backend/modules/database/dataSource';
 import {ActivityPlan} from '../../src/backend/modules/database/entities/activity/ActivityPlan';
 import {ActivitySlot} from '../../src/backend/modules/database/entities/activity/ActivitySlot';
 import {Profile} from '../../src/backend/modules/database/entities/user/Profile';
-import {withLockedPermissionWrite} from '../../src/backend/modules/database/services/EntityAdminService';
+import {withLockedPermissionWrite} from '../../src/backend/modules/database/services/permissions/EntityAdminService';
 import {writePermissionDecisions} from '../../src/backend/modules/permissions/management/policies';
-import * as activityService from '../../src/backend/modules/database/services/ActivityService';
-import * as recommendationService from '../../src/backend/modules/database/services/ActivityRecommendationService';
+import * as activityService from '../../src/backend/modules/database/services/activity/ActivityService';
+import * as recommendationService from '../../src/backend/modules/database/services/activity/ActivityRecommendationService';
 import {createActivitySlotEntity} from '../factories/integrationEntityFactory';
 import {createStayRequirementSchedule} from '../factories/activityRequirementFactory';
 import {

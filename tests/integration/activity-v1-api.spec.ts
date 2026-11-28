@@ -32,11 +32,11 @@ import {AppDataSource} from '../../src/backend/modules/database/dataSource';
 import {ActivityPlan} from '../../src/backend/modules/database/entities/activity/ActivityPlan';
 import {ActivitySlot} from '../../src/backend/modules/database/entities/activity/ActivitySlot';
 import {Profile} from '../../src/backend/modules/database/entities/user/Profile';
-import * as activityService from '../../src/backend/modules/database/services/ActivityService';
-import * as adminService from '../../src/backend/modules/database/services/EntityAdminService';
-import * as eventService from '../../src/backend/modules/database/services/EventService';
-import * as recommendationService from '../../src/backend/modules/database/services/ActivityRecommendationService';
-import {createSessionStore} from '../../src/backend/modules/database/services/UserService';
+import * as activityService from '../../src/backend/modules/database/services/activity/ActivityService';
+import * as adminService from '../../src/backend/modules/database/services/permissions/EntityAdminService';
+import * as eventService from '../../src/backend/modules/database/services/event/EventService';
+import * as recommendationService from '../../src/backend/modules/database/services/activity/ActivityRecommendationService';
+import {createSessionStore} from '../../src/backend/modules/database/services/identity/sessionStore';
 import {contractValidator} from '../../src/backend/modules/api/contracts';
 import {prepareValidatedJson} from '../../src/backend/modules/api/transport';
 import {captureApiSessionAdmission} from '../../src/backend/modules/api/session';
@@ -54,7 +54,7 @@ import {createPermissionActivityRole} from '../../src/backend/modules/activity/m
 import {readPermissionActivityExport, readPermissionActivitySettings,
     readPermissionActivitySlotActionView} from '../../src/backend/modules/activity/reading/reading';
 import {writePermissionDecisions} from '../../src/backend/modules/permissions/management/policies';
-import {setPermissionAutomaticArchival} from '../../src/backend/modules/entityArchival';
+import {setPermissionAutomaticArchival} from '../../src/backend/modules/archive/lifecycle';
 import {assignActivityAssignmentRole} from '../../src/backend/modules/activity/participation/slots';
 import {createTextField} from '../../src/backend/modules/activity/participation/text';
 import {handleApiProblem} from '../../src/backend/modules/api/problem';

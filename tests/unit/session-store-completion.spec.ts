@@ -12,7 +12,7 @@
 import type {TestValueCallback, TestValueFactory, TestValueConsumer, TestIdentifierRow} from '../../src/types/tests/TestTypes';
 import type {EntityManager} from 'typeorm';
 import {describe, expect, it, vi} from 'vitest';
-import {createSessionStore} from '../../src/backend/modules/database/services/UserService';
+import {createSessionStore} from '../../src/backend/modules/database/services/identity/sessionStore';
 
 /**
  * Construct the configured Session store with a manager facade whose repository softDelete is the supplied callback.

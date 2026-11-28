@@ -18,7 +18,7 @@ import {APIError} from '../../lib/errors';
 import {canonicalUuid, uuidKey} from '../../../../common/lib/uuid';
 import {assertPermissionPairs} from '../evaluation/resolution';
 import {getPermissionPairs, PERMISSION_CATALOGUE, readStoredPermissionPairs} from '../catalogue/catalogue';
-import * as storage from '../../database/services/PermissionStorageService';
+import * as storage from '../../database/services/permissions/PermissionStorageService';
 import {PermissionStorageScopeError} from '../../database/errors';
 import {
     capturePermissionAdministrationSession, permissionCellsAllowed, qualifiesPermissionInspection,

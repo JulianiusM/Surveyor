@@ -8,7 +8,7 @@ status: current
 last-verified: 2026-10-25
 verification-baseline: docs-baseline-2026-09-05-d00
 verification-scope: P11 route-owner reconciliation; public callback and original decision preserved
-source-anchors: src/backend/app.ts; src/backend/modules/settings.ts; src/backend/modules/oidc.ts; docs/backlog/documentation-remediation-history.yml; src/backend/routes/users.ts
+source-anchors: src/backend/app.ts; src/backend/modules/settings.ts; src/backend/modules/identity/authentication/oidcProtocol.ts; docs/backlog/documentation-remediation-history.yml; src/backend/routes/users.ts
 next-review: oidc-callback-route-or-default-change
 -->
 

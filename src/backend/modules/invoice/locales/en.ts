@@ -104,6 +104,7 @@ export const englishInvoiceCatalog = {
     emailYourUpdatedDescription: "Your updated invoice description",
     emailYourRejectionReason: "Why your invoice was rejected",
     emailYourSubmittedAmount: "Your submitted invoice amount",
+    invoiceNotificationActorFallback: "an organizer",
     emailYourOrganizerCorrection: "Organizer correction to your invoice",
     emailYourAcceptedAmount: "Your accepted invoice amount",
     emailYourDescription: "Your invoice description",

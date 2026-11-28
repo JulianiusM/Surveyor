@@ -20,11 +20,11 @@ import {ActivityAssignmentRole} from '../../src/backend/modules/database/entitie
 import {ActivityAssignmentRecommendation} from '../../src/backend/modules/database/entities/activity/ActivityAssignmentRecommendation';
 import {Session} from '../../src/backend/modules/database/entities/session/Session';
 import {getRootRepository} from '../../src/backend/modules/database/services/EntityLifecycleService';
-import {withLockedPermissionWrite} from '../../src/backend/modules/database/services/EntityAdminService';
+import {withLockedPermissionWrite} from '../../src/backend/modules/database/services/permissions/EntityAdminService';
 import {writePermissionDecisions} from '../../src/backend/modules/permissions/management/policies';
 import {captureApiSessionAdmission} from '../../src/backend/modules/api/session';
-import {getActivitySlotRoles, saveActivityAssignmentRole, withActivityTransaction} from '../../src/backend/modules/database/services/ActivityService';
-import {register} from '../../src/backend/modules/database/services/EventService';
+import {getActivitySlotRoles, saveActivityAssignmentRole, withActivityTransaction} from '../../src/backend/modules/database/services/activity/ActivityService';
+import {register} from '../../src/backend/modules/database/services/event/EventService';
 import {contractValidator} from '../../src/backend/modules/api/contracts';
 import {persistSession} from '../../src/backend/modules/lib/identity/session';
 import {readPermissionActivitySlotActionView} from '../../src/backend/modules/activity/reading/reading';

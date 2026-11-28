@@ -20,6 +20,7 @@ import type {RegistrationEmailDelivery} from '../../../types/server/IdentityType
 
 import {prepareValidatedJson, prepareValidatedJsonVariants} from './transport';
 import * as userService from '../database/services/UserService';
+import {createSessionStore} from '../database/services/identity/sessionStore';
 import {captureFrontendSessionIdentity, readFrontendSessionMetadata, sameFrontendSessionIdentity} from '../lib/identity/frontendSession';
 import {readStoredSession} from '../lib/identity/session';
 import {ApiProblem} from './errors';
@@ -80,7 +81,7 @@ export async function requireLockedApiSessionGeneration(manager: EntityManager, 
 
 /** Observe captured session generation through its configured store on the supplied transaction. */
 async function requireStoredApiSessionGeneration(manager: EntityManager, evidence: ApiSessionAdmissionEvidence): Promise<void> {
-    const stored = await readStoredSession(userService.createSessionStore(manager), evidence.sessionId);
+    const stored = await readStoredSession(createSessionStore(manager), evidence.sessionId);
     assertStoredAdmission(evidence, stored);
 }
 

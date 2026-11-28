@@ -14,7 +14,6 @@
 
 import type {PackingItem} from '../../backend/modules/database/entities/packing/PackingItem';
 import type {EntityManager} from 'typeorm';
-import type {PackingList} from '../../backend/modules/database/entities/packing/PackingList';
 import type {PackingAssignment} from '../../backend/modules/database/entities/packing/PackingAssignment';
 
 export type PackingInitialItems = {
@@ -40,11 +39,3 @@ export type DirectPackingAssignment = {
  * rejecting through the existing transaction while the controller retains actual assign/unassign command admission.
  */
 export type PackingAssignmentAction<T> = (manager: EntityManager, item: PackingItem | null, existing: PackingAssignment | null, count: number) => Promise<T>;
-
-/**
- * Assemble a Packing read projection from the repeatable-read manager and selected root, which may be absent.
- * Resolve T after delegated item/count/membership and permission reads use that same manager; the controller chooses
- * how a null root or denied information becomes an outcome. Rejection propagates through the read transaction and
- * no visible row, cached assignment or count substitutes for separate field or command grants.
- */
-export type PackingSnapshotReader<T> = (manager: EntityManager, list: PackingList | null) => Promise<T>;

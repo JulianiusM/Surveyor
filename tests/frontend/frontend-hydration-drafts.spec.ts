@@ -16,7 +16,7 @@ import type {
     NormalizedPermissionCreationContextContract,
     SessionViewContract,
 } from '../../src/types/shared/ApiSchemas';
-import type {OverviewCollection} from '../../src/types/server/UserTypes';
+import type {OverviewCollection} from '../../src/types/server/OverviewTypes';
 import type {TestVoidCallback} from '../../src/types/tests/TestTypes';
 import type {TestSessionProof} from '../../src/types/tests/TestIdentityTypes';
 import type {FrontendHydrationDraftsCapturedUploadValue} from '../../src/types/tests/TestFrontendTypes';

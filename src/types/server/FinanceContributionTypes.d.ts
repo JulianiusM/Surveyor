@@ -15,7 +15,7 @@ import type {
 import type {InvoiceFinancialComponent} from './InvoicePoolTypes';
 import type {InvoiceSettledShareNoticePresentation} from './InvoicePoolTypes';
 import type {PermissionOwnContribution, PermissionOwnContributionContext} from './PermissionTypes';
-import type {ProfileContributionEventAnchor, ProfileContributionPosition, ProfileGroupedDriversPosition} from './UserTypes';
+import type {ProfileContributionEventAnchor, ProfileContributionPosition, ProfileGroupedDriversPosition} from './ContributionTypes';
 import type {Event} from '../../backend/modules/database/entities/event/Event';
 import type {EventInvoice} from '../../backend/modules/database/entities/event/EventInvoice';
 import type {EventInvoicePool} from '../../backend/modules/database/entities/event/EventInvoicePool';

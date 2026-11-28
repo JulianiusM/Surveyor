@@ -29,7 +29,7 @@ import type {ApiCommandPreparation} from '../../types/shared/ApiTypes';
 
 import {normalizeActivityProperties} from '../modules/activity/management/metadata';
 import type {RequirementPageSection} from '../../types/shared/ActivityRequirementTypes';
-import * as requirementService from '../modules/database/services/ActivityRequirementService';
+import * as requirementService from '../modules/database/services/activity/ActivityRequirementService';
 import {summarizeActivityParticipants} from '../modules/activity/participation/participants';
 import {
     toParticipantKey, toParticipantName, calculateParticipantRequirement,
@@ -56,7 +56,7 @@ import type {
 import {assertEntityPropertyContext} from '../modules/event/linkage';
 
 // controllers/activityController.js
-import {hasAccountProfile} from './userController';
+import {hasAccountProfile} from './identity/authentication';
 import {Request} from 'express';
 
 import type {EntityManager} from 'typeorm';
@@ -70,7 +70,7 @@ import {withPermissionActivityAction} from '../modules/activity/management/autho
 import {requireActivityRequirementsWorkspace} from '../modules/activity/management/requirements';
 import {removeImage} from '../modules/lib/files/fileCommons';
 import {getHeaderImageVersion} from '../modules/lib/presentation/entityCards';
-import {projectEventParticipants} from '../modules/lib/util';
+import {projectEventParticipants} from '../modules/lib/presentation/eventParticipants';
 import {uuidKey, sameUuid} from '../../common/lib/uuid';
 import {generateUniqueId} from '../modules/lib/identity/generation';
 import {fromISOtoLocal} from '../modules/lib/calendar';
@@ -83,11 +83,11 @@ import {activityAssignmentModes, activityRoundingModes} from '../../common/gener
 
 import {ActivityPlan} from '../modules/database/entities/activity/ActivityPlan';
 import {ActivitySlot} from '../modules/database/entities/activity/ActivitySlot';
-import * as activityService from '../modules/database/services/ActivityService';
+import * as activityService from '../modules/database/services/activity/ActivityService';
 
 import {deletePermissionRoot} from '../modules/permissions/management/cleanup';
 import {ProfileReferenceScopeError} from '../modules/database/errors';
-import * as eventService from '../modules/database/services/EventService';
+import * as eventService from '../modules/database/services/event/EventService';
 
 import {APIError} from '../modules/lib/errors';
 import {ValidationError} from '../modules/lib/errors';

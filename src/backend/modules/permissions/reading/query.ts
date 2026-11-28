@@ -28,7 +28,7 @@ import type {EntityManager, ObjectLiteral, SelectQueryBuilder} from 'typeorm';
 import {
     applyPermissionQuerySemantics, createPermissionAuthorizationQuery, finishPermissionQuery,
     readPermissionQueryIntegrity,
-} from '../../database/services/PermissionQueryService';
+} from '../../database/services/permissions/PermissionQueryService';
 import {isPermissionPairApplicable, PERMISSION_CATALOGUE} from '../catalogue/catalogue';
 import {
     PERMISSION_COMPILED_LAYOUT, permissionPairIndex, recognizedPermissionWords, supportedPermissionWords,

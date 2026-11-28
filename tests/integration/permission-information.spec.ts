@@ -22,7 +22,7 @@ import type {PermissionCell, PermissionHeaderTarget, PermissionResourceReference
 import {Profile} from '../../src/backend/modules/database/entities/user/Profile';
 
 import {AppDataSource} from '../../src/backend/modules/database/dataSource';
-import {ensureRoleId, saveActivityAssignmentRole} from '../../src/backend/modules/database/services/ActivityService';
+import {ensureRoleId, saveActivityAssignmentRole} from '../../src/backend/modules/database/services/activity/ActivityService';
 import {PackingItem} from '../../src/backend/modules/database/entities/packing/PackingItem';
 import {PackingAssignment} from '../../src/backend/modules/database/entities/packing/PackingAssignment';
 import {DriversItem} from '../../src/backend/modules/database/entities/drivers/DriversItem';
@@ -44,7 +44,7 @@ import {
 import {ActivityPlanTextField} from '../../src/backend/modules/database/entities/activity/ActivityPlanTextField';
 import {PermissionAcceptance} from '../../src/backend/modules/database/entities/permissions/PermissionAcceptance';
 import {PermissionAudiencePolicy} from '../../src/backend/modules/database/entities/permissions/PermissionAudiencePolicy';
-import {withLockedPermissionWrite} from '../../src/backend/modules/database/services/EntityAdminService';
+import {withLockedPermissionWrite} from '../../src/backend/modules/database/services/permissions/EntityAdminService';
 import {getRootRepository} from '../../src/backend/modules/database/services/EntityLifecycleService';
 import {writePermissionDecisions} from '../../src/backend/modules/permissions/management/policies';
 import {readPermissionListActionView, readPermissionListContent, readPermissionListView} from '../../src/backend/modules/lists/reading';

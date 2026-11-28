@@ -12,8 +12,8 @@ import type {EntityManager} from 'typeorm';
 
 import {ApiProblem} from '../../api/errors';
 import {requireCurrentApiSession} from '../../api/session';
-import {withActivityTransaction} from '../../database/services/ActivityService';
-import {normalizePermissionResource} from '../../database/services/PermissionStorageService';
+import {withActivityTransaction} from '../../database/services/activity/ActivityService';
+import {normalizePermissionResource} from '../../database/services/permissions/PermissionStorageService';
 import {withProfileReferenceLocks} from '../../database/services/UserService';
 import {captureFrontendSessionIdentity} from '../../lib/identity/frontendSession';
 import {assertPermissionOperationActorControl, capturePermissionOperationActor, loadPermissionAuthority} from '../../permissions/management/administration';

@@ -22,7 +22,7 @@ import {PackingAssignment} from '../../src/backend/modules/database/entities/pac
 import {
     getRootEventColumn, getRootRepository,
 } from '../../src/backend/modules/database/services/EntityLifecycleService';
-import {withLockedPermissionWrite} from '../../src/backend/modules/database/services/EntityAdminService';
+import {withLockedPermissionWrite} from '../../src/backend/modules/database/services/permissions/EntityAdminService';
 import {writePermissionDecisions} from '../../src/backend/modules/permissions/management/policies';
 import {evaluatePermissions} from '../../src/backend/modules/permissions/evaluation/evaluator';
 import {

@@ -19,8 +19,8 @@ import {createAutoAssignmentContext} from '../factories/activityAutoAssignmentFa
 import {
     getAutoRecommendationJob, invalidateEventContext, queueAutoGenerateRecommendations,
 } from '../../src/backend/modules/activity/allocation/autoAssignment';
-import * as activityService from '../../src/backend/modules/database/services/ActivityService';
-import * as requirementService from '../../src/backend/modules/database/services/ActivityRequirementService';
+import * as activityService from '../../src/backend/modules/database/services/activity/ActivityService';
+import * as requirementService from '../../src/backend/modules/database/services/activity/ActivityRequirementService';
 import {ActivityPlan} from '../../src/backend/modules/database/entities/activity/ActivityPlan';
 
 /**

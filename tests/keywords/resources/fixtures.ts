@@ -31,7 +31,7 @@ export async function createPackingOverviewRootsForE2E(request: APIRequestContex
          * No production creation route, permission evaluation or alternate persistence implementation is substituted.
          */
         async function createOverviewRoots(datasource, requireBuilt) {
-            const packing = requireBuilt('./dist/backend/modules/database/services/PackingService.js') as typeof import('../../../src/backend/modules/database/services/PackingService');
+            const packing = requireBuilt('./dist/backend/modules/database/services/lists/PackingService.js') as typeof import('../../../src/backend/modules/database/services/lists/PackingService');
             return datasource.transaction(
 
                 /**

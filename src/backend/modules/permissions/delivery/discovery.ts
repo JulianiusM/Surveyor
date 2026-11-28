@@ -9,13 +9,14 @@
 
 import type {EntityCardContract, OverviewRegionContract} from '../../../../types/shared/ApiSchemas';
 import type {EntityManager} from 'typeorm';
-import type {PermissionDiscoveryRequest, PermissionOverviewPlacementRelations, PermissionOverviewRelations, PermissionOverviewResult, PermissionRecipient} from '../../../../types/server/PermissionTypes';
+import type {PermissionDiscoveryRequest, PermissionOverviewPlacementRelations, PermissionOverviewRelations, PermissionRecipient} from '../../../../types/server/PermissionTypes';
 
 import type {EntityType} from '../../../../types/shared/UtilityTypes';
-import type {Entity, OverviewCollection, OverviewQuery, OverviewReadResult} from '../../../../types/server/UserTypes';
+import type {Entity} from '../../../../types/server/UserTypes';
+import type {OverviewCardRow, OverviewCollection, OverviewPresentation, OverviewQuery, OverviewReadResult} from '../../../../types/server/OverviewTypes';
 
 import {archiveKey} from '../../archive/policy';
-import {getPermissionOverviewPages, permissionOverviewScope} from '../../database/services/UserService';
+import {getPermissionOverviewPages, permissionOverviewScope} from '../../database/services/overview/OverviewService';
 import {APIError} from '../../lib/errors';
 import {isUuidIdentity, sameUuid, uuidKey} from '../../../../common/lib/uuid';
 import {getPreparedPermissionBatchOnManager, withPermissionQueryVariantsOnManager} from '../evaluation/evaluator';
@@ -23,9 +24,9 @@ import {getPermissionOperation, getPermissionPairs} from '../catalogue/catalogue
 import {isPermissionManagementResponsibility} from '../catalogue/values';
 import {preparedPermissionsAllow} from '../evaluation/compilation';
 import {permissionDuplicateAvailability, permissionOperationAllowed, withPermissionActorRead} from '../reading/reading';
-import {presentEntityCard} from '../../lib/presentation/entityCards';
+import {convertEntity, presentEntityCard} from '../../lib/presentation/entityCards';
 import {presentOverviewRegion} from '../../overview/presentation';
-import {getArchiveStates} from '../../entityArchival';
+import {getArchiveStates} from '../../archive/lifecycle';
 
 const overviewTypes: readonly EntityType[] = ['survey', 'activity', 'packing', 'drivers', 'event'];
 
@@ -155,18 +156,32 @@ export async function overviewParticipationPlacement(manager: EntityManager, rec
  * raw archive snapshots and source maps remain internal. This projection grants no actions and
  * does not change the DBAL's canonical counting or grouping inputs.
  */
-function projectOverview(result: OverviewReadResult): PermissionOverviewResult {
-    const parents = new Map(result.contextEvents.map(parent => [uuidKey(parent.id), parent]));
+function projectOverview(result: OverviewReadResult): OverviewPresentation {
+    const parents = new Map(result.contextEvents.map(parent => [uuidKey(parent.id), convertEntity(parent, 'event')]));
+
+    // The selected Event was hydrated before its children. Preserve that order so the last loaded
+    // preference wins when two physical rows have the same logical resource key.
+    const loaded = result.event ? [result.event, ...result.items] : result.items;
+    const preferences = new Map(loaded.map(row => [archiveKey(row), row.visibility]));
 
     /**
-     * Project the supplied ordinary card with this result's visibility and region placement.
-     * Clone the source, add readable parent title/link context when available, and remove an unreadable
-     * parent ID. Return content only without changing source rows or inferring actions from ownership;
-     * the enclosing DBAL result already owns admission and canonical collection counts.
+     * Build one card from a selected root and its independently qualified display evidence.
+     * The shared card owner creates routes and opaque header versions. Omit a denied description while
+     * retaining an admitted saved null, and include parent context only for independently readable Events.
+     * Counts and private placement come from the same read snapshot and convey no action authority.
      */
-    function card(source: Entity): Entity {
-        const projected: Entity = {...source, visibility: result.visibility.get(archiveKey(source)) ?? 'default',
-            overviewHidden: result.query.region === 'hidden'};
+    function card(source: OverviewCardRow): Entity {
+        const projected = convertEntity(source, source.type);
+        if (source.type !== 'survey' && Number(source.descriptionAllowed) !== 1) delete projected.description;
+
+        // Project the saved preference and assigned region independently of the card's potential actions.
+        const counts = source.childCounts;
+        if (counts) projected.overview = {total: Number(counts.total), matching: Number(counts.matching)};
+        const preference = preferences.get(archiveKey(projected));
+        projected.visibility = preference === 'HIDDEN' ? 'hidden' : preference === 'SHOWN' ? 'shown' : 'default';
+        projected.overviewHidden = result.query.region === 'hidden';
+
+        // A linked card cannot reveal a parent that did not independently qualify for ordinary Read.
         if (source.eventId) {
             const parent = parents.get(uuidKey(source.eventId));
             if (parent) projected.eventContext = {title: parent.title, url: parent.url};
@@ -175,8 +190,12 @@ function projectOverview(result: OverviewReadResult): PermissionOverviewResult {
         return projected;
     }
 
+    // Access entries use their own bounded source and retain the existing finite resource reference shape.
+    const accessEntries = result.accessEntries?.map(entry => ({
+        resource: {resourceType: entry.type, resourceId: entry.id}, title: entry.title,
+    }));
     return {query: {...result.query}, items: result.items.map(card), ...(result.event ? {event: card(result.event)} : {}),
-        ...(result.accessEntries ? {accessEntries: result.accessEntries} : {}),
+        ...(accessEntries ? {accessEntries} : {}),
         ...(result.accessPagination ? {accessPagination: result.accessPagination} : {}),
         collectionTotal: result.collectionTotal, hiddenTotal: result.hiddenTotal, regionTotal: result.regionTotal,
         matchingTotal: result.matchingTotal, cardTotal: result.cardTotal, childTotal: result.childTotal,
@@ -190,7 +209,7 @@ function projectOverview(result: OverviewReadResult): PermissionOverviewResult {
  * Read in addition to ordinary membership. Navigation, actor
  * and unavailable-source errors reject rather than yielding an apparently empty dashboard.
  */
-export function readPermissionOverview(request: PermissionDiscoveryRequest): Promise<PermissionOverviewResult[]> {
+export function readPermissionOverview(request: PermissionDiscoveryRequest): Promise<OverviewPresentation[]> {
     const queries = captureNavigation(request.queries);
     const accessPage = captureAccessPage(request.accessPage);
     return withPermissionActorRead(request.session,

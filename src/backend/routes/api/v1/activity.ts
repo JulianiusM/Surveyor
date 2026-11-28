@@ -45,8 +45,8 @@ import {previewPermissionActivityAssignment, setPermissionActivitySelfAssignment
 import {applyPermissionActivityRecommendations, enterPermissionActivityRecommendations, previewPermissionActivityRecommendations,
     queuePermissionActivityRecommendations, readPermissionActivityRecommendationJob,
     readPermissionActivityRecommendations} from '../../../modules/activity/management/recommendations';
-import {archivePermissionEntity, restorePermissionEntity, setPermissionAutomaticArchival} from '../../../modules/entityArchival';
-import {readPermissionHeaderBaseline, savePermissionHeader} from '../../../modules/entityHeader';
+import {archivePermissionEntity, restorePermissionEntity, setPermissionAutomaticArchival} from '../../../modules/archive/lifecycle';
+import {readPermissionHeaderBaseline, savePermissionHeader} from '../../../modules/entity/header';
 import {readPermissionActivityMetadata, savePermissionActivityMetadata} from '../../../modules/activity/management/metadata';
 import {removePermissionActivityPlan} from '../../../controller/activityController';
 import {canonicalUuid} from '../../../../common/lib/uuid';

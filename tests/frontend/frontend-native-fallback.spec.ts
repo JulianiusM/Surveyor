@@ -18,7 +18,7 @@ import type {
     PageEntryOutcomeContract,
     SessionViewContract,
 } from '../../src/types/shared/ApiSchemas';
-import type {OverviewCollection, OverviewRegion} from '../../src/types/server/UserTypes';
+import type {OverviewCollection, OverviewRegion} from '../../src/types/server/OverviewTypes';
 
 
 import {apiCompatibility} from '../../.generated/api/v1/policy.mjs';

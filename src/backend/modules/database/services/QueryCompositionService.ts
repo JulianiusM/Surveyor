@@ -8,7 +8,8 @@
 
 import type {ObjectLiteral, SelectQueryBuilder} from 'typeorm';
 import type {QueryParameterResolver} from '../../../../types/server/UtilTypes';
-import type {OverviewSource, ProfileContributionEventAnchor} from '../../../../types/server/UserTypes';
+import type {OverviewSource} from '../../../../types/server/OverviewTypes';
+import type {ProfileContributionEventAnchor} from '../../../../types/server/ContributionTypes';
 
 /** Attach one prepared ordered set of native Overview CTEs and their existing generated UNION binds. */
 export function withOverviewSource<T extends ObjectLiteral>(query: SelectQueryBuilder<T>, source: OverviewSource): SelectQueryBuilder<T> {

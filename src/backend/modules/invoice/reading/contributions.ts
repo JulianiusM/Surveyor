@@ -16,14 +16,14 @@ import type {ContributionSettlementPosition, EventRegistrationFinanceChange, Eve
     GroupedFinanceContributionCandidate, GroupedFinanceContributionPosition, PermissionContributionPool, PermissionFinanceContribution,
     RegistrationFinanceRemovalPredicate, SelectedFinanceContribution, SelectedFinanceContributionPage} from '../../../../types/server/FinanceContributionTypes';
 import type {ParticipantRow} from '../../../../types/server/EventTypes';
-import type {ProfileContributionPageFilter} from '../../../../types/server/UserTypes';
+import type {ProfileContributionPageFilter} from '../../../../types/server/ContributionTypes';
 import type {NormalizedPermissionReviewContributionContentContract} from '../../../../types/shared/ApiSchemas';
 
 import {isUuidIdentity, sameUuid, uuidKey} from '../../../../common/lib/uuid';
 import {eventPoolInvalidation, getFinanceParticipantNames, getRegistrationDefaultPools, listPools,
     readContributionInvoices, readContributionSettlementDetails, readContributionSettlementPool, readExactContributionSettlementPool,
-    readGroupedContributionSettlementKeys} from '../../database/services/EventInvoiceService';
-import {getRegistrationsForEvent} from '../../database/services/EventService';
+    readGroupedContributionSettlementKeys} from '../../database/services/event/EventInvoiceService';
+import {getRegistrationsForEvent} from '../../database/services/event/EventService';
 import {APIError} from '../../lib/errors';
 import {invoiceAppliedTakeovers, invoiceHasAppliedTakeoverEvidence} from '../calculation/coverage';
 import {financeFormatter, financeShareValues, projectFinanceInvoice, projectFinanceShare} from './financeReading';

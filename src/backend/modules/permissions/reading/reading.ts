@@ -33,11 +33,12 @@ import {captureFrontendSessionIdentity} from '../../lib/identity/frontendSession
 import {archiveKey} from '../../archive/policy';
 import {getArchiveSnapshot, getPreparedRootHeader} from '../../database/services/EntityLifecycleService';
 import {RootIdentityScopeError} from '../../database/errors';
-import {getProfileReferences, getProfilesByIds, hasProfileResourceCommitment} from '../../database/services/UserService';
-import {normalizePermissionResource} from '../../database/services/PermissionStorageService';
+import {getProfileReferences, getProfilesByIds} from '../../database/services/UserService';
+import {hasProfileResourceCommitment} from '../../database/services/overview/contributions';
+import {normalizePermissionResource} from '../../database/services/permissions/PermissionStorageService';
 import {PermissionStorageScopeError} from '../../database/errors';
 import {PermissionReadAdmissionError} from '../../database/errors';
-import {withPermissionReadSnapshot} from '../../database/services/permissionReads/reading';
+import {withPermissionReadSnapshot} from '../../database/services/permissions/reads/reading';
 import {
     assertPermissionAdministrationControl, capturePermissionAdministrationSession, capturePermissionOperationActor,
     permissionAdministrationRecipient,

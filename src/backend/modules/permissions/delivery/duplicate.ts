@@ -13,10 +13,10 @@ import {presentPackingDuplicateItems} from '../../lists/presentation';
 import {prepareActivityDuplicateSlots} from '../../activity/reading/presentation';
 import {projectEventDuplicateFields} from '../../event/reading/presentation';
 import {readPermissionEventConnectionSelection} from '../../event/reading/discovery';
-import * as packing from '../../database/services/PackingService';
-import * as drivers from '../../database/services/DriverService';
-import * as activity from '../../database/services/ActivityService';
-import {getEventById} from '../../database/services/EventService';
+import * as packing from '../../database/services/lists/PackingService';
+import {getListSnapshotRoot} from '../../database/services/lists/ListService';
+import * as activity from '../../database/services/activity/ActivityService';
+import {getEventById} from '../../database/services/event/EventService';
 import {permissionReadAllows, withPermissionResourceRead} from '../reading/reading';
 import {projectPermissionDescription} from './information';
 import {permissionCreationContext} from '../management/creation';
@@ -42,9 +42,8 @@ export function readPermissionDuplicate<Type extends PermissionCreationResourceT
             return result as PermissionDuplicateFor<Type>;
         }
 
-        const root = type === 'packing' ? await packing.getPackingSnapshotRoot(manager, context.resource.resourceId)
-            : type === 'drivers' ? await drivers.getDriversSnapshotRoot(manager, context.resource.resourceId)
-                : await activity.getActivityPlanById(context.resource.resourceId, manager);
+        const root = type === 'activity' ? await activity.getActivityPlanById(context.resource.resourceId, manager)
+            : await getListSnapshotRoot(type, context.resource.resourceId, manager);
         if (!root) throw new APIError('Resource not found', {}, 404);
         const common = {title: root.title, ...projectPermissionDescription(context, root.description), eventId: null,
             formContext: permissionCreationContext(type),

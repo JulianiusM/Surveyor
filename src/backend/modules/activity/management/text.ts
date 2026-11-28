@@ -16,7 +16,7 @@ import {isUuidIdentity, sameUuid, uuidKey} from '../../../../common/lib/uuid';
 import {ApiProblem} from '../../api/errors';
 import {contractValidator} from '../../api/contracts';
 import {comparisonToken, requireFieldComparison} from '../../api/transport';
-import {getLockedActivityPlanTextField} from '../../database/services/ActivityService';
+import {getLockedActivityPlanTextField} from '../../database/services/activity/ActivityService';
 import {APIError} from '../../lib/errors';
 import {permissionOperationAllowed} from '../../permissions/reading/reading';
 import {createTextField, deleteTextField, updateTextField} from '../participation/text';

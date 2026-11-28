@@ -30,7 +30,7 @@ import {PermissionAcceptance} from '../../src/backend/modules/database/entities/
 import {Profile} from '../../src/backend/modules/database/entities/user/Profile';
 import {
     readCompiledPermissionInputsOnManager, withLockedPermissionWrite,
-} from '../../src/backend/modules/database/services/EntityAdminService';
+} from '../../src/backend/modules/database/services/permissions/EntityAdminService';
 import {getRootRepository} from '../../src/backend/modules/database/services/EntityLifecycleService';
 import {getMigrationColumnStorage} from '../../src/backend/modules/database/utils/migrations/columns';
 import {loadFullPermissionSourcesForTest} from '../keywords/permissionSourceKeywords';

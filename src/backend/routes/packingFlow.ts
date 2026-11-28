@@ -9,9 +9,9 @@ import {readPermissionEventPickerOptions} from '../modules/event/reading/discove
 import {ordinaryPermissionSession} from '../modules/permissions/reading/reading';
 import {createPreparedPacking, readPreparedCreationContext, readPreparedCreationEntry, readPreparedDuplicate} from '../controller/entity/creation';
 
-import * as controller from '../controller/packingController';
+import * as controller from '../controller/lists/packing';
 
-import * as service from '../modules/database/services/PackingService';
+import {getListSnapshotRoot, withListReadSnapshot} from '../modules/database/services/lists/ListService';
 import type {PackingList} from '../modules/database/entities/packing/PackingList';
 import {ApiProblem} from '../modules/api/errors';
 import {APIError, ExpectedError} from '../modules/lib/errors';
@@ -21,13 +21,13 @@ import {readPermissionListActionView} from '../modules/lists/reading';
 /** One configuration binds Packing's existing controller/DBAL hooks to both HTTP surfaces. */
 export const packingFlow = createGuestFlow<'packing', PackingList>({
     entityType: 'packing', parameter: 'listId', apiPath: '/api/v1/packing-lists',
-    loadRoot: service.getPackingListById,
+    loadRoot: id => getListSnapshotRoot('packing', id),
 
     /** Keep root, Event membership and grants in Packing's existing read snapshot. */
     withRoot(id, operation) {
 
         // Adapt DBAL argument order without opening another transaction or losing its manager.
-        return service.withPackingReadSnapshot(id, (manager, root) => operation(root, manager));
+        return withListReadSnapshot('packing', id, (manager, root) => operation(root, manager));
     },
 
     detailAddress: 'stored', guestAddress: 'stored',

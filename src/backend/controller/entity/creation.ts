@@ -21,11 +21,11 @@ import {createPermissionResource, permissionCreationContext} from '../../modules
 import {readPermissionDuplicate} from '../../modules/permissions/delivery/duplicate';
 import {searchPermissionCreationProfileCandidates} from '../../modules/permissions/management/candidates';
 import {withPermissionOperationActorRead} from '../../modules/permissions/reading/reading';
-import {getAccountPageEntry} from '../userController';
-import * as packing from '../packingController';
-import * as drivers from '../driversController';
+import {getAccountPageEntry} from '../identity/authentication';
+import * as packing from '../lists/packing';
+import * as drivers from '../lists/drivers';
 import * as activity from '../activityController';
-import * as events from '../eventController';
+import * as events from '../event/event';
 
 /** Validate the actual source-limited copied draft; generated DTOs contain no source policy or default-mask branch. */
 export async function readPreparedDuplicate<Type extends PermissionCreationResourceType>(type: Type, id: string,
